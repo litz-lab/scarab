@@ -77,6 +77,8 @@ static void init_reg_scarab_to_pin_map() {
     reg_scarab_to_pin_map[reg_compress_map[(int)x]] = reg_xed_to_pin_map[x];
 }
 
+static uint64_t read_ld_data(ADDRINT addr, UINT32 size);
+
 /********************* Private Functions Prototypes ***************************/
 void insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
 void print_err_if_invalid(ctype_pin_inst* info, const INS& ins);
@@ -298,6 +300,9 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
     if (op->st.num_ld != glb_num_lds) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER, glb_num_lds, op);
     }
+    for (uns ld = 0; ld < glb_num_lds; ld++) {
+      op->ld_ahead_data[ld] = read_ld_data(op->ld_vaddr[ld] + LD_LOOKAHEAD * op->st.ld_size, op->st.ld_size);
+    }
     assert(glb_num_sts <= MAX_ST_NUM);
     if (op->st.num_st != glb_num_sts) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::SCATTER, glb_num_sts, op);
@@ -308,8 +313,6 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
   glb_num_lds = glb_num_sts = 0;
   glb_actually_taken = 0;
 }
-
-static uint64_t read_ld_data(ADDRINT addr, UINT32 size);
 
 void get_gather_scatter_eas(bool is_gather, const CONTEXT* ctxt, PIN_MULTI_MEM_ACCESS_INFO* mem_access_info) {
   const vector<PIN_MEM_ACCESS_INFO> gather_scatter_mem_access_infos =

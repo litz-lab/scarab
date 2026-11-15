@@ -48,6 +48,9 @@ KNOB<BOOL> Knob_debug(KNOB_MODE_WRITEONCE, "pintool", "debug", "0",
 KNOB<BOOL> Knob_translate_x87_regs(
   KNOB_MODE_WRITEONCE, "pintool", "translate_x87_regs", "1",
   "translate Pin's relative x87 regs to Scarab's absolute regs");
+  KNOB<UINT32> Knob_pref_imp_dist(
+    KNOB_MODE_WRITEONCE, "pintool", "pref_imp_dist", "16",
+    "IMP prefetcher: send the value this many elements past each load (must match scarab's --pref_imp_dist)");
 
 // the most recently built instruction (a pin_decoder_build_slot)
 static ctype_pin_inst* filled_inst_info;
@@ -301,7 +304,7 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER, glb_num_lds, op);
     }
     for (uns ld = 0; ld < glb_num_lds; ld++) {
-      op->ld_ahead_data[ld] = read_ld_data(op->ld_vaddr[ld] + LD_LOOKAHEAD * op->st.ld_size, op->st.ld_size);
+      op->ld_ahead_data[ld] = read_ld_data(op->ld_vaddr[ld] + Knob_ld_lookahead.Value() * op->st.ld_size, op->st.ld_size);
     }
     assert(glb_num_sts <= MAX_ST_NUM);
     if (op->st.num_st != glb_num_sts) {

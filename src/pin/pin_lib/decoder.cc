@@ -304,7 +304,7 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER, glb_num_lds, op);
     }
     for (uns ld = 0; ld < glb_num_lds; ld++) {
-      op->ld_ahead_data[ld] = read_ld_data(op->ld_vaddr[ld] + Knob_ld_lookahead.Value() * op->st.ld_size, op->st.ld_size);
+      op->ld_ahead_data[ld] = read_ld_data(op->ld_vaddr[ld] + Knob_pref_imp_dist.Value() * op->st.ld_size, op->st.ld_size);
     }
     assert(glb_num_sts <= MAX_ST_NUM);
     if (op->st.num_st != glb_num_sts) {

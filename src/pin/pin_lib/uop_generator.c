@@ -359,7 +359,7 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   Addr target = 0;
   Addr va = 0;
   uns mem_size = 0;
-  uns64 ld_ahead_val = 0;  // loads: value LD_LOOKAHEAD elements past va
+  uns64 ld_ahead_val = 0;  // loads: value -pref_imp_dist elements past va
   if (so->cf_type) {
     target = pi->st.branch_target;  // FIXME
   } else if (so->mem_type == MEM_ST) {

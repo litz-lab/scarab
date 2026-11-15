@@ -48,7 +48,7 @@ KNOB<BOOL> Knob_debug(KNOB_MODE_WRITEONCE, "pintool", "debug", "0",
 KNOB<BOOL> Knob_translate_x87_regs(
   KNOB_MODE_WRITEONCE, "pintool", "translate_x87_regs", "1",
   "translate Pin's relative x87 regs to Scarab's absolute regs");
-  KNOB<UINT32> Knob_pref_imp_dist(
+KNOB<UINT32> Knob_pref_imp_dist(
     KNOB_MODE_WRITEONCE, "pintool", "pref_imp_dist", "16",
     "IMP prefetcher: send the value this many elements past each load (must match scarab's --pref_imp_dist)");
 

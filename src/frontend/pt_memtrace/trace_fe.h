@@ -58,9 +58,9 @@ void ext_trace_consume(uns proc_id, uns64 inst_uid);
 void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr);
 void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid);
 void ext_trace_retire(uns proc_id, uns64 inst_uid);
-void ext_trace_init();
+void ext_trace_init(void);
 void ext_trace_done(void);
-void ext_trace_extract_basic_block_vectors();
+void ext_trace_extract_basic_block_vectors(void);
 #ifdef __cplusplus
 }
 #endif

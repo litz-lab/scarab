@@ -247,22 +247,6 @@ class CirBuf {
   }
 };
 
-class Address_Tracker {
- public:
-  void insert(ADDRINT new_address) {
-    tracked_addresses.insert({new_address, true});
-  }
-
-  bool contains(ADDRINT address) {
-    return tracked_addresses.count(address) > 0;
-  }
-
- private:
-  // Using std::unordered_map instead of std::unordered_set because PinCRT is
-  // incomplete.
-  std::unordered_map<ADDRINT, bool> tracked_addresses;
-};
-
 enum Magic_Inst_Type { NOT_MAGIC = 0, SCARAB_START = 1, SCARAB_END = 2 };
 
 

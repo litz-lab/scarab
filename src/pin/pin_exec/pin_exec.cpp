@@ -120,9 +120,6 @@ KNOB<bool> KnobCheckpointMemOps(
     "Also checkpoint the context before memory instructions, so scarab can "
     "recover to them (e.g. load speculation); by default only branches are recovery points");
 
-KNOB<bool> KnobTrackAtInstrumentation(KNOB_MODE_WRITEONCE, "pintool", "track_at_instr", "true",
-                                      "Track RIP at instrumentation time instead of execution time");
-
 // PinPlay note: with the SDE pinkit, libsde provides pinplay_engine and the
 // -log/-replay knobs; the tool just inits through SDE (see main), so nothing is
 // declared here.
@@ -245,7 +242,7 @@ void insert_processing_for_syscalls(const INS& ins) {
 }
 
 void insert_checks_for_control_flow(const INS& ins) {
-  if(INS_IsRet(ins)) {
+  if (INS_IsRet(ins)) {
     INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_ret_control_ins), IARG_MEMORYREAD_EA, IARG_MEMORYREAD_SIZE,
                    IARG_END);
   } else if (INS_IsBranch(ins) || INS_IsCall(ins)) {
@@ -531,23 +528,12 @@ void instrumentation_func_per_trace(TRACE trace, void* v) {
   }
 }
 
-void track_rip_at_execution(ADDRINT ip) {
-  if (!on_wrongpath) {
-    instrumented_rip_tracker.insert(ip);
-  }
-}
-
 void instrumentation_func_per_instruction(INS ins, void* v) {
   if(!started) {
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)redirect, IARG_CONTEXT,
                    IARG_END);
   } else {
-    if(!hyper_ff) {
-      if (track_at_instr)
-        instrumented_rip_tracker.insert(INS_Address(ins));
-      else
-        INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)track_rip_at_execution, IARG_INST_PTR, IARG_END);
-
+    if (!hyper_ff) {
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Instrument from Instruction() eip=%" PRIx64 "\n",
                 (uint64_t)INS_Address(ins));
@@ -600,6 +586,9 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 void Fini(INT32 code, void* v) {
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "Fini reached, app exit code=%d\n.", code);
+  *out << "WRONGPATH_BLOCKS unmapped " << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNMAPPED] << " undecodable "
+       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNDECODABLE] << " unsupported "
+       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNSUPPORTED] << endl;
   *out << "End of program reached, disconnect from Scarab.\n" << endl;
   scarab->disconnect();
   *out << "Pintool Fini Reached.\n" << endl;
@@ -632,8 +621,6 @@ int main(int argc, char* argv[]) {
   // and so we have "started"
   started   = (0 == KnobStartRip.Value());
   start_rip = KnobStartRip.Value();
-
-  track_at_instr = KnobTrackAtInstrumentation.Value();
 
   heartbeat_enabled = KnobHeartbeatEnabled.Value();
   max_buffer_size   = KnobMaxBufferSize.Value();

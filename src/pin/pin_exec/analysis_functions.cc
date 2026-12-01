@@ -21,6 +21,7 @@
 
 #include "analysis_functions.h"
 
+#include <sys/mman.h>
 #include <unordered_set>
 
 #include "../pin_lib/decoder.h"
@@ -67,6 +68,20 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
   else
     wrongpath_blocks[reason]++;
   return reason;
+}
+
+UINT64 wrongpath_resteers;
+ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write) {
+  // two pages each: a page offset plus an access of up to a page
+  static void* const zeros = mmap(NULL, 2 * 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  static void* const sink = mmap(NULL, 2 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  const UINT8 perm = write ? 2 : 4;  // /proc maps 'w' / 'r'
+  pageTableEntryStruct *first, *last;
+  if (page_table->get_entry(ea, &first) && (first->permissions & perm) && page_table->get_entry(ea + size - 1, &last) &&
+      (last->permissions & perm))
+    return ea;
+  wrongpath_resteers++;
+  return (ADDRINT)(write ? sink : zeros) + (ea & 4095);
 }
 
 #define ENABLE_HYPER_FF_HEARTBEAT

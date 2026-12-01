@@ -493,6 +493,36 @@ bool insert_merged_calls(const INS& ins) {
   return true;
 }
 
+REG wrongpath_ea_regs[3];
+
+ADDRINT pass_ea(ADDRINT ea) {
+  return ea;
+}
+BOOL is_on_wrongpath() {
+  return on_wrongpath;
+}
+
+void insert_wrongpath_mem_resteer(const INS& ins) {
+  // PIN aborts rewriting a nested ENTER or a PUSH/POP of memory
+  const OPCODE op = INS_Opcode(ins);
+  if (INS_HasScatteredMemoryAccess(ins) || op == XED_ICLASS_ENTER ||
+      ((op == XED_ICLASS_PUSH || op == XED_ICLASS_POP) && INS_MemoryOperandCount(ins) > 1))
+    return;
+  UINT32 n = 0;
+  for (UINT32 i = 0; i < INS_MemoryOperandCount(ins); i++) {
+    const USIZE size = INS_MemoryOperandSize(ins, i);
+    if ((!INS_MemoryOperandIsRead(ins, i) && !INS_MemoryOperandIsWritten(ins, i)) || size > 4096)
+      continue;
+    ASSERTM(0, n < 3, "More than 3 memory operands at %" PRIx64 "\n", (uint64_t)INS_Address(ins));
+    const REG r = wrongpath_ea_regs[n++];
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(pass_ea), IARG_MEMORYOP_EA, i, IARG_RETURN_REGS, r, IARG_END);
+    INS_InsertIfCall(ins, IPOINT_BEFORE, AFUNPTR(is_on_wrongpath), IARG_END);
+    INS_InsertThenCall(ins, IPOINT_BEFORE, AFUNPTR(wrongpath_mem_ea), IARG_MEMORYOP_EA, i, IARG_UINT32, size, IARG_BOOL,
+                       INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS, r, IARG_END);
+    INS_RewriteMemoryOperand(ins, i, r);
+  }
+}
+
 void instrumentation_func_per_trace(TRACE trace, void* v) {
 #ifdef DEBUG_PRINT
   stringstream instructions_ss;
@@ -539,6 +569,7 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
                 (uint64_t)INS_Address(ins));
 
       xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
+      insert_wrongpath_mem_resteer(ins);
       if (insert_merged_calls(ins))
         return;
 
@@ -588,7 +619,7 @@ void Fini(INT32 code, void* v) {
             "Fini reached, app exit code=%d\n.", code);
   *out << "WRONGPATH_BLOCKS unmapped " << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNMAPPED] << " undecodable "
        << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNDECODABLE] << " unsupported "
-       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNSUPPORTED] << endl;
+       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNSUPPORTED] << " resteered accesses " << wrongpath_resteers << endl;
   *out << "End of program reached, disconnect from Scarab.\n" << endl;
   scarab->disconnect();
   *out << "Pintool Fini Reached.\n" << endl;
@@ -665,6 +696,8 @@ int main(int argc, char* argv[]) {
   // Register function to be called to instrument traces
   TRACE_AddInstrumentFunction(instrumentation_func_per_trace, 0);
   INS_AddInstrumentFunction(instrumentation_func_per_instruction, 0);
+  for (REG& r : wrongpath_ea_regs)
+    r = PIN_ClaimToolRegister();
 
   // Register function to be called when the application exits
   PIN_AddFiniFunction(Fini, 0);

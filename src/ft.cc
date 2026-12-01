@@ -335,9 +335,7 @@ FT_Event FT::predict_op_ft_event(Op* op, Bp_Pred_Level pred_level) {
   Bp_Pred_Info* bp_pred_info = (pred_level == BP_PRED_L0) ? &op->bp_pred_l0 : &op->bp_pred_main;
   bool trace_mode = false;
 
-#ifdef ENABLE_PT_MEMTRACE
   trace_mode |= (FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE);
-#endif
   if (op->uop->cf_type) {
     ASSERT(proc_id, op->eom);
     bp_predict_op(g_bp_data, op, op->parent_FT->bp_id, 1, op->inst->instruction_addr, pred_level);

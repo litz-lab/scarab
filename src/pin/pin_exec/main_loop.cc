@@ -70,7 +70,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
       // redirect from it, or resume after it without re-executing it.
       const bool post = checkpoints[idx].ctxt_kind == CTXT_POST;
       if (post && !on_wrongpath_nop_mode)
-        PIN_SaveContext(&(checkpoints[idx].ctxt), &last_ctxt);
+        PIN_SaveContext(checkpoints[idx].ctxt, &last_ctxt);
       if(is_redirect_recover) {
         ASSERTM(0, post || on_wrongpath_nop_mode || redirect_ctxt_found,
                 "Redirect: no context after uid %" PRIu64 " (wrongpath=%d, ctxt_kind=%d, wpnm_eip=%" PRIx64 ")\n", uid,
@@ -85,7 +85,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
 
         if(!on_wrongpath_nop_mode) {
           ASSERTM(0, checkpoints[idx].ctxt_kind == CTXT_PRE, "Recover: no context for uid %" PRIu64 "\n", uid);
-          PIN_SaveContext(&(checkpoints[idx].ctxt), &last_ctxt);
+          PIN_SaveContext(checkpoints[idx].ctxt, &last_ctxt);
           if(enter_ff) {
             excp_ff = true;
             fast_forward_count += 2;
@@ -98,7 +98,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
         } else {
           ADDRINT prev_eip = checkpoints[idx].wpnm_eip;
           if (checkpoints[idx].ctxt_kind == CTXT_PRE)
-            PIN_GetContextRegval(&(checkpoints[idx].ctxt), REG_INST_PTR, (UINT8*)&prev_eip);
+            PIN_GetContextRegval(checkpoints[idx].ctxt, REG_INST_PTR, (UINT8*)&prev_eip);
           this_eip = checkpoints[idx].wpnm_eip;
           next_eip = ADDR_MASK(enter_ff ? this_eip : prev_eip);
           return;
@@ -111,7 +111,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
     undo_mem(checkpoints[idx]);
 
     if (is_redirect_recover && checkpoints[idx].uid == uid + 1 && checkpoints[idx].ctxt_kind == CTXT_PRE) {
-      PIN_SaveContext(&(checkpoints[idx].ctxt), &last_ctxt);
+      PIN_SaveContext(checkpoints[idx].ctxt, &last_ctxt);
       redirect_ctxt_found = true;
     }
 
@@ -151,8 +151,7 @@ void retire_older_checkpoints(UINT64 uid) {
               "Tried to retire wrongpath op %" PRIu64 ".\n", uid);
       if(checkpoints[idx].unretireable_instruction) {
         ADDRINT eip;
-        PIN_GetContextRegval(&(checkpoints[idx].ctxt), REG_INST_PTR,
-                             (UINT8*)&eip);
+        PIN_GetContextRegval(checkpoints[idx].ctxt, REG_INST_PTR, (UINT8*)&eip);
         ASSERTM(0, false,
                 "Exception by program caused at address 0x%" PRIx64 "\n",
                 (uint64_t)eip);
@@ -253,7 +252,7 @@ void capture_post_context(INT64 idx, const CONTEXT* ctxt, bool tail_unexecuted) 
             checkpoints[i].wrongpath_nop_mode || checkpoints[i].ctxt_kind == CTXT_PRE ||
                 (tail_unexecuted && i == checkpoints.get_tail_index()),
             "Context for uid %" PRIu64 ": uid %" PRIu64 " after it already executed\n", rec.uid, checkpoints[i].uid);
-  PIN_SaveContext(ctxt, &rec.ctxt);
+  PIN_SaveContext(ctxt, rec.ctxt_buf());
   rec.ctxt_kind = CTXT_POST;
 }
 }  // namespace

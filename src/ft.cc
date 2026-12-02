@@ -191,7 +191,7 @@ void FT::remove_op_after_exec_recover() {
 }
 
 FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
-                   bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn) {
+                   bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats) {
   FT_Event event = FT_EVENT_NONE;
   do {
     if (!can_fetch_op_fn(proc_id, bp_id)) {
@@ -203,7 +203,8 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
     fetch_op_fn(proc_id, bp_id, op);
     op->off_path = off_path;
     op->conf_off_path = conf_off_path;
-    collect_op_stats(op);
+    if (collect_stats)
+      collect_op_stats(op);
     op->op_num = get_next_op_id_fn();
     op->bp_pred_main.pred_npc = op->oracle_info.npc;
     op->bp_pred_main.pred = op->oracle_info.dir;  // for prebuilt, pred is same as dir

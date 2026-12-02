@@ -72,6 +72,7 @@
 #include "statistics.h"
 #include "thread.h"
 #include "trigger.h"
+#include "pc_profile.h"
 
 /**************************************************************************************/
 /* Macros */
@@ -789,6 +790,7 @@ void full_sim() {
 
   if (model->done_func)
     model->done_func();
+  pc_profile_done();
   if (SIM_MODEL != DUMB_MODEL && DUMB_CORE_ON)
     model_table[DUMB_MODEL].done_func();
 

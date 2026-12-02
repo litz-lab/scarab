@@ -82,6 +82,18 @@ typedef struct Pref_Stream_struct {
 
   HWP_Type type;
 
+  // Compare-and-revert throttle state (PREF_STREAM_CMP_THROTTLE)
+  uns cmp_dist_lvl;            // index into pref_degree_vals (which holds distances)
+  uns cmp_deg_lvl;             // index into the degree table {1, 2, 4}
+  uns cmp_snap_dist_lvl;       // levels before the last change, restored on revert
+  uns cmp_snap_deg_lvl;
+  double cmp_snap_useful;      // useful prefetches in the interval before the last change
+  float cmp_snap_acc;          // accuracy before the last change
+  Flag cmp_changed;            // a change was made at the previous update and awaits judgment
+  uns cmp_cooldown;            // updates left during which increases are blocked
+  Counter cmp_prev_useful_avg;  // last smoothed useful count, to recover the raw interval count
+  uns cmp_held;                // coupled mode: updates spent away from the start level
+
 } Pref_Stream;
 
 typedef struct {
@@ -123,6 +135,7 @@ Flag pref_stream_bw_prefetchable(uns proc_id, Addr line_addr);
 void pref_stream_throttle(Pref_Stream* pref_stream, uns8 proc_id);
 
 void pref_stream_throttle_fb(Pref_Stream* pref_stream, uns8 proc_id);
+void pref_stream_throttle_cmp(Pref_Stream* pref_stream, uns8 proc_id);
 
 /////////////////////////////////////////////////
 // Used when throttling for each stream separately

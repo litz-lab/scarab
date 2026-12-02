@@ -104,3 +104,18 @@ DEF_PARAM(l2hit_l2access_req_q_size         , L2HIT_L2ACCESS_REQ_Q_SIZE      , u
 DEF_PARAM(pref_stream_accperstream          , PREF_STREAM_ACCPERSTREAM       , Flag    , Flag     ,FALSE     ,      )
 
 DEF_PARAM(pref_acc_distance_10              , PREF_ACC_DISTANCE_10           , uns    , uns       , 128     ,     ) 
+
+/* Compare-and-revert feedback throttle (CSE220 Lab 3 Part 4). Used instead of the
+   default feedback throttle when pref_throttlefb_on is also set. Distance follows
+   lateness, degree follows accuracy, one change per update, and a change that lowers
+   useful prefetches or accuracy is reverted. */
+DEF_PARAM(pref_stream_cmp_throttle          , PREF_STREAM_CMP_THROTTLE       , Flag   , Flag      ,FALSE     ,      )
+DEF_PARAM(pref_stream_cmp_acc_lo            , PREF_STREAM_CMP_ACC_LO         , float  , float     ,0.20      ,      ) // degree down below this accuracy
+DEF_PARAM(pref_stream_cmp_acc_hi            , PREF_STREAM_CMP_ACC_HI         , float  , float     ,0.75      ,      ) // degree up above this accuracy
+DEF_PARAM(pref_stream_cmp_late_hi           , PREF_STREAM_CMP_LATE_HI        , float  , float     ,0.10      ,      ) // distance up above this lateness (late/useful)
+DEF_PARAM(pref_stream_cmp_acc_drop          , PREF_STREAM_CMP_ACC_DROP       , float  , float     ,0.05      ,      ) // revert if accuracy falls by more than this
+DEF_PARAM(pref_stream_cmp_cooldown          , PREF_STREAM_CMP_COOLDOWN       , uns    , uns       ,2         ,      ) // updates with no increases after a revert
+/* Coupled variant: one level moves distance and degree together through the stock
+   tables, and the level decays back to the start level (2) so it cannot get stuck. */
+DEF_PARAM(pref_stream_cmp_coupled           , PREF_STREAM_CMP_COUPLED        , Flag   , Flag      ,FALSE     ,      )
+DEF_PARAM(pref_stream_cmp_decay             , PREF_STREAM_CMP_DECAY          , uns    , uns       ,1         ,      ) // updates away from level 2 before stepping back (0 = no decay)

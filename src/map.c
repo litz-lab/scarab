@@ -50,6 +50,7 @@
 #include "map_rename.h"
 #include "model.h"
 #include "op_info.h"
+#include "pc_profile.h"
 #include "statistics.h"
 #include "thread.h"
 
@@ -416,6 +417,8 @@ void map_dep_fetch(Op* op) {
   } else {
     map_dep_check_lookahead(op);
   }
+
+  pc_profile_map(op);
 
   // write the op for its consumers
   map_dep_write_map(op, op->off_path ? &map_data->offpath_map : &map_data->onpath_map, &map_data->oracle_mem_hash);

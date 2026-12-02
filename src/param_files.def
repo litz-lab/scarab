@@ -42,6 +42,7 @@
 #include "prefetcher/pref_ghb.param.def"
 #include "prefetcher/pref_stride.param.def"
 #include "prefetcher/pref_stridepc.param.def"
+#include "prefetcher/pref_ipcp.param.def"
 #include "prefetcher/pref_phase.param.def"
 #include "prefetcher/pref_2dc.param.def"
 #include "prefetcher/pref_markov.param.def"

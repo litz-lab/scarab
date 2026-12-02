@@ -67,6 +67,7 @@
 #include "ramulator.param.h"
 
 #include "ramulator.h"
+#include "pc_profile.h"
 
 /**************************************************************************************/
 /* Macros */
@@ -1674,6 +1675,8 @@ static void mem_complete_mlc_access(Mem_Req* req) {
 
       mem_insert_req_into_mshr(req, &mem->mlc_mshr);
       STAT_EVENT(req->proc_id, L1_ACCESS);
+      if (req->type == MRT_DFETCH && !req->off_path)
+        pc_profile_mlc_miss(req->proc_id, req->loadPC, req->addr);
 
       if (!PREF_ORACLE_TRAIN_ON &&
           ((req->type == MRT_DFETCH) || (req->type == MRT_DSTORE) || (PREF_I_TOGETHER && req->type == MRT_IFETCH) ||

@@ -63,6 +63,7 @@
 #include "sim.h"
 #include "statistics.h"
 #include "thread.h"
+#include "pc_profile.h"
 #include "xed-iclass-enum.h"
 
 /* Macros */
@@ -487,6 +488,7 @@ void node_retire() {
     op_assert_cycles_set_at_retire(op);
     STAT_EVENT(op->proc_id, OP_WAIT_0 + MIN2(op_get_sched_cycle(op) - real_rdy_cycle, 31));
     STAT_EVENT(op->proc_id, OP_RETIRED);  // Counts all ops retired, not just those in primary thread
+    pc_profile_retire(op);
 
     DEBUG(node->proc_id, "Retiring op_num:%s\n", unsstr64(op->op_num));
 

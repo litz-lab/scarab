@@ -64,6 +64,7 @@
 /* Global Variables */
 
 extern Dcache_Stage* dc;
+extern HWP_Common pref;  // prefetch framework state (pref_common.c); read for update_acc
 
 /***************************************************************************************/
 /* Local Prototypes */
@@ -158,6 +159,10 @@ void init_stream_core(HWP* hwp, Pref_Stream* pref_stream_core) {
     pref_stream_core[proc_id].num_tosend_vals[3] = 4;
     pref_stream_core[proc_id].num_tosend_vals[4] = 4;
     pref_stream_core[proc_id].num_tosend_vals[5] = 6;
+
+    // Compare-and-revert throttle starts at the default: distance 16 (index 2), degree 2 (index 1)
+    pref_stream_core[proc_id].cmp_dist_lvl = 2;
+    pref_stream_core[proc_id].cmp_deg_lvl = 1;
   }
 
   if (!PREF_STREAM_PER_CORE_ENABLE) {
@@ -199,7 +204,10 @@ void pref_stream_train(Pref_Stream* pref_stream, uns8 proc_id, Addr line_addr, A
     }
 
     if (PREF_THROTTLEFB_ON) {
-      pref_stream_throttle_fb(pref_stream, proc_id);
+      if (PREF_STREAM_CMP_THROTTLE)
+        pref_stream_throttle_cmp(pref_stream, proc_id);
+      else
+        pref_stream_throttle_fb(pref_stream, proc_id);
     }
 
     /* search for stream buffer */
@@ -605,6 +613,138 @@ void pref_stream_throttle_fb(Pref_Stream* pref_stream, uns8 proc_id) {
     pref_stream->distance = pref_stream->pref_degree_vals[pref_stream->hwp_info->dyn_degree_core[proc_id]];
     pref_stream->num_tosend = pref_stream->num_tosend_vals[pref_stream->hwp_info->dyn_degree_core[proc_id]];
   }
+}
+
+/* Compare-and-revert throttle (PREF_STREAM_CMP_THROTTLE).
+   Uses the same feedback inputs as the default throttle (usefulness and timeliness),
+   but controls distance and degree separately, changes one knob per update, and
+   undoes a change that made things worse:
+     1. once per fresh measurement, read accuracy, lateness and this interval's useful count
+     2. judge the previous change: if useful prefetches fell or accuracy dropped by more
+        than PREF_STREAM_CMP_ACC_DROP, revert to the snapshot and start a cooldown
+     3. during the cooldown, no increases
+     4. degree follows accuracy: down below ACC_LO, up above ACC_HI
+     5. distance follows lateness: up above LATE_HI (it only comes down by reverting)
+     6. at most one change per update, decreases first; snapshot before changing */
+static const uns cmp_degree_vals[] = {1, 2, 4};
+#define CMP_MAX_DIST_LVL 4  // pref_degree_vals[0..4] = distances {4, 8, 16, 32, 64}
+#define CMP_MAX_DEG_LVL 2   // cmp_degree_vals[0..2] = degrees {1, 2, 4}
+#define CMP_START_LVL 2     // coupled mode: distance 16, degree 2 (same as unthrottled)
+
+void pref_stream_throttle_cmp(Pref_Stream* pref_stream, uns8 proc_id) {
+  HWP_Info* info = pref_stream->hwp_info;
+
+  if (pref.cores[proc_id]->update_acc) {
+    pref.cores[proc_id]->update_acc = FALSE;
+    STAT_EVENT(proc_id, STREAM_CMP_UPDATE);
+
+    // Rule 1. The framework keeps useful as avg_new = 0.5 * avg_old + 0.5 * raw,
+    // so this interval's raw count is 2 * avg_new - avg_old.
+    Counter useful_avg = info->useful_core[proc_id];
+    double useful_raw = 2.0 * (double)useful_avg - (double)pref_stream->cmp_prev_useful_avg;
+    if (useful_raw < 0)
+      useful_raw = 0;
+    pref_stream->cmp_prev_useful_avg = useful_avg;
+
+    // The getters report 1.0 when there is too little data; skip those rules instead.
+    Flag acc_valid = info->useful_core[proc_id] + info->unused_core[proc_id] > 20;
+    Flag late_valid = info->useful_core[proc_id] > 100;
+    float acc = pref_get_accuracy(proc_id, info->id);
+    float late = pref_get_timeliness(proc_id, info->id);  // late / useful
+
+    Flag acted = FALSE;
+
+    // Rule 2: judge the change made at the previous update.
+    if (pref_stream->cmp_changed) {
+      pref_stream->cmp_changed = FALSE;
+      Flag useful_fell = useful_raw < pref_stream->cmp_snap_useful;
+      Flag acc_fell = acc_valid && acc < pref_stream->cmp_snap_acc - PREF_STREAM_CMP_ACC_DROP;
+      if (useful_fell || acc_fell) {
+        pref_stream->cmp_dist_lvl = pref_stream->cmp_snap_dist_lvl;
+        pref_stream->cmp_deg_lvl = pref_stream->cmp_snap_deg_lvl;
+        pref_stream->cmp_cooldown = PREF_STREAM_CMP_COOLDOWN;
+        STAT_EVENT(proc_id, STREAM_CMP_REVERT);
+        acted = TRUE;  // the revert is this update's change
+      } else {
+        STAT_EVENT(proc_id, STREAM_CMP_KEEP);
+      }
+    }
+
+    if (!acted && PREF_STREAM_CMP_COUPLED) {
+      // Coupled mode: one level (cmp_dist_lvl) drives distance and degree through the
+      // stock tables. Away from the start level, decay back first; otherwise low accuracy
+      // lowers the level and lateness raises it, and the cooldown blocks both.
+      uns lvl = pref_stream->cmp_dist_lvl;
+      uns new_lvl = lvl;
+      if (PREF_STREAM_CMP_DECAY > 0 && lvl != CMP_START_LVL) {
+        if (++pref_stream->cmp_held >= PREF_STREAM_CMP_DECAY) {
+          // Stepping toward the start level is not judged: it is the safe direction.
+          pref_stream->cmp_dist_lvl = lvl > CMP_START_LVL ? lvl - 1 : lvl + 1;
+          pref_stream->cmp_held = 0;
+          STAT_EVENT(proc_id, STREAM_CMP_DECAY);
+        }
+      } else if (pref_stream->cmp_cooldown > 0) {
+        pref_stream->cmp_cooldown--;
+      } else if (acc_valid && acc < PREF_STREAM_CMP_ACC_LO && lvl > 0) {
+        new_lvl = lvl - 1;
+        STAT_EVENT(proc_id, STREAM_CMP_LVL_DOWN);
+      } else if (late_valid && late > PREF_STREAM_CMP_LATE_HI && lvl < CMP_MAX_DIST_LVL) {
+        new_lvl = lvl + 1;
+        STAT_EVENT(proc_id, STREAM_CMP_LVL_UP);
+      }
+
+      if (new_lvl != lvl) {
+        pref_stream->cmp_snap_dist_lvl = lvl;
+        pref_stream->cmp_snap_useful = useful_raw;
+        pref_stream->cmp_snap_acc = acc;
+        pref_stream->cmp_changed = TRUE;
+        pref_stream->cmp_dist_lvl = new_lvl;
+        pref_stream->cmp_held = 0;
+      }
+    } else if (!acted) {
+      // Rule 3: no increases during the cooldown.
+      Flag allow_increase = TRUE;
+      if (pref_stream->cmp_cooldown > 0) {
+        pref_stream->cmp_cooldown--;
+        allow_increase = FALSE;
+      }
+
+      // Rules 4-6: at most one change, decreases first.
+      uns new_dist = pref_stream->cmp_dist_lvl;
+      uns new_deg = pref_stream->cmp_deg_lvl;
+      if (acc_valid && acc < PREF_STREAM_CMP_ACC_LO && new_deg > 0) {
+        new_deg--;
+        STAT_EVENT(proc_id, STREAM_CMP_DEG_DOWN);
+      } else if (allow_increase && late_valid && late > PREF_STREAM_CMP_LATE_HI && new_dist < CMP_MAX_DIST_LVL) {
+        new_dist++;
+        STAT_EVENT(proc_id, STREAM_CMP_DIST_UP);
+      } else if (allow_increase && acc_valid && acc > PREF_STREAM_CMP_ACC_HI && new_deg < CMP_MAX_DEG_LVL) {
+        new_deg++;
+        STAT_EVENT(proc_id, STREAM_CMP_DEG_UP);
+      }
+
+      if (new_dist != pref_stream->cmp_dist_lvl || new_deg != pref_stream->cmp_deg_lvl) {
+        // Snapshot the current config and its measurements before changing.
+        pref_stream->cmp_snap_dist_lvl = pref_stream->cmp_dist_lvl;
+        pref_stream->cmp_snap_deg_lvl = pref_stream->cmp_deg_lvl;
+        pref_stream->cmp_snap_useful = useful_raw;
+        pref_stream->cmp_snap_acc = acc;
+        pref_stream->cmp_changed = TRUE;
+        pref_stream->cmp_dist_lvl = new_dist;
+        pref_stream->cmp_deg_lvl = new_deg;
+      }
+    }
+
+    STAT_EVENT(proc_id, STREAM_CMP_DIST_LVL_0 + pref_stream->cmp_dist_lvl);
+    STAT_EVENT(proc_id, STREAM_CMP_DEG_LVL_0 + pref_stream->cmp_deg_lvl);
+  }
+
+  // Apply the levels.
+  pref_stream->distance = pref_stream->pref_degree_vals[pref_stream->cmp_dist_lvl];
+  if (PREF_STREAM_CMP_COUPLED)
+    pref_stream->num_tosend = pref_stream->num_tosend_vals[pref_stream->cmp_dist_lvl];
+  else
+    pref_stream->num_tosend = cmp_degree_vals[pref_stream->cmp_deg_lvl];
 }
 
 /* TRUE when any stream instance exists (used by memory.c to gate the

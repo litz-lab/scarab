@@ -1,0 +1,57 @@
+/***************************************************************************************
+ * File         : prefetcher/pref_ipcp.param.def
+ * Description  : Parameters for the IPCP-style L1D prefetcher (CSE 220 Lab 4)
+ ***************************************************************************************/
+
+DEF_PARAM(debug_pref_ipcp      , DEBUG_PREF_IPCP      , Flag , Flag , FALSE , )
+// IP table: sets x ways entries, indexed by a hash of the load PC
+DEF_PARAM(pref_ipcp_sets       , PREF_IPCP_SETS       , uns  , uns  , 256   , )
+DEF_PARAM(pref_ipcp_ways       , PREF_IPCP_WAYS       , uns  , uns  , 4     , )
+// constant-stride (CS) class: confidence (0..3) needed before prefetching
+DEF_PARAM(pref_ipcp_cs_conf    , PREF_IPCP_CS_CONF    , uns  , uns  , 2     , )
+// keep CS confidence when the delta is a same-direction multiple of the stride that lands inside the
+// already-prefetched window (the PC skipped lines but is still walking the stream), as stridepc does
+DEF_PARAM(pref_ipcp_cs_multiple, PREF_IPCP_CS_MULTIPLE, Flag , Flag , TRUE  , )
+// max prefetches issued per triggering access
+DEF_PARAM(pref_ipcp_degree     , PREF_IPCP_DEGREE     , uns  , uns  , 4     , )
+// timely distance (in strides): ceil(latency / cycles-per-stride) + late boost, clamped
+DEF_PARAM(pref_ipcp_lat        , PREF_IPCP_LAT        , uns  , uns  , 300   , )
+DEF_PARAM(pref_ipcp_min_dist   , PREF_IPCP_MIN_DIST   , uns  , uns  , 2     , )
+DEF_PARAM(pref_ipcp_max_dist   , PREF_IPCP_MAX_DIST   , uns  , uns  , 16    , )
+// allocate IP-table entries on demand hits too (FALSE: only on misses / prefetch hits, like stridepc)
+DEF_PARAM(pref_ipcp_alloc_hit  , PREF_IPCP_ALLOC_HIT  , Flag , Flag , FALSE , )
+// late detection: table of recently issued prefetch lines with their issue cycle. A demand miss on
+// a line issued within LATE_WIN cycles is a prefetch still in flight (late), not a dropped/evicted one.
+DEF_PARAM(pref_ipcp_recent     , PREF_IPCP_RECENT     , uns  , uns  , 256   , )
+DEF_PARAM(pref_ipcp_late_win   , PREF_IPCP_LATE_WIN   , uns  , uns  , 1000  , )
+// late feedback: +1 stride of distance per late prefetch, decays every N line advances without one
+DEF_PARAM(pref_ipcp_boost_max  , PREF_IPCP_BOOST_MAX  , uns  , uns  , 16    , )
+DEF_PARAM(pref_ipcp_boost_decay, PREF_IPCP_BOOST_DECAY, uns  , uns  , 64    , )
+// global-stream (GS) class: region table of 2 KB regions (32 lines)
+DEF_PARAM(pref_ipcp_gs_on      , PREF_IPCP_GS_ON      , Flag , Flag , TRUE  , )
+DEF_PARAM(pref_ipcp_regions    , PREF_IPCP_REGIONS    , uns  , uns  , 64    , )
+DEF_PARAM(pref_ipcp_gs_dense   , PREF_IPCP_GS_DENSE   , uns  , uns  , 24    , )
+// accuracy throttle (per PC): every EPOCH prefetches, accuracy = (used + late) / issued.
+//   >= HI: full degree, >= LO: half degree, < LO: 1 prefetch on 1 in 8 triggers (keeps sampling)
+DEF_PARAM(pref_ipcp_throttle   , PREF_IPCP_THROTTLE   , Flag , Flag , FALSE , )
+DEF_PARAM(pref_ipcp_epoch      , PREF_IPCP_EPOCH      , uns  , uns  , 64    , )
+DEF_PARAM(pref_ipcp_acc_hi     , PREF_IPCP_ACC_HI     , uns  , uns  , 50    , )
+DEF_PARAM(pref_ipcp_acc_lo     , PREF_IPCP_ACC_LO     , uns  , uns  , 15    , )
+// next-line (NL) class (IPCP): a demand miss from a PC with no stride/stream class prefetches the
+// next NL_DEGREE lines. Gated by NL accuracy: every NL_EPOCH NL prefetches, if useful/issued < NL_ACC %
+// NL turns off for the next epoch, except 1 in 8 misses still prefetch so accuracy keeps being measured.
+DEF_PARAM(pref_ipcp_nl_on      , PREF_IPCP_NL_ON      , Flag , Flag , FALSE , )
+DEF_PARAM(pref_ipcp_nl_degree  , PREF_IPCP_NL_DEGREE  , uns  , uns  , 1     , )
+DEF_PARAM(pref_ipcp_nl_epoch   , PREF_IPCP_NL_EPOCH   , uns  , uns  , 256   , )
+DEF_PARAM(pref_ipcp_nl_acc     , PREF_IPCP_NL_ACC     , uns  , uns  , 40    , )
+// L2 fallback (needs throttle): a level-0 PC's non-sampled triggers prefetch up to L2_DEGREE
+// lines into the MLC instead of being dropped
+DEF_PARAM(pref_ipcp_l2_fallback, PREF_IPCP_L2_FALLBACK, Flag , Flag , FALSE , )
+DEF_PARAM(pref_ipcp_l2_degree  , PREF_IPCP_L2_DEGREE  , uns  , uns  , 2     , )
+// complex-stride (CPLX) class (IPCP): each PC keeps a signature of its recent line deltas;
+// a shared table (2^SIG_BITS entries) maps signature -> next delta + 2-bit confidence.
+// Used when CS is not confident; walks the predicted delta chain up to CPLX_DEGREE lines ahead.
+DEF_PARAM(pref_ipcp_cplx_on    , PREF_IPCP_CPLX_ON    , Flag , Flag , FALSE , )
+DEF_PARAM(pref_ipcp_cplx_sig_bits, PREF_IPCP_CPLX_SIG_BITS, uns, uns , 10    , )
+DEF_PARAM(pref_ipcp_cplx_conf  , PREF_IPCP_CPLX_CONF  , uns  , uns  , 2     , )
+DEF_PARAM(pref_ipcp_cplx_degree, PREF_IPCP_CPLX_DEGREE, uns  , uns  , 3     , )

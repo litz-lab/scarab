@@ -104,7 +104,7 @@ bool signal_handler(THREADID tid, INT32 sig, CONTEXT* ctxt, bool hasHandler,
               checkpoints[idx].unretireable_instruction = true;
               // it never reaches IPOINT_AFTER: execution resumes at next_eip with this context
               if (checkpoints[idx].ctxt_kind == CTXT_NONE) {
-                PIN_SaveContext(ctxt, &checkpoints[idx].ctxt);
+                PIN_SaveContext(ctxt, checkpoints[idx].ctxt_buf());
                 checkpoints[idx].ctxt_kind = CTXT_POST;
               }
               break;

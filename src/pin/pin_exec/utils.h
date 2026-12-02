@@ -121,6 +121,21 @@ struct ProcState {
 
   ProcState() : mem_state_list(NULL), num_mem_state(0) {}
 
+  // CirBuf::double_capacity moves entries by assignment. A CONTEXT is not byte-copyable (its FP state
+  // is aligned inside the object), so copy it with PIN_SaveContext. mem_state_list ownership moves along.
+  ProcState& operator=(const ProcState& o) {
+    uid = o.uid;
+    mem_state_list = o.mem_state_list;
+    num_mem_state = o.num_mem_state;
+    PIN_SaveContext(&o.ctxt, &ctxt);
+    ctxt_kind = o.ctxt_kind;
+    unretireable_instruction = o.unretireable_instruction;
+    wrongpath = o.wrongpath;
+    wrongpath_nop_mode = o.wrongpath_nop_mode;
+    wpnm_eip = o.wpnm_eip;
+    return *this;
+  }
+
   void init(UINT64 _uid, bool _u_i, bool _wrongpath, bool _wrongpath_nop_mode,
             ADDRINT _wpnm_eip, UINT _num_mem_state) {
     uid                      = _uid;

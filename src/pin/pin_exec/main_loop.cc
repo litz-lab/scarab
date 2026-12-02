@@ -78,6 +78,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
         return;
       } else if (post && !on_wrongpath_nop_mode) {
         ASSERTM(0, enter_ff, "Recover before uid %" PRIu64 " needs a pre-execution context\n", uid);
+        jit_cause = 1;
         PIN_ExecuteAt(&last_ctxt);
         ASSERTM(0, false, "PIN_ExecuteAt did not redirect execution.\n");
       } else {
@@ -93,7 +94,8 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
           } else {
             idx = checkpoints.remove_from_cir_buf_tail();
           }
-          PIN_ExecuteAt(&last_ctxt);
+          jit_cause = 1;
+        PIN_ExecuteAt(&last_ctxt);
           ASSERTM(0, false, "PIN_ExecuteAt did not redirect execution.\n");
         } else {
           ADDRINT prev_eip = checkpoints[idx].wpnm_eip;
@@ -136,7 +138,8 @@ void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
   if(on_wrongpath_nop_mode) {
     next_eip = ADDR_MASK(inst_addr);
   } else {
-    PIN_ExecuteAt(&last_ctxt);
+    jit_cause = 1;
+        PIN_ExecuteAt(&last_ctxt);
     ASSERTM(0, false, "PIN_ExecuteAt did not redirect execution.\n");
   }
 }

@@ -76,6 +76,7 @@ extern UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 // A wrong-path access the app could not make goes to a scratch page (reads see zeros) instead of faulting.
 ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write);
 extern UINT64 wrongpath_resteers;
+extern int jit_cause;  // measurement only
 
 // Excpetion handling
 extern bool              seen_rightpath_exc_mode;

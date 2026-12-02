@@ -20,6 +20,7 @@
  */
 
 #include <algorithm>
+#include <map>
 #include <cinttypes>
 #include <elf.h>
 #include <fstream>
@@ -523,7 +524,28 @@ void insert_wrongpath_mem_resteer(const INS& ins) {
   }
 }
 
+// measurement only: trace compiles per head, path and cause (jit_cause: 0 flow, 1 PIN_ExecuteAt, 2 signal)
+struct Jit_Head { UINT32 n[2]; UINT32 last_ins; };
+std::map<ADDRINT, Jit_Head> jit_heads;
+UINT64 jit_first[2][3], jit_again[2][3], jit_same_shape[2], jit_new_shape[2], jit_ins[2], jit_cross[2];
+
 void instrumentation_func_per_trace(TRACE trace, void* v) {
+  if (!hyper_ff && started && !fast_forward_count) {
+    const int wp = on_wrongpath;
+    Jit_Head& h = jit_heads[TRACE_Address(trace)];
+    const UINT32 ins = TRACE_NumIns(trace);
+    if (h.n[0] + h.n[1] == 0) {
+      jit_first[wp][jit_cause]++;
+    } else {
+      jit_again[wp][jit_cause]++;
+      (h.last_ins == ins ? jit_same_shape : jit_new_shape)[wp]++;
+      if (h.n[wp] == 0) jit_cross[wp]++;  // head compiled before only on the other path
+    }
+    h.n[wp]++;
+    h.last_ins = ins;
+    jit_ins[wp] += ins;
+    jit_cause = 0;
+  }
 #ifdef DEBUG_PRINT
   stringstream instructions_ss;
 
@@ -615,6 +637,24 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 }  // namespace
 
 void Fini(INT32 code, void* v) {
+  for (int wp = 0; wp < 2; wp++)
+    *out << "JITDUP " << (wp ? "wrongpath" : "rightpath") << " first flow/execute_at/signal " << jit_first[wp][0] << "/"
+         << jit_first[wp][1] << "/" << jit_first[wp][2] << " again flow/execute_at/signal " << jit_again[wp][0] << "/"
+         << jit_again[wp][1] << "/" << jit_again[wp][2] << " again_same_shape " << jit_same_shape[wp]
+         << " again_new_shape " << jit_new_shape[wp] << " first_on_this_path_seen_on_other " << jit_cross[wp] << " ins "
+         << jit_ins[wp] << endl;
+  UINT64 hist[6] = {};  // heads compiled 1, 2, 3-4, 5-8, 9-16, >16 times
+  std::vector<std::pair<UINT32, ADDRINT>> top;
+  for (auto& e : jit_heads) {
+    const UINT32 c = e.second.n[0] + e.second.n[1];
+    hist[c <= 1 ? 0 : c <= 2 ? 1 : c <= 4 ? 2 : c <= 8 ? 3 : c <= 16 ? 4 : 5]++;
+    top.push_back({c, e.first});
+  }
+  std::sort(top.rbegin(), top.rend());
+  *out << "JITDUP heads " << jit_heads.size() << " hist 1:" << hist[0] << " 2:" << hist[1] << " 3-4:" << hist[2]
+       << " 5-8:" << hist[3] << " 9-16:" << hist[4] << " >16:" << hist[5] << endl;
+  for (size_t i = 0; i < top.size() && i < 8; i++)
+    *out << "JITDUP top " << std::hex << top[i].second << std::dec << " " << top[i].first << endl;
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "Fini reached, app exit code=%d\n.", code);
   *out << "WRONGPATH_BLOCKS unmapped " << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNMAPPED] << " undecodable "

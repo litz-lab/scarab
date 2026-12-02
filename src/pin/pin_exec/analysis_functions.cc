@@ -71,6 +71,7 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
 }
 
 UINT64 wrongpath_resteers;
+int jit_cause;
 ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write) {
   // two pages each: a page offset plus an access of up to a page
   static void* const zeros = mmap(NULL, 2 * 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

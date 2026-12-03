@@ -56,7 +56,8 @@ class TraceReaderMemtrace : public TraceReader {
   void processInst(InstInfo* _info, instr_t* predecoded_dr);
   /// When non-null and encoding_is_new, use this instead of decoding again (caller-owned).
   void processDrIsaInst(InstInfo* _info, bool has_another_mem, instr_t* predecoded);
-  DecodedInst* lookupDecoded();
+  DecodedInst* lookupDecoded(instr_t* dr_isa = nullptr);
+  void drIsaKeyBytes(instr_t* drinst, uint64_t* lsb, uint64_t* msb);
   uint32_t add_dependency_info(ctype_pin_inst* info, instr_t* drinst);
   void fill_in_basic_info(ctype_pin_inst* info, instr_t* drinst, size_t size, dynamorio::drmemtrace::trace_type_t type);
   bool typeIsMem(dynamorio::drmemtrace::trace_type_t _type);

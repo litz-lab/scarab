@@ -977,30 +977,47 @@ void TraceReaderMemtrace::fill_in_basic_info(ctype_pin_inst* info, instr_t* drin
   info->st.is_repeat = false;
   info->st.is_gather_scatter = false;
 
-  // Note that for DR_ISA the instr_length (encoding bytes) is unequal to size (nextPC-PC)
-  for (int ii = 0; (ii < 8) && (ii < instr_length(dcontext_, drinst)); ii++) {
-    info->st.inst_binary_lsb = (info->st.inst_binary_lsb << 8) + instr_get_raw_byte(drinst, ii);
-  }
-  for (int ii = 8; (ii < 16) && (ii < instr_length(dcontext_, drinst)); ii++) {
-    info->st.inst_binary_msb = (info->st.inst_binary_msb << 8) + instr_get_raw_byte(drinst, ii);
-  }
+  uint64_t lsb, msb;  // st is packed: no pointers into it
+  drIsaKeyBytes(drinst, &lsb, &msb);
+  info->st.inst_binary_lsb = lsb;
+  info->st.inst_binary_msb = msb;
 
   info->st.scarab_marker_roi_begin = false;
   info->st.scarab_marker_roi_end = false;
 }
 
+// The key bytes of a DR_ISA instruction, as its decode-cache entry stores them: encoding bytes 0..7 in
+// lsb and 8..15 in msb. Note that for DR_ISA the instr_length (encoding bytes) is unequal to size
+// (nextPC-PC), so the XED-path packing over size bytes (lookupDecoded) would give a different key.
+void TraceReaderMemtrace::drIsaKeyBytes(instr_t* drinst, uint64_t* lsb, uint64_t* msb) {
+  const int len = instr_length(dcontext_, drinst);
+  *lsb = 0;
+  *msb = 0;
+  for (int ii = 0; (ii < 8) && (ii < len); ii++) {
+    *lsb = (*lsb << 8) + instr_get_raw_byte(drinst, ii);
+  }
+  for (int ii = 8; (ii < 16) && (ii < len); ii++) {
+    *msb = (*msb << 8) + instr_get_raw_byte(drinst, ii);
+  }
+}
+
 // The decode-cache entry for this record, or null if it must be decoded. A record with an
 // encoding (encoding_is_new; the trace re-sends it at every chunk) is looked up by its bytes and
 // becomes the PC's current encoding; one without uses the PC's current encoding.
-DecodedInst* TraceReaderMemtrace::lookupDecoded() {
+// dr_isa: the record's DR_ISA decode, whose key is packed differently (drIsaKeyBytes); null for XED.
+DecodedInst* TraceReaderMemtrace::lookupDecoded(instr_t* dr_isa) {
   const uint64_t pc = mt_ref_.instr.addr;
   if (!mt_ref_.instr.encoding_is_new)
     return decode_cache_find(proc_id_, pc);
   uint64_t lsb = 0, msb = 0;  // first and last 8 bytes, as fill_in_basic_info stores them
-  for (size_t ii = 0; ii < 8 && ii < mt_ref_.instr.size; ii++)
-    lsb = (lsb << 8) + mt_ref_.instr.encoding[ii];
-  for (size_t ii = 0; ii < 16 && ii < mt_ref_.instr.size; ii++)
-    msb = (msb << 8) + mt_ref_.instr.encoding[ii];
+  if (dr_isa) {
+    drIsaKeyBytes(dr_isa, &lsb, &msb);
+  } else {
+    for (size_t ii = 0; ii < 8 && ii < mt_ref_.instr.size; ii++)
+      lsb = (lsb << 8) + mt_ref_.instr.encoding[ii];
+    for (size_t ii = 0; ii < 16 && ii < mt_ref_.instr.size; ii++)
+      msb = (msb << 8) + mt_ref_.instr.encoding[ii];
+  }
   DecodedInst* decoded = decode_cache_find_encoding(proc_id_, pc, lsb, msb, mt_ref_.instr.size);
   if (decoded)
     decode_cache_make_current(proc_id_, pc, decoded);
@@ -1010,9 +1027,10 @@ DecodedInst* TraceReaderMemtrace::lookupDecoded() {
 void TraceReaderMemtrace::processDrIsaInst(InstInfo* _info, bool has_another_mem, instr_t* predecoded) {
   assert(mt_ref_.instr.size);
   _info->pc = mt_ref_.instr.addr;
-  DecodedInst* decoded = lookupDecoded();
+  assert(predecoded != nullptr);
+  DecodedInst* decoded = lookupDecoded(predecoded);
   if (decoded == nullptr) {
-    assert(mt_ref_.instr.encoding_is_new && predecoded != nullptr);
+    assert(mt_ref_.instr.encoding_is_new);
     ctype_pin_inst cinst = {};
 
     fill_in_basic_info(&cinst, predecoded, mt_ref_.instr.size, mt_ref_.instr.type);

@@ -226,7 +226,8 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
       generate_ft_info();
       return event;
     }
-    STAT_EVENT(proc_id, FTQ_FETCHED_INS_ONPATH + off_path);
+    if (collect_stats)
+      STAT_EVENT(proc_id, FTQ_FETCHED_INS_ONPATH + off_path);
   } while (get_end_reason() == FT_NOT_ENDED);
 
   generate_ft_info();

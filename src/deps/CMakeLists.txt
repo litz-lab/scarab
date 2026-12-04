@@ -23,9 +23,14 @@ endif()
 
 set($ENV{TARGET} ia32)
 add_library(xed INTERFACE)
-target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/include/public/xed/)
-target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/)
-target_link_libraries(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/libxed.a)
+if(SCARAB_IN_PIN)
+  # Inside the PIN tool, XED is PIN's: its headers must match the iclass numbers PIN decodes.
+  target_include_directories(xed INTERFACE $ENV{PIN_ROOT}/extras/xed-intel64/include/xed/)
+else()
+  target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/include/public/xed/)
+  target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/)
+  target_link_libraries(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/libxed.a)
+endif()
 
 # The trace frontends; DynamoRIO does not build with PIN's runtime (SCARAB_IN_PIN).
 if(NOT SCARAB_IN_PIN)

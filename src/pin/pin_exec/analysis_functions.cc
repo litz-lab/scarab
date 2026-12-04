@@ -35,6 +35,8 @@ static const ADDRINT DUMMY_NOP_BASE = (ADDRINT)0x100;
 UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 int dbg_src;
 ADDRINT dbg_ring[16];
+ADDRINT dbg_wp_pc[512];
+UINT64 dbg_wp_uid[512], dbg_wp_n;
 UINT64 dbg_ring_n, dbg_redirs, dbg_last_redir_tgt, dbg_since_redir, dbg_last_redir_from;
 static UINT64 dbg_rets;
 static UINT64 dbg_src_n[4];
@@ -479,6 +481,10 @@ void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr,
   next_eip = ADDR_MASK(n_eip);
   if (on_wrongpath && !fast_forward_count) {
     dbg_ring[dbg_ring_n++ & 15] = ADDR_MASK(curr_eip);
+    if (dbg_wp_n < 512) {
+      dbg_wp_pc[dbg_wp_n] = ADDR_MASK(curr_eip);
+      dbg_wp_uid[dbg_wp_n++] = uid_ctr;
+    }
     dbg_since_redir++;
   }
 
@@ -517,6 +523,12 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
 
     Wrongpath_Nop_Mode_Reason reason;
     if (on_wrongpath && (dbg_src = 2, reason = wrongpath_block(target_addr))) {
+      if (reason == WPNM_REASON_WRONG_PATH_UNMAPPED && dbg_rets < 20) {
+        fprintf(stderr, "DBGWPATH n %lu:", dbg_wp_n);
+        for (UINT64 i = 0; i < dbg_wp_n; i++)
+          fprintf(stderr, " %lx", (unsigned long)dbg_wp_pc[i]);
+        fprintf(stderr, "\n");
+      }
       if (reason == WPNM_REASON_WRONG_PATH_UNMAPPED && dbg_rets++ < 50) {
         fprintf(stderr, "DBGRET ret_pc %lx popped %lx rsp %lx redirs %lu last_redir %lx->%lx insts_since %lu path",
                 (unsigned long)dbg_ring[(dbg_ring_n - 1) & 15], (unsigned long)target_addr, (unsigned long)read_addr,

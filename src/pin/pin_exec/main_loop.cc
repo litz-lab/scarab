@@ -25,6 +25,7 @@
 
 extern int dbg_src;
 extern ADDRINT dbg_ring[16];
+extern UINT64 dbg_wp_uid[512], dbg_wp_n;
 extern UINT64 dbg_ring_n, dbg_redirs, dbg_last_redir_tgt, dbg_since_redir, dbg_last_redir_from;
 #include "scarab_interface.h"
 
@@ -68,7 +69,8 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
 
       on_wrongpath          = checkpoints[idx].wrongpath;
       on_wrongpath_nop_mode = checkpoints[idx].wrongpath_nop_mode;
-      if (!on_wrongpath) dbg_redirs = dbg_ring_n = 0;
+      if (!on_wrongpath) dbg_redirs = dbg_ring_n = dbg_wp_n = 0;
+      while (dbg_wp_n && dbg_wp_uid[dbg_wp_n - 1] >= uid_ctr) dbg_wp_n--;
       generate_dummy_nops   = (generate_dummy_nops && on_wrongpath_nop_mode);
       // A branch's POST context already includes its own execution (and memory writes):
       // redirect from it, or resume after it without re-executing it.

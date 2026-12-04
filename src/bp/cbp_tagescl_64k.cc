@@ -1091,6 +1091,24 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
   }
 
   if (stat_on) {
+    if (tage_component == TAGE_SC) {
+      int bias_sum = (2 * Bias[INDBIAS(Pstate)] + 1) + (2 * BiasSK[INDBIASSK(Pstate)] + 1) +
+                     (2 * BiasBank[INDBIASBANK(Pstate)] + 1);
+#ifdef VARTHRES
+      bias_sum = (1 + (WB[INDUPDS] >= 0)) * bias_sum;
+#endif
+      int gehl_sum = Pstate.LSUM - bias_sum;
+
+      bool tage_pred = Pstate.pred_inter;
+      bool bias_wants_flip = ((bias_sum >= 0) != tage_pred);
+      bool gehl_wants_flip = ((gehl_sum >= 0) != tage_pred);
+
+      // 0: bias only, 1: gehl only, 2: both
+      int flip_cause = (bias_wants_flip && gehl_wants_flip) ? 2 : gehl_wants_flip ? 1 : 0;
+      bool mispred = (Pstate.pred_taken != op->oracle_info.dir);
+
+      STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_BIAS_ONLY_CORRECT + flip_cause * 2 + mispred);
+    }
     STAT_EVENT(op->proc_id,
                TAGESCL_COMP_TAGE_BASE_CORRECT + (Pstate.pred_taken != op->oracle_info.dir) + tage_component * 2);
 

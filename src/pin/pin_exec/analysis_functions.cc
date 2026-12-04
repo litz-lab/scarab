@@ -60,8 +60,16 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
     if (xed_decoded_inst_get_attribute(&xedd, XED_ATTRIBUTE_FAR_XFER) ||
         xed_decoded_inst_get_attribute(&xedd, XED_ATTRIBUTE_RING0) || cat == XED_CATEGORY_SYSTEM ||
         cat == XED_CATEGORY_INTERRUPT || cat == XED_CATEGORY_IO || cat == XED_CATEGORY_IOSTRINGOP ||
-        iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV)
+        iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV) {
       reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
+      static std::unordered_set<int> seen;  // DBG
+      const xed_iclass_enum_t ic = xed_decoded_inst_get_iclass(&xedd);
+      if (seen.insert(ic).second)
+        *out << "DBGWP unsupported iclass " << xed_iclass_enum_t2str(ic) << " cat " << xed_category_enum_t2str(cat)
+             << " far " << xed_decoded_inst_get_attribute(&xedd, XED_ATTRIBUTE_FAR_XFER) << " ring0 "
+             << xed_decoded_inst_get_attribute(&xedd, XED_ATTRIBUTE_RING0) << " scarab_op "
+             << iclass_to_scarab(ic).opcode << " addr " << std::hex << addr << std::dec << endl;
+    }
   }
   if (reason == WPNM_NOT_IN_WPNM)
     runnable.insert(addr);

@@ -375,7 +375,8 @@ void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT
     after_ins_restage_op(prev);
   }
 
-  logging(iaddr + info->st.size, iaddr, (flags & PX_FALLTHROUGH) != 0, (flags & PX_LOG_TAKEN) && v.taken);
+  logging(iaddr + info->st.size, iaddr, (flags & PX_FALLTHROUGH) != 0, (flags & PX_LOG_TAKEN) && v.taken,
+          info->st.is_repeat);
   pin_decoder_before(info, iaddr, flags, v);
   switch (cf) {
     case PX_CF_RET:

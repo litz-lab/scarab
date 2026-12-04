@@ -24,6 +24,7 @@
 #include <boost/multi_index_container.hpp>
 #include <memory>
 #include <sstream>
+#include <unordered_set>
 #include <vector>
 
 // #define SC    // 8.2 % if TAGE alone
@@ -95,12 +96,16 @@ class cbp64_gentry  // TAGE global table entry
   uint tag;
   int8_t u;
   uint64_t pc;
+  uint64_t hhash;  // analysis only: hash of the exact global history at allocation
+  int8_t tbl;      // analysis only: logical table that allocated the entry
 
   cbp64_gentry() {
     ctr = 0;
     u = 0;
     tag = 0;
     pc = 0;
+    hhash = 0;
+    tbl = 0;
   }
 
   bool operator==(const cbp64_gentry& other) const {
@@ -215,6 +220,7 @@ struct PredictorStates {
   // We are using on-path history as a seed for MYRANDOM() to ensure deterministic behavior.
   // Using both on/off-path history info should not change entropy of MYRANDOM() substantially
   int on_path_ptghist = 0;
+  int pred_ptghist = 0;  // ptghist at prediction
   long long on_path_phist = 0;
 
   // Hashed index/tag sets for gtable. std::vector owns its storage and value-
@@ -261,6 +267,7 @@ struct PredictorStates {
     AltConf = false;
     AltBank = 0;
     on_path_ptghist = 0;
+    pred_ptghist = 0;
     on_path_phist = 0;
   }
 
@@ -581,6 +588,9 @@ class TAGE64K {
   uint32_t L2Set(uint64_t key) const;
   L2Entry* L2Find(uint64_t key);
   void L2Insert(uint64_t key, const cbp64_gentry& e);
+  uint64_t HistHash(int ptghist, int len);
+  void TrackAlloc(int i, int slot, UINT64 PC, int ptghist);
+  std::array<std::unordered_set<UINT64>, NHIST + 1> alloc_pcs = {};
   void L2WriteBack(int bank, int slot, uint newtag);
   int L2Promote(bool stat_on, uns proc_id);
   void HistoryUpdate(UINT64 PC, OpType opType, bool taken, UINT64 target);

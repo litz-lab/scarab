@@ -54,6 +54,7 @@ TAGE64K& TAGE64K::operator=(const TAGE64K& other) {
   Pstate.AltConf = other.Pstate.AltConf;
   Pstate.AltBank = other.Pstate.AltBank;
   Pstate.on_path_ptghist = other.Pstate.on_path_ptghist;
+  Pstate.pred_ptghist = other.Pstate.pred_ptghist;
   Pstate.on_path_phist = other.Pstate.on_path_phist;
   Pstate.GI = other.Pstate.GI;
   Pstate.GTAG = other.Pstate.GTAG;
@@ -494,6 +495,7 @@ void TAGE64K::SavePredictorStates(Counter key) {
     state.on_path_phist = Pstate.on_path_phist;
     state.on_path_ptghist = Pstate.on_path_ptghist;
   }
+  state.pred_ptghist = Pstate.pred_ptghist;
   assert(NOSKIP[state.HitBank] || state.HitBank == 0);  // HitBank should be valid or 0
   int8_t j = 0;
   for (int i = 0; i <= NHIST; i++) {
@@ -723,6 +725,7 @@ void TAGE64K::UpdateAddr(UINT64 PC, long long path_history, cbp64_folded_history
 //  TAGE PREDICTION: same code at fetch or retire time but the index and tags must recomputed
 void TAGE64K::Tagepred(UINT64 PC) {
   Pstate.HitBank = 0;
+  Pstate.pred_ptghist = Sstate.ptghist;
   Pstate.AltBank = 0;
   UpdateAddr(PC, Sstate.phist, Sstate.ch_i.data(), Sstate.ch_t[0].data(), Sstate.ch_t[1].data());
   Pstate.alttaken = getbim(PC);
@@ -911,6 +914,39 @@ void TAGE64K::L2WriteBack(int bank, int slot, uint newtag) {
   STAT_EVENT(0, TAGE2L_WRITEBACKS);
 }
 
+// exact identity of the last len global-history bits (newest at ptghist)
+uint64_t TAGE64K::HistHash(int ptghist, int len) {
+  uint64_t h = len, w = 0;
+  for (int j = 0; j < len; j++) {
+    w = (w << 1) | Sstate.ghist[(ptghist + j) & (HISTBUFFERLENGTH - 1)];
+    if ((j & 63) == 63) {
+      h = (h ^ w) * 0x9E3779B97F4A7C15ULL;
+      w = 0;
+    }
+  }
+  return (h ^ w) * 0x9E3779B97F4A7C15ULL;
+}
+
+// analysis stats for an allocation into logical table i, before the slot is overwritten
+void TAGE64K::TrackAlloc(int i, int slot, UINT64 PC, int ptghist) {
+  cbp64_gentry& e = gtable[i][slot];
+  STAT_EVENT(0, TAGE_ALLOC_T00 + i);
+  if (e.pc != 0) {
+    STAT_EVENT(0, TAGE_ALLOC_REPL_T00 + i);
+    if (e.pc == PC)
+      STAT_EVENT(0, TAGE_ALLOC_REPL_SAMEPC_T00 + i);
+    if (e.tbl != i)
+      STAT_EVENT(0, TAGE_ALLOC_REPL_XTBL_T00 + i);
+  }
+  // the periodic count is zero right after a stats reset/dump: restart the unique set
+  if (GET_STAT_EVENT(0, TAGE_ALLOC_UNIQ_PC_T00 + i) == 0)
+    alloc_pcs[i].clear();
+  if (alloc_pcs[i].insert(PC).second)
+    STAT_EVENT(0, TAGE_ALLOC_UNIQ_PC_T00 + i);
+  e.hhash = HistHash(ptghist, m[i]);
+  e.tbl = i;
+}
+
 // After a first-level lookup (Pstate filled by Tagepred), probe the second
 // level for every component longer than the first-level provider and swap
 // hits into the first level. Returns the number of promoted entries.
@@ -1097,6 +1133,23 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
     if (TAGESCL64KB_ALT && tage_used_alt && (tage_component_alt == TAGE_SHORT || tage_component_alt == TAGE_LONG))
       STAT_EVENT(op->proc_id, TAGESCL_COMP_TAGE_SHORT_ALT_CORRECT + (Pstate.tage_pred != op->oracle_info.dir) +
                                   (tage_component_alt - TAGE_SHORT) * 2);
+
+    const int hb = Pstate.HitBank;
+    const bool hb_wrong = Pstate.LongestMatchPred != op->oracle_info.dir;
+    STAT_EVENT(op->proc_id, TAGE_PROV_T00 + hb);
+    if (hb_wrong)
+      STAT_EVENT(op->proc_id, TAGE_PROV_WRONG_T00 + hb);
+    if (Pstate.pred_taken != op->oracle_info.dir)
+      STAT_EVENT(op->proc_id, TAGE_FINAL_MISP_T00 + hb);
+    if (hb > 0) {
+      const cbp64_gentry& e = gtable[hb][Pstate.GI[hb]];
+      if (e.pc != PC)
+        STAT_EVENT(op->proc_id, (hb_wrong ? TAGE_ALIAS_PC_WRONG_T00 : TAGE_ALIAS_PC_T00) + hb);
+      else if (e.tbl != hb)
+        STAT_EVENT(op->proc_id, (hb_wrong ? TAGE_ALIAS_TBL_WRONG_T00 : TAGE_ALIAS_TBL_T00) + hb);
+      else if (e.hhash != HistHash(Pstate.pred_ptghist, m[hb]))
+        STAT_EVENT(op->proc_id, (hb_wrong ? TAGE_ALIAS_HIST_WRONG_T00 : TAGE_ALIAS_HIST_T00) + hb);
+    }
 
     if (Pstate.HitBank > 0) {
       if (gtable[Pstate.HitBank][Pstate.GI[Pstate.HitBank]].pc != PC)
@@ -1425,6 +1478,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
 #endif
           {
             L2WriteBack(i, pstate.GI[idx], pstate.GTAG[idx]);
+            TrackAlloc(i, pstate.GI[idx], PC, pstate.pred_ptghist);
             gtable[i][pstate.GI[idx]].tag = pstate.GTAG[idx];
             gtable[i][pstate.GI[idx]].pc = PC;
             gtable[i][pstate.GI[idx]].ctr = (resolveDir) ? 0 : -1;
@@ -1438,6 +1492,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
           }
 #ifdef OPTREMP
           else {
+            STAT_EVENT(0, TAGE_ALLOC_BLOCKED_CTR_T00 + i);
             if (gtable[i][pstate.GI[idx]].ctr > 0)
               gtable[i][pstate.GI[idx]].ctr--;
             else
@@ -1449,6 +1504,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
         }
 
         else {
+          STAT_EVENT(0, TAGE_ALLOC_BLOCKED_U_T00 + i);
           Penalty++;
         }
       }
@@ -1467,6 +1523,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
 
             {
               L2WriteBack(i, pstate.GI[idx], pstate.GTAG[idx]);
+              TrackAlloc(i, pstate.GI[idx], PC, pstate.pred_ptghist);
               gtable[i][pstate.GI[idx]].tag = pstate.GTAG[idx];
               gtable[i][pstate.GI[idx]].pc = PC;
               gtable[i][pstate.GI[idx]].ctr = (resolveDir) ? 0 : -1;
@@ -1479,6 +1536,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
             }
 #ifdef OPTREMP
             else {
+              STAT_EVENT(0, TAGE_ALLOC_BLOCKED_CTR_T00 + i);
               if (gtable[i][pstate.GI[idx]].ctr > 0)
                 gtable[i][pstate.GI[idx]].ctr--;
               else
@@ -1488,6 +1546,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
 #endif
 
           } else {
+            STAT_EVENT(0, TAGE_ALLOC_BLOCKED_U_T00 + i);
             Penalty++;
           }
         }

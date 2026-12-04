@@ -138,6 +138,24 @@ void frontend_retire(uns proc_id, uns64 inst_uid) {
 
 void collect_op_stats(Op* op) {
   if (!op->off_path) {
+    {  // DBG: first on-path PCs and long REP instances
+      static uns64 n_onpath = 0, rep_iters = 0;
+      static Addr rep_pc = 0;
+      const Addr pc = op->inst->instruction_addr;
+      if (op->eom && n_onpath++ < 20)
+        printf("DBGREP first pc %llx cf %d\n", (unsigned long long)pc, op->uop->cf_type);
+      if (op->eom) {
+        if (op->uop->cf_type == CF_REP && pc == rep_pc) {
+          rep_iters++;
+        } else {
+          if (rep_iters >= 1000)
+            printf("DBGREP rep pc %llx iters %llu at onpath %llu\n", (unsigned long long)rep_pc,
+                   (unsigned long long)rep_iters, (unsigned long long)n_onpath);
+          rep_pc = op->uop->cf_type == CF_REP ? pc : 0;
+          rep_iters = op->uop->cf_type == CF_REP;
+        }
+      }
+    }
     STAT_EVENT(op->proc_id, ST_OP_ONPATH);
     if (op->eom)
       STAT_EVENT(op->proc_id, ST_INST_ONPATH);

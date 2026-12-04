@@ -330,7 +330,7 @@ void fill_in_cf_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins) {
 void print_err_if_invalid(ctype_pin_inst* info, const xed_decoded_inst_t* ins) {
   bool invalid = info->st.op_type == OP_INV;
   bool correct = true;
-#ifdef ENABLE_PT_MEMTRACE
+#ifndef PIN_COMPILE  // the PIN tool has no FRONTEND
   if (FRONTEND == FE_MEMTRACE) {
     correct = info->st.cf_type != NOT_CF ||
               XED_INS_DirectBranchOrCallTargetAddress(info->st.instruction_addr, ins) == info->st.branch_target;

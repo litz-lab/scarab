@@ -82,12 +82,7 @@ the program.  This way, an exact duplicate run can be performed.
 /* Global Variables */
 
 const char* help_options[] = {"-help", "-h", "--help", "--h"}; /* cmd-line help options strings */
-const char* sim_mode_names[] = {"uop", "full"
-#ifdef ENABLE_PT_MEMTRACE
-                                ,
-                                "trace_bbv", "trace_bbv_distributed"
-#endif
-};
+const char* sim_mode_names[] = {"uop", "full", "trace_bbv", "trace_bbv_distributed"};
 const char* exit_cond_names[] = {"last_done", "first_done"};
 /* get_params() builds a heap-allocated merged argv (PARAMS.in + command line)
  * and returns a pointer into it. To avoid leaks, we track the base pointer
@@ -885,12 +880,7 @@ char** get_params(int argc, char* argv[]) {
           "RS_CONNECTIONS(%d)",
           NUM_RS, temp);
 
-  if ((FRONTEND == FE_TRACE
-#ifdef ENABLE_PT_MEMTRACE
-       || FRONTEND == FE_MEMTRACE
-#endif
-       ) &&
-      !CBP_TRACE_R0) {
+  if ((FRONTEND == FE_TRACE || FRONTEND == FE_MEMTRACE) && !CBP_TRACE_R0) {
     if (SIM_MODEL != DUMB_MODEL) {
       FATAL_ERROR(0,
                   "Trace frontend specified, but no trace file specified "

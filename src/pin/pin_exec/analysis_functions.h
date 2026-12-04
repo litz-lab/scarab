@@ -31,6 +31,9 @@ void process_syscall(ADDRINT ip, ADDRINT num, ADDRINT arg0, ADDRINT arg1,
                      CONTEXT* ctxt, bool real_syscall);
 
 void save_context(const CONTEXT* ctxt, CtxtKind kind);
+ADDRINT wrongpath_active();
+void capture_blocked_cf(const CONTEXT* ctxt, ADDRINT target, BOOL target_in_mem, BOOL taken, ADDRINT sp_delta,
+                        ADDRINT push);
 
 void save_branch_context(const CONTEXT* ctxt);
 

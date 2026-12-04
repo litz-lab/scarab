@@ -50,6 +50,7 @@ void undo_mem(const ProcState& undo_state) {
 void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
                                 bool enter_ff) {
   capture_pending = false;  // PIN no longer stands right after that op
+  clear_blocked_cf();
   INT64 idx = checkpoints.get_tail_index();
   bool redirect_ctxt_found = false;
 
@@ -123,10 +124,25 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
 void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
   recover_to_past_checkpoint(uid, true, false);
   scarab_clear_all_buffers();
-  PIN_SetContextRegval(&last_ctxt, REG_INST_PTR, (const UINT8*)(&inst_addr));
 
   on_wrongpath = true;  // redirect ALWAYS sets to wrongpath==true
-  if (const Wrongpath_Nop_Mode_Reason reason = wrongpath_block(inst_addr)) {
+  const Wrongpath_Nop_Mode_Reason reason = wrongpath_block(inst_addr);
+  const ProcState& rec = checkpoints.get_tail();
+  ASSERTM(0, rec.uid == uid, "Redirect to uid %" PRIu64 ": tail is uid %" PRIu64 "\n", uid, rec.uid);
+  if (rec.blocked_cf && !reason) {
+    // the blocked branch goes to a runnable target after all: apply its stack effect to its PRE context
+    on_wrongpath_nop_mode = false;
+    generate_dummy_nops = false;
+    PIN_SaveContext(rec.ctxt, &last_ctxt);
+    ADDRINT sp;
+    PIN_GetContextRegval(&last_ctxt, REG_STACK_PTR, (UINT8*)&sp);
+    sp += rec.cf_sp_delta;
+    if (rec.cf_push)  // a call; its checkpoint saved this slot for undo. Unwritable: dropped, as wrongpath_mem_ea does
+      PIN_SafeCopy((void*)sp, &rec.cf_push, sizeof(ADDRINT));
+    PIN_SetContextRegval(&last_ctxt, REG_STACK_PTR, (const UINT8*)&sp);
+  }
+  PIN_SetContextRegval(&last_ctxt, REG_INST_PTR, (const UINT8*)(&inst_addr));
+  if (reason) {
     on_wrongpath_nop_mode     = true;
     wrongpath_nop_mode_reason = reason;
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,

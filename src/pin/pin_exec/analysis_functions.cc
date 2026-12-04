@@ -33,6 +33,8 @@
 static const ADDRINT DUMMY_NOP_BASE = (ADDRINT)0x100;
 
 UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
+int dbg_src;
+static UINT64 dbg_src_n[4];
 
 // The wrong path runs code PIN and scarab can run: on a mapped executable page, decoding for the host's ISA
 // (PIN raises SIGILL on undecodable bytes before any analysis call), and neither a far transfer, IRET,
@@ -55,10 +57,11 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
     static UINT64 dbg_n, dbg_b[5];
     const int b = addr < 0x10000 ? 0 : addr < 0x555555554000ULL ? 1 : addr < 0x7f0000000000ULL ? 2 : addr < 0x800000000000ULL ? 3 : 4;
     dbg_b[b]++;
+    dbg_src_n[dbg_src]++;
     if (dbg_n++ < 40 || !(dbg_n & (dbg_n - 1)))
-      fprintf(stderr, "DBGUM n %lu addr %lx buckets null %lu low %lu heap %lu high %lu noncanon %lu exec_x %d\n", dbg_n,
+      fprintf(stderr, "DBGUM n %lu addr %lx buckets null %lu low %lu heap %lu high %lu noncanon %lu exec_x %d src %d redir %lu fallthru %lu ret %lu nonret %lu\n", dbg_n,
               (unsigned long)addr, dbg_b[0], dbg_b[1], dbg_b[2], dbg_b[3], dbg_b[4],
-              page_table->get_entry(addr, &entry) ? (int)entry->permissions : -1);
+              page_table->get_entry(addr, &entry) ? (int)entry->permissions : -1, dbg_src, dbg_src_n[0], dbg_src_n[1], dbg_src_n[2], dbg_src_n[3]);
   } else if (!(n = PIN_SafeCopy(bytes, (void*)addr, sizeof(bytes))) ||
              xed_decode(&xedd, bytes, (unsigned)n) != XED_ERROR_NONE) {
     reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;
@@ -478,7 +481,7 @@ void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr,
     }
 
     if (on_wrongpath && check_next_addr && !taken) {
-      if (const Wrongpath_Nop_Mode_Reason reason = wrongpath_block(n_eip)) {
+      if (const Wrongpath_Nop_Mode_Reason reason = (dbg_src = 1, wrongpath_block(n_eip))) {
         on_wrongpath_nop_mode = true;
         wrongpath_nop_mode_reason = reason;
       }
@@ -506,7 +509,7 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
               "Ret Control targetaddr=%" PRIx64 "\n", (uint64_t)target_addr);
 
     Wrongpath_Nop_Mode_Reason reason;
-    if (on_wrongpath && (reason = wrongpath_block(target_addr))) {
+    if (on_wrongpath && (dbg_src = 2, reason = wrongpath_block(target_addr))) {
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Entering from ret WPNM targetaddr=%" PRIx64 "\n",
                 (uint64_t)target_addr);
@@ -533,7 +536,7 @@ void check_nonret_control_ins(BOOL taken, ADDRINT target_addr) {
               "Non Ret Control targetaddr=%" PRIx64 "\n",
               (uint64_t)target_addr);
     Wrongpath_Nop_Mode_Reason reason;
-    if (on_wrongpath && taken && (reason = wrongpath_block(target_addr))) {
+    if (on_wrongpath && taken && (dbg_src = 3, reason = wrongpath_block(target_addr))) {
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Entering from nonret WPNM targetaddr=%" PRIx64 "\n",
                 (uint64_t)target_addr);

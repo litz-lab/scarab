@@ -23,6 +23,7 @@
 
 #include "../pin_lib/decoder.h"
 
+extern int dbg_src;
 #include "scarab_interface.h"
 
 namespace {
@@ -126,7 +127,7 @@ void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
   PIN_SetContextRegval(&last_ctxt, REG_INST_PTR, (const UINT8*)(&inst_addr));
 
   on_wrongpath = true;  // redirect ALWAYS sets to wrongpath==true
-  if (const Wrongpath_Nop_Mode_Reason reason = wrongpath_block(inst_addr)) {
+  if (const Wrongpath_Nop_Mode_Reason reason = (dbg_src = 0, wrongpath_block(inst_addr))) {
     on_wrongpath_nop_mode     = true;
     wrongpath_nop_mode_reason = reason;
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,

@@ -1108,6 +1108,8 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
       bool mispred = (Pstate.pred_taken != op->oracle_info.dir);
 
       STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_BIAS_ONLY_CORRECT + flip_cause * 2 + mispred);
+      if (is_h2p(PC))
+        STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_H2P_BIAS_ONLY_CORRECT + flip_cause * 2 + mispred);
     }
     STAT_EVENT(op->proc_id,
                TAGESCL_COMP_TAGE_BASE_CORRECT + (Pstate.pred_taken != op->oracle_info.dir) + tage_component * 2);

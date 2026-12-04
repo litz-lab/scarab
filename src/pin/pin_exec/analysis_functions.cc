@@ -52,6 +52,13 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
   size_t n = 0;
   if (!page_table->get_entry(addr, &entry) || !(entry->permissions & 1)) {  // /proc maps 'x'
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
+    static UINT64 dbg_n, dbg_b[5];
+    const int b = addr < 0x10000 ? 0 : addr < 0x555555554000ULL ? 1 : addr < 0x7f0000000000ULL ? 2 : addr < 0x800000000000ULL ? 3 : 4;
+    dbg_b[b]++;
+    if (dbg_n++ < 40 || !(dbg_n & (dbg_n - 1)))
+      fprintf(stderr, "DBGUM n %lu addr %lx buckets null %lu low %lu heap %lu high %lu noncanon %lu exec_x %d\n", dbg_n,
+              (unsigned long)addr, dbg_b[0], dbg_b[1], dbg_b[2], dbg_b[3], dbg_b[4],
+              page_table->get_entry(addr, &entry) ? (int)entry->permissions : -1);
   } else if (!(n = PIN_SafeCopy(bytes, (void*)addr, sizeof(bytes))) ||
              xed_decode(&xedd, bytes, (unsigned)n) != XED_ERROR_NONE) {
     reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;

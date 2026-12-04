@@ -307,6 +307,25 @@ void insert_branch_context_saves(const INS& ins) {
   }
 }
 
+void insert_blocked_cf_capture(const INS& ins) {
+  if (!(INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins)) || INS_IsFarRet(ins) || INS_IsFarCall(ins) ||
+      INS_IsFarJump(ins))
+    return;
+  INT32 sp_delta = 0;
+  ADDRINT push = 0;
+  if (INS_IsRet(ins)) {
+    const xed_decoded_inst_t* xedd = INS_XedDec(ins);
+    sp_delta = sizeof(ADDRINT) +
+               (xed_decoded_inst_get_immediate_width(xedd) ? xed_decoded_inst_get_unsigned_immediate(xedd) : 0);
+  } else if (INS_IsCall(ins)) {
+    sp_delta = -(INT32)sizeof(ADDRINT);
+    push = INS_NextAddress(ins);
+  }
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)wrongpath_active, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)capture_blocked_cf, IARG_CONST_CONTEXT, IARG_BRANCH_TARGET_ADDR,
+                     IARG_BRANCH_TAKEN, IARG_ADDRINT, (ADDRINT)sp_delta, IARG_ADDRINT, push, IARG_END);
+}
+
 void insert_processing_for_nonsyscall_instructions(const INS& ins) {
   // the dummy jump after a right-path exception checkpoints the live context
   INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)rightpath_exc_pending, IARG_END);
@@ -570,6 +589,7 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 
       xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
       insert_wrongpath_mem_resteer(ins);
+      insert_blocked_cf_capture(ins);
       if (insert_merged_calls(ins))
         return;
 

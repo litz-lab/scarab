@@ -118,6 +118,9 @@ struct ProcState {
   bool wrongpath = false;
   bool wrongpath_nop_mode = false;
   ADDRINT wpnm_eip = 0;
+  bool blocked_cf = false;  // a wrong-path branch that entered WPNM unexecuted; ctxt is its PRE context
+  INT32 cf_sp_delta = 0;
+  ADDRINT cf_push = 0;
 
   ProcState() : mem_state_list(NULL), num_mem_state(0) {}
 
@@ -129,6 +132,7 @@ struct ProcState {
     wrongpath_nop_mode       = _wrongpath_nop_mode;
     wpnm_eip                 = _wpnm_eip;
     ctxt_kind = CTXT_NONE;
+    blocked_cf = false;
 
     if(_num_mem_state > num_mem_state) {
       delete[] mem_state_list;

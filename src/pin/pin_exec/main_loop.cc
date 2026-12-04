@@ -24,6 +24,8 @@
 #include "../pin_lib/decoder.h"
 
 extern int dbg_src;
+extern ADDRINT dbg_ring[16];
+extern UINT64 dbg_ring_n, dbg_redirs, dbg_last_redir_tgt, dbg_since_redir, dbg_last_redir_from;
 #include "scarab_interface.h"
 
 namespace {
@@ -66,6 +68,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
 
       on_wrongpath          = checkpoints[idx].wrongpath;
       on_wrongpath_nop_mode = checkpoints[idx].wrongpath_nop_mode;
+      if (!on_wrongpath) dbg_redirs = dbg_ring_n = 0;
       generate_dummy_nops   = (generate_dummy_nops && on_wrongpath_nop_mode);
       // A branch's POST context already includes its own execution (and memory writes):
       // redirect from it, or resume after it without re-executing it.
@@ -126,7 +129,11 @@ void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
   scarab_clear_all_buffers();
   PIN_SetContextRegval(&last_ctxt, REG_INST_PTR, (const UINT8*)(&inst_addr));
 
+  dbg_last_redir_from = dbg_ring_n ? dbg_ring[(dbg_ring_n - 1) & 15] : 0;
   on_wrongpath = true;  // redirect ALWAYS sets to wrongpath==true
+  dbg_redirs++;
+  dbg_last_redir_tgt = inst_addr;
+  dbg_since_redir = 0;
   if (const Wrongpath_Nop_Mode_Reason reason = (dbg_src = 0, wrongpath_block(inst_addr))) {
     on_wrongpath_nop_mode     = true;
     wrongpath_nop_mode_reason = reason;

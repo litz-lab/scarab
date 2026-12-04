@@ -34,6 +34,9 @@ static const ADDRINT DUMMY_NOP_BASE = (ADDRINT)0x100;
 
 UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 int dbg_src;
+ADDRINT dbg_ring[16];
+UINT64 dbg_ring_n, dbg_redirs, dbg_last_redir_tgt, dbg_since_redir, dbg_last_redir_from;
+static UINT64 dbg_rets;
 static UINT64 dbg_src_n[4];
 
 // The wrong path runs code PIN and scarab can run: on a mapped executable page, decoding for the host's ISA
@@ -474,6 +477,10 @@ void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr,
 
   n_eip    = ADDR_MASK(n_eip);
   next_eip = ADDR_MASK(n_eip);
+  if (on_wrongpath && !fast_forward_count) {
+    dbg_ring[dbg_ring_n++ & 15] = ADDR_MASK(curr_eip);
+    dbg_since_redir++;
+  }
 
   if(!fast_forward_count) {
     if(heartbeat_enabled && !(uid_ctr & 0x7FFFF)) {
@@ -510,6 +517,14 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
 
     Wrongpath_Nop_Mode_Reason reason;
     if (on_wrongpath && (dbg_src = 2, reason = wrongpath_block(target_addr))) {
+      if (reason == WPNM_REASON_WRONG_PATH_UNMAPPED && dbg_rets++ < 50) {
+        fprintf(stderr, "DBGRET ret_pc %lx popped %lx rsp %lx redirs %lu last_redir %lx->%lx insts_since %lu path",
+                (unsigned long)dbg_ring[(dbg_ring_n - 1) & 15], (unsigned long)target_addr, (unsigned long)read_addr,
+                dbg_redirs, (unsigned long)dbg_last_redir_from, (unsigned long)dbg_last_redir_tgt, dbg_since_redir);
+        for (UINT64 i = dbg_ring_n > 16 ? dbg_ring_n - 16 : 0; i < dbg_ring_n; i++)
+          fprintf(stderr, " %lx", (unsigned long)dbg_ring[i & 15]);
+        fprintf(stderr, "\n");
+      }
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Entering from ret WPNM targetaddr=%" PRIx64 "\n",
                 (uint64_t)target_addr);

@@ -66,7 +66,7 @@ static bool ends_block(const xed_decoded_inst_t* xedd) {
 // The wrong path runs code PIN and scarab can run: on a mapped executable page of an app image, decoding for the host's
 // ISA (PIN raises SIGILL on undecodable bytes before any analysis call), and neither a far transfer, IRET,
 // system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
-Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
+static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
   addr = ADDR_MASK(addr);
   if (runnable.count(addr))
@@ -110,9 +110,41 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
   }
   if (reason == WPNM_NOT_IN_WPNM)
     runnable.insert(addr);
-  else
+  return reason;
+}
+
+Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
+  const Wrongpath_Nop_Mode_Reason reason = wrongpath_reason(addr);
+  if (reason != WPNM_NOT_IN_WPNM)
     wrongpath_blocks[reason]++;
   return reason;
+}
+
+static CONTEXT blocked_cf_ctxt;
+static bool blocked_cf_pending;
+static INT32 blocked_cf_sp_delta;
+static ADDRINT blocked_cf_push;
+
+ADDRINT wrongpath_active() {
+  return on_wrongpath && !fast_forward_count;
+}
+
+// A wrong-path branch to code that cannot run enters WPNM unexecuted; keep its context so that a redirect
+// to a runnable target can still resume after it (redirect_to_inst).
+void capture_blocked_cf(const CONTEXT* ctxt, ADDRINT target, BOOL target_in_mem, BOOL taken, ADDRINT sp_delta,
+                        ADDRINT push) {
+  if (target_in_mem && PIN_SafeCopy(&target, (void*)target, sizeof(target)) != sizeof(target))
+    target = 0;
+  if (!taken || wrongpath_reason(target) == WPNM_NOT_IN_WPNM)
+    return;
+  PIN_SaveContext(ctxt, &blocked_cf_ctxt);
+  blocked_cf_pending = true;
+  blocked_cf_sp_delta = (INT32)sp_delta;
+  blocked_cf_push = push;
+}
+
+void clear_blocked_cf() {
+  blocked_cf_pending = false;
 }
 
 UINT64 wrongpath_resteers;
@@ -303,6 +335,16 @@ void save_mem(ADDRINT write_addr, UINT32 write_size, UINT write_index) {
 
 void finish_before_ins_all(bool from_syscall) {
   entered_wpnm = false;
+  if (blocked_cf_pending) {
+    blocked_cf_pending = false;
+    ASSERTM(0, on_wrongpath_nop_mode, "Blocked branch at uid %" PRIu64 " did not enter WPNM\n", uid_ctr - 1);
+    ProcState& tail = checkpoints.get_tail();
+    PIN_SaveContext(&blocked_cf_ctxt, tail.ctxt_buf());
+    tail.ctxt_kind = CTXT_PRE;
+    tail.blocked_cf = true;
+    tail.cf_sp_delta = blocked_cf_sp_delta;
+    tail.cf_push = blocked_cf_push;
+  }
   // Entered WPNM in its own analysis call (e.g. a wrong-path store to an unwritten page): it never
   // executes, so recovering to it resumes in WPNM. (A syscall's checkpoint may already be retired here.)
   if (!from_syscall && on_wrongpath_nop_mode) {
@@ -536,10 +578,8 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
             ", size: %u\n",
             (uint64_t)read_addr, read_size);
 #ifndef ASSUME_PERFECT
-    char  buf[8];
-    void* prev_data = buf;
-    PIN_SafeCopy(prev_data, (void*)read_addr, read_size);
-    ADDRINT target_addr = *((UINT64*)prev_data);
+    ADDRINT target_addr = 0;  // stays 0 (unmapped) if the stack is unreadable
+    PIN_SafeCopy(&target_addr, (void*)read_addr, read_size);
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Ret Control targetaddr=%" PRIx64 "\n", (uint64_t)target_addr);
 

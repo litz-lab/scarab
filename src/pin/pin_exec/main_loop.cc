@@ -252,7 +252,7 @@ void capture_post_context(INT64 idx, const CONTEXT* ctxt, bool tail_unexecuted) 
             checkpoints[i].wrongpath_nop_mode || checkpoints[i].ctxt_kind == CTXT_PRE ||
                 (tail_unexecuted && i == checkpoints.get_tail_index()),
             "Context for uid %" PRIu64 ": uid %" PRIu64 " after it already executed\n", rec.uid, checkpoints[i].uid);
-  PIN_SaveContext(ctxt, &rec.ctxt);
+  PIN_SaveContext(ctxt, rec.ctxt_buf());
   rec.ctxt_kind = CTXT_POST;
 }
 }  // namespace

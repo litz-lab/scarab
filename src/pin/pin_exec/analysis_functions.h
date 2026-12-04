@@ -58,7 +58,7 @@ void before_ins_multi_mem(const CONTEXT* ctxt, PIN_MULTI_MEM_ACCESS_INFO* mem_ac
 
 void redirect(CONTEXT* ctx);
 
-void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr, BOOL taken, BOOL is_repeat);
+void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr, BOOL taken);
 
 void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size);
 

@@ -445,15 +445,9 @@ void redirect(CONTEXT* ctx) {
 }
 
 void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr,
-             BOOL taken, BOOL is_repeat) {
+             BOOL taken) {
   static bool first = true;
-  static ADDRINT ff_rep_eip = 0;
   if(fast_forward_count) {
-    // a REP counts once, not once per iteration (as in hyper fast-forward), so FF never ends mid-REP
-    const bool rep_iteration = is_repeat && curr_eip == ff_rep_eip;
-    ff_rep_eip = is_repeat ? curr_eip : 0;
-    if (rep_iteration)
-      return;
     if(!(fast_forward_count & 0xFFFFF)) {
       *out << "Heartbeat: Fast Forwarding (ins. remain=" << fast_forward_count
            << ")" << endl;

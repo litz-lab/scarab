@@ -35,6 +35,7 @@
 #include "globals/utils.h"
 
 #include "bp/bp.param.h"
+#include "core.param.h"
 #include "memory/memory.param.h"
 
 extern "C" {
@@ -146,16 +147,19 @@ void FT::add_op(Op* op) {
     ASSERT(proc_id, ops.back()->unique_num < op->unique_num);
     ASSERT(proc_id, ops.back()->unique_num_per_proc < op->unique_num_per_proc);
     if (op->bom) {
-      // assert consecutivity
+      // assert consecutivity; a REP iteration that repeats is followed by the same instruction
       DEBUG(proc_id, "back addr + size %llx fetch addr %llx\n",
             (Addr)ops.back()->inst->instruction_addr + ops.back()->inst->size, (Addr)op->inst->instruction_addr);
-      ASSERT(proc_id, ops.back()->inst->instruction_addr + ops.back()->inst->size == op->inst->instruction_addr);
+      ASSERT(proc_id, op_rep_repeats(ops.back(), op) ||
+                          ops.back()->inst->instruction_addr + ops.back()->inst->size == op->inst->instruction_addr);
     } else {
       // assert all uops of the same inst share the same addr
       ASSERT(proc_id, ops.back()->inst->instruction_addr == op->inst->instruction_addr);
     }
   }
   op->parent_FT = this;
+  if (op->bom)
+    rep_iters = !ops.empty() && op_rep_repeats(ops.back(), op) ? rep_iters + 1 : 1;
 
   // Group this uop into its dynamic macro instance: a new instance starts at the bom; the macro's
   // consecutively-added uops all attach to it. Released when its eom uop is freed (see free_op).
@@ -178,6 +182,15 @@ void FT::trim_unread_tail(const std::function<bool(Op*)>& should_remove) {
     op->parent_FT_off_path = nullptr;
     free_op(op);
   }
+  // recount the iterations of the REP the last remaining instruction belongs to
+  rep_iters = 0;
+  for (size_t i = ops.size(); i-- > 0;) {
+    if (!ops[i]->bom)
+      continue;
+    rep_iters++;
+    if (i == 0 || !op_rep_repeats(ops[i - 1], ops[i]))
+      break;
+  }
 }
 
 /* remove some pre-built ops after recovery in execution-driven (PIN) mode.
@@ -187,7 +200,8 @@ void FT::trim_unread_tail(const std::function<bool(Op*)>& should_remove) {
 void FT::remove_op_after_exec_recover() {
   ASSERT(proc_id, FRONTEND == FE_PIN_EXEC_DRIVEN);
   trim_unread_tail([](Op*) { return true; });
-  ASSERT(proc_id, get_end_reason() == FT_NOT_ENDED || get_end_reason() == FT_TAKEN_BRANCH);
+  ASSERT(proc_id,
+         get_end_reason() == FT_NOT_ENDED || get_end_reason() == FT_TAKEN_BRANCH || get_end_reason() == FT_REP_LIMIT);
 }
 
 FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
@@ -505,6 +519,7 @@ bool FT::is_consecutive(const FT& previous_ft) const {
   bool matches = false;
   switch (prev_end_type) {
     case FT_TAKEN_BRANCH:
+    case FT_REP_LIMIT:
       // Next FT must start at the predicted or actual NPC.
       matches = (pred_npc == start_addr) || (npc == start_addr);
       break;
@@ -536,11 +551,15 @@ FT_Ended_By FT::get_end_reason() const {
     bool end_of_icache_line = offset >= ICACHE_LINE_SIZE;
     bool cf_taken = (op->uop->cf_type && bp_pred_info->pred == TAKEN);
     bool bar_fetch = IS_CALLSYS(op->uop) || op->uop->bar_type & BAR_FETCH;
+    // a REP iteration that repeats is followed by the same instruction, so the FT continues up to a bound
+    bool rep_repeats = op->uop->cf_type == CF_REP && bp_pred_info->pred_npc == op->inst->instruction_addr;
 
     if (op->exit) {
       return FT_APP_EXIT;
     } else if (bar_fetch) {
       return FT_BAR_FETCH;
+    } else if (rep_repeats) {
+      return rep_iters < FE_FTQ_REP_MAX_ITERS ? FT_NOT_ENDED : FT_REP_LIMIT;
     } else if (cf_taken) {
       return FT_TAKEN_BRANCH;
     } else if (end_of_icache_line) {
@@ -567,6 +586,9 @@ void FT::generate_ft_info() {
   ft_info.dynamic_info.ended_by = get_end_reason();
   ft_info.static_info.n_uops = ops.size() - op_pos;
   ft_info.static_info.length = ops.back()->inst->instruction_addr + ops.back()->inst->size - ft_info.static_info.start;
+  ft_info.dynamic_info.contains_rep_repeat = FALSE;
+  for (size_t i = op_pos + 1; i < ops.size(); i++)
+    ft_info.dynamic_info.contains_rep_repeat |= op_rep_repeats(ops[i - 1], ops[i]);
   ASSERT(proc_id, ft_info.static_info.start && ft_info.static_info.length && ft_info.static_info.n_uops);
   STAT_EVENT(proc_id, POWER_BTB_READ);
 }

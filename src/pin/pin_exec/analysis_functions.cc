@@ -149,6 +149,14 @@ void PIN_FAST_ANALYSIS_CALL docount(UINT32 c) {
     hyper_ff = false;
     prior_rep_eip = 0;
     *out << "Exiting Hyper Fast Forward Mode." << endl;
+    {  // dbg: app address-space layout at the end of hyper FF
+      FILE* f = fopen("/proc/self/maps", "r");
+      char line[512];
+      while (f && fgets(line, sizeof line, f))
+        fprintf(stderr, "DBG_MAPS %s", line);
+      if (f)
+        fclose(f);
+    }
 
     if(hyper_fast_forward_delta > 0) {
       fast_forward_count += (hyper_fast_forward_count +

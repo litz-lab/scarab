@@ -218,6 +218,8 @@ struct Op_struct {
   Flag move_eliminated;         // if the op can be move-eliminated
   Flag replay;                  // is the op waiting to replay?
   uns exec_count;               // how many times has this op been executed?
+  struct Op_struct* rep_next;   // REP: next stacked iteration's memory uop, freed with this op
+  uns rep_pending;              // REP head: stacked memory accesses not yet complete
   // }}}
 
   // {{{ dependency information

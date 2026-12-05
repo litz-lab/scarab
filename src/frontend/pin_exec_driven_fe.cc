@@ -50,7 +50,20 @@ extern "C" {
 
 #include "decoupled_frontend.h"
 
-#define DEBUG(proc_id, args...) _DEBUG(proc_id, DEBUG_PIN_EXEC_DRIVEN, ##args)
+// dbg: drift.log in the run dir (opt builds compile _DEBUG out)
+static FILE* dbg_drift_file() {
+  static FILE* f = [] {
+    FILE* x = fopen("drift.log", "w");
+    setvbuf(x, NULL, _IOLBF, 1 << 16);
+    return x;
+  }();
+  return f;
+}
+#define DEBUG(proc_id, fmt, ...)                                                                   \
+  do {                                                                                             \
+    if (DEBUG_PIN_EXEC_DRIVEN && cycle_count <= DEBUG_CYCLE_STOP)                                  \
+      fprintf(dbg_drift_file(), "C=%llu " fmt, (unsigned long long)cycle_count, ##__VA_ARGS__); \
+  } while (0)
 
 Server* server;
 std::vector<ScarabOpBuffer_type> cached_cop_buffers;
@@ -139,8 +152,6 @@ void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, Op* op) {
   update_op_buffer_if_empty(proc_id);
   const int dbg_fake = cached_cop_buffers[proc_id].front().st.fake_inst;
   const int dbg_reason = cached_cop_buffers[proc_id].front().st.fake_inst_reason;
-  (void)dbg_fake;
-  (void)dbg_reason;
 
   Flag eom = uop_generator_extract_op(proc_id, op, &cached_cop_buffers[proc_id].front());
   if (eom) {

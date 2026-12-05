@@ -74,6 +74,7 @@ extern pageTableStruct* page_table;
 Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr);
 void app_image_load(IMG img, void*);
 void app_image_unload(IMG img, void*);
+void clear_blocked_cf();
 extern UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 // A wrong-path access the app could not make goes to a scratch page (reads see zeros) instead of faulting.
 ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write);

@@ -115,6 +115,15 @@ uns8 CBP_To_Scarab_Intf<TAGE64K>::pred(Op* op, Bp_Pred_Level pred_level) {
   return pred;
 }
 
+// MEASUREMENT ONLY: count on-path main-BP spec updates and the checkpoints they take
+static struct CkCount {
+  unsigned long long br = 0, ck = 0, ck_dir = 0, ck_l0 = 0, ck_cond = 0;
+  ~CkCount() {
+    fprintf(stderr, "CKCOUNT branches %llu checkpoints %llu ck_dir_mispred %llu ck_l0_only %llu ck_cond %llu\n", br, ck,
+            ck_dir, ck_l0, ck_cond);
+  }
+} ck_count;
+
 template <>
 void CBP_To_Scarab_Intf<TAGE64K>::spec_update(Op* op, Bp_Pred_Level pred_level) {
   Bp_Pred_Info* bp_pred_info = cbp_get_bp_pred_info(op, pred_level);
@@ -145,6 +154,13 @@ void CBP_To_Scarab_Intf<TAGE64K>::spec_update(Op* op, Bp_Pred_Level pred_level) 
   }
 
   if (!bp_id) {
+    ck_count.br++;
+    if (checkpoint_needed) {
+      ck_count.ck++;
+      ck_count.ck_dir += op->bp_pred_main.pred != op->oracle_info.dir;
+      ck_count.ck_l0 += fe_only_recovery;
+      ck_count.ck_cond += is_conditional;
+    }
     cbp_predictors_all_cores.at(proc_id).at(bp_id)->SavePredictorStates(op->recovery_info.branch_id);
     if (!(SPEC_LEVEL < BP_PRED_ONOFF_SPEC_UPDATE_S_ONOFF_UPDATE_N_ON)) {
       if (checkpoint_needed) {

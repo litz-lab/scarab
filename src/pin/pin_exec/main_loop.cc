@@ -26,6 +26,7 @@
 
 #include "scarab_interface.h"
 
+extern "C" __attribute__((weak)) int dbg_fe_cause = 6;  // scarab's DFE sets it when linked in
 static void dbg_cmd(int cause);
 namespace {
 // The checkpoint index of uid, which must still be checkpointed.
@@ -260,7 +261,6 @@ bool do_fe_redirect(Scarab_To_Pin_Msg& cmd) {
 
 void finish_before_ins_all(bool from_syscall);  // analysis_functions.cc
 // dbg: resteer cost per cause (0 on-dec 1 on-exec 2 off-dec 3 off-other 4 rec-dec 5 rec-exec), segment 6 = on-path
-extern "C" int dbg_fe_cause;
 UINT64 dbg_cost[7], dbg_cnt[7], dbg_seg_ops[7], dbg_seg_pin[7], dbg_t_start, dbg_t_sim;
 static UINT64 dbg_t0, dbg_t_exit;
 static int dbg_pending = -1, dbg_seg = 6;

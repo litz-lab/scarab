@@ -25,8 +25,8 @@
 #include <algorithm>
 #include <cassert>
 #include <fstream>
-#include <sstream>
 #include <inttypes.h>
+#include <sstream>
 #include <stdint.h>
 #include <stdio.h>
 #include <vector>

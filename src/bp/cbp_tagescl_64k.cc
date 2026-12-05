@@ -999,17 +999,19 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
   if (TAGESCL64KB_SC) {
     Pstate.LSUM = 0;
 
-    // integrate BIAS prediction
-    int8_t ctr = Bias[INDBIAS(Pstate)];
+    if (TAGESCL64KB_SC_BIAS) {
+      // integrate BIAS prediction
+      int8_t ctr = Bias[INDBIAS(Pstate)];
 
-    Pstate.LSUM += (2 * ctr + 1);
-    ctr = BiasSK[INDBIASSK(Pstate)];
-    Pstate.LSUM += (2 * ctr + 1);
-    ctr = BiasBank[INDBIASBANK(Pstate)];
-    Pstate.LSUM += (2 * ctr + 1);
+      Pstate.LSUM += (2 * ctr + 1);
+      ctr = BiasSK[INDBIASSK(Pstate)];
+      Pstate.LSUM += (2 * ctr + 1);
+      ctr = BiasBank[INDBIASBANK(Pstate)];
+      Pstate.LSUM += (2 * ctr + 1);
 #ifdef VARTHRES
-    Pstate.LSUM = (1 + (WB[INDUPDS] >= 0)) * Pstate.LSUM;
+      Pstate.LSUM = (1 + (WB[INDUPDS] >= 0)) * Pstate.LSUM;
 #endif
+    }
     // integrate the GEHL predictions
     Pstate.LSUM += Gpredict((PC << 1) + Pstate.pred_inter, Sstate.GHIST, Gm.data(), Sstate.GGEHL.data(), GNB, LOGGNB,
                             Sstate.WG.data());
@@ -1092,15 +1094,18 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
 
   if (stat_on) {
     if (tage_component == TAGE_SC) {
-      int bias_sum = (2 * Bias[INDBIAS(Pstate)] + 1) + (2 * BiasSK[INDBIASSK(Pstate)] + 1) +
-                     (2 * BiasBank[INDBIASBANK(Pstate)] + 1);
+      int bias_sum = 0;
+      if (TAGESCL64KB_SC_BIAS) {
+        bias_sum = (2 * Bias[INDBIAS(Pstate)] + 1) + (2 * BiasSK[INDBIASSK(Pstate)] + 1) +
+                   (2 * BiasBank[INDBIASBANK(Pstate)] + 1);
 #ifdef VARTHRES
-      bias_sum = (1 + (WB[INDUPDS] >= 0)) * bias_sum;
+        bias_sum = (1 + (WB[INDUPDS] >= 0)) * bias_sum;
 #endif
+      }
       int gehl_sum = Pstate.LSUM - bias_sum;
 
       bool tage_pred = Pstate.pred_inter;
-      bool bias_wants_flip = ((bias_sum >= 0) != tage_pred);
+      bool bias_wants_flip = TAGESCL64KB_SC_BIAS && ((bias_sum >= 0) != tage_pred);
       bool gehl_wants_flip = ((gehl_sum >= 0) != tage_pred);
 
       // 0: bias only, 1: gehl only, 2: both
@@ -1379,7 +1384,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
           updatethreshold = -(1 << (WIDTHRES - 1));
       }
 #ifdef VARTHRES
-      {
+      if (TAGESCL64KB_SC_BIAS) {
         int XSUM =
             pstate.LSUM - ((WB[INDUPDS] >= 0) * ((2 * Bias[INDBIAS(pstate)] + 1) + (2 * BiasSK[INDBIASSK(pstate)] + 1) +
                                                  (2 * BiasBank[INDBIASBANK(pstate)] + 1)));

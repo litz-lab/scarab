@@ -53,7 +53,9 @@ extern "C" {
 // dbg: drift.log in the run dir (opt builds compile _DEBUG out)
 static FILE* dbg_drift_file() {
   static FILE* f = [] {
-    FILE* x = fopen("drift.log", "w");
+    char path[MAX_STR_LENGTH + 16];
+    snprintf(path, sizeof path, "%s/drift.log", OUTPUT_DIR);
+    FILE* x = fopen(path, "w");
     setvbuf(x, NULL, _IOLBF, 1 << 16);
     return x;
   }();

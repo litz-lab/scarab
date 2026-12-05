@@ -646,7 +646,9 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 
 }  // namespace
 
+void dbg_stack_check(const char* tag);
 void Fini(INT32 code, void* v) {
+  dbg_stack_check("Fini");
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "Fini reached, app exit code=%d\n.", code);
   *out << "WRONGPATH_BLOCKS unmapped " << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNMAPPED] << " undecodable "

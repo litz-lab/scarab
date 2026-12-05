@@ -21,6 +21,9 @@
 
 #include "main_loop.h"
 
+#include <algorithm>
+#include <cstring>
+
 #include "../pin_lib/decoder.h"
 
 #include "scarab_interface.h"
@@ -294,7 +297,51 @@ void do_pending_redirect(const CONTEXT* ctxt) {
   finish_before_ins_all(false);
 }
 
+// dbg: PIN-stack high-water mark (paint below the first main_loop frame, scan for the deepest touched byte)
+static char *dbg_stk_lo, *dbg_stk_top;
+static UINT64 dbg_stk_max;
+void dbg_stack_check(const char* tag) {
+  if (!dbg_stk_lo)
+    return;
+  char* p = dbg_stk_lo;
+  while (p < dbg_stk_top && *p == (char)0xA5)
+    p++;
+  const UINT64 used = dbg_stk_top - p;
+  if (used > dbg_stk_max + 65536 || tag[0] == 'F') {
+    dbg_stk_max = used;
+    fprintf(stderr, "DBG_STACK %s used_below_first_frame %lu KB painted %lu KB\n", tag, (unsigned long)(used >> 10),
+            (unsigned long)((dbg_stk_top - dbg_stk_lo) >> 10));
+  }
+}
+static void dbg_stack_init() {
+  char here;
+  FILE* f = fopen("/proc/self/maps", "r");
+  char line[512];
+  unsigned long lo = 0, hi = 0;
+  while (fgets(line, sizeof line, f)) {
+    unsigned long a, b;
+    if (sscanf(line, "%lx-%lx", &a, &b) == 2 && a <= (unsigned long)&here && (unsigned long)&here < b) {
+      lo = a;
+      hi = b;
+      fprintf(stderr, "DBG_STACK region %s", line);
+    }
+  }
+  fclose(f);
+  dbg_stk_lo = (char*)std::max(lo + 4096, (unsigned long)&here - (4ul << 20));  // never paint past 4 MB
+  dbg_stk_top = (char*)((unsigned long)&here - 8192);
+  fprintf(stderr, "DBG_STACK here %p region %lu KB, depth at first main_loop %lu KB\n", (void*)&here, (hi - lo) >> 10,
+          (hi - (unsigned long)&here) >> 10);
+  memset(dbg_stk_lo, 0xA5, dbg_stk_top - dbg_stk_lo);
+}
+
 void main_loop() {
+  {
+    static UINT64 calls;
+    if (!calls++)
+      dbg_stack_init();
+    else if (!(calls & 0xFFFFF))
+      dbg_stack_check("periodic");
+  }
   bool buffer_ready                    = false;
   bool syscall_has_been_sent_to_scarab = false;
   bool have_consumed_op                = false;

@@ -1250,7 +1250,8 @@ void TAGE64K::GlobalStateUpdate(UINT64 PC, UINT64 br_target, int brtype, bool pr
     Sstate.ghist[Sstate.ptghist & (HISTBUFFERLENGTH - 1)] = DIR;
     Sstate.phist = (Sstate.phist << 1) ^ PATHBIT;
 
-    for (int i = 1; i <= NHIST; i++) {
+    // Only the odd banks' folded histories are read (UpdateAddr derives each even bank from the odd one before it)
+    for (int i = 1; i <= NHIST; i += 2) {
       Sstate.ch_i[i].update(Sstate.ghist.data(), Sstate.ptghist);
       Sstate.ch_t[0][i].update(Sstate.ghist.data(), Sstate.ptghist);
       Sstate.ch_t[1][i].update(Sstate.ghist.data(), Sstate.ptghist);

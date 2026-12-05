@@ -1,4 +1,6 @@
 #include "decoupled_frontend.h"
+extern "C" int dbg_fe_cause;
+extern "C" { int dbg_fe_cause = 6; }
 
 #include <cmath>
 #include <deque>
@@ -430,6 +432,7 @@ void Decoupled_FE::dfe_recover_op() {
     INC_STAT_EVENT(proc_id, FTQ_OFFPATH_CYCLES, offpath_cycles);
 
     // FIXME always fetch off path ops? should we get rid of this parameter?
+    dbg_fe_cause = 4 + (op->bp_pred_info->recovery_point != RECOVER_AT_DECODE);
     frontend_recover(proc_id, bp_id, bp_recovery_info->recovery_inst_uid);
     if (CONFIDENCE_ENABLE)
       conf->recover(op);

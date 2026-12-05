@@ -19,12 +19,14 @@
  * SOFTWARE.
  */
 
+#include <x86intrin.h>
 #include "main_loop.h"
 
 #include "../pin_lib/decoder.h"
 
 #include "scarab_interface.h"
 
+static void dbg_cmd(int cause);
 namespace {
 // The checkpoint index of uid, which must still be checkpointed.
 INT64 checkpoint_index(UINT64 uid) {
@@ -185,6 +187,7 @@ void retire_older_checkpoints(UINT64 uid) {
 }
 
 bool do_fe_recover(Scarab_To_Pin_Msg& cmd) {
+  dbg_cmd(dbg_fe_cause);
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "recover curr_uid=%" PRIu64 ", target_uid=%" PRIu64 "\n", uid_ctr,
             cmd.inst_uid);
@@ -217,6 +220,7 @@ bool do_fe_recover(Scarab_To_Pin_Msg& cmd) {
 }
 
 bool do_fe_redirect(Scarab_To_Pin_Msg& cmd) {
+  dbg_cmd(dbg_fe_cause);
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "redirect curr_uid=%" PRIu64 ", target_uid=%" PRIu64
             ", target_eip=%llx\n",
@@ -255,6 +259,23 @@ bool do_fe_redirect(Scarab_To_Pin_Msg& cmd) {
 }  // namespace
 
 void finish_before_ins_all(bool from_syscall);  // analysis_functions.cc
+// dbg: resteer cost per cause (0 on-dec 1 on-exec 2 off-dec 3 off-other 4 rec-dec 5 rec-exec), segment 6 = on-path
+extern "C" int dbg_fe_cause;
+UINT64 dbg_cost[7], dbg_cnt[7], dbg_seg_ops[7], dbg_seg_pin[7], dbg_t_start, dbg_t_sim;
+static UINT64 dbg_t0, dbg_t_exit;
+static int dbg_pending = -1, dbg_seg = 6;
+static void dbg_cmd(int cause) {
+  dbg_t0 = __rdtsc();
+  dbg_pending = cause;
+  dbg_cnt[cause]++;
+  if (cause <= 1)
+    dbg_seg = cause;
+  else if (cause >= 4)
+    dbg_seg = 6;
+}
+void dbg_count_ins() {
+  dbg_seg_ops[dbg_seg]++;
+}
 
 namespace {
 // The control-flow op ended its batch (scarab_buffer_ends_at_cf) and nothing after it has executed
@@ -294,7 +315,23 @@ void do_pending_redirect(const CONTEXT* ctxt) {
   finish_before_ins_all(false);
 }
 
+struct DbgGuard {
+  DbgGuard() {
+    const UINT64 t = __rdtsc();
+    if (!dbg_t_start)
+      dbg_t_start = t;
+    if (dbg_pending >= 0) {
+      dbg_cost[dbg_pending] += t - dbg_t0;
+      dbg_pending = -1;
+    } else if (dbg_t_exit) {
+      dbg_seg_pin[dbg_seg] += t - dbg_t_exit;
+    }
+  }
+  ~DbgGuard() { dbg_t_exit = __rdtsc(); }
+};
+
 void main_loop() {
+  DbgGuard dbg_guard;
   bool buffer_ready                    = false;
   bool syscall_has_been_sent_to_scarab = false;
   bool have_consumed_op                = false;

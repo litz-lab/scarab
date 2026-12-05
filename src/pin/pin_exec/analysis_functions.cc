@@ -302,7 +302,9 @@ void save_mem(ADDRINT write_addr, UINT32 write_size, UINT write_index) {
 #endif
 }
 
+void dbg_count_ins();
 void finish_before_ins_all(bool from_syscall) {
+  dbg_count_ins();
   entered_wpnm = false;
   wrongpath_store_resteered = false;
   if (blocked_cf_pending) {

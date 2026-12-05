@@ -131,6 +131,17 @@ void PIN_FAST_ANALYSIS_CALL docount(UINT32 c, ADDRINT sp) {
   if (dbg_first && sp) {
     dbg_first = false;
     fprintf(stderr, "DBG_SP first %lx\n", (unsigned long)sp);
+    for (const char* fn : {"/proc/self/environ", "/proc/self/cmdline"}) {
+      FILE* f = fopen(fn, "r");
+      char buf[1 << 16];
+      size_t len = f ? fread(buf, 1, sizeof buf, f) : 0;
+      for (size_t i = 0; i < len;) {
+        fprintf(stderr, "DBG_ENV %s %s\n", fn, buf + i);
+        i += strlen(buf + i) + 1;
+      }
+      if (f)
+        fclose(f);
+    }
   }
   int64_t temp = hyper_fast_forward_count - c;
   // Saturating subtract: temp &= -(temp <= hyper_fast_forward_count);

@@ -137,6 +137,8 @@ Addr pin_exec_driven_next_fetch_addr(uns proc_id) {
 void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, Op* op) {
   DEBUG(proc_id, "Fetch Op begin:\n");
   update_op_buffer_if_empty(proc_id);
+  const int dbg_fake = cached_cop_buffers[proc_id].front().st.fake_inst;
+  const int dbg_reason = cached_cop_buffers[proc_id].front().st.fake_inst_reason;
 
   Flag eom = uop_generator_extract_op(proc_id, op, &cached_cop_buffers[proc_id].front());
   if (eom) {
@@ -159,7 +161,8 @@ void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, Op* op) {
     cached_cop_buffers[proc_id].pop_front();
   }
 
-  DEBUG(proc_id, "Fetch Op end: %llx (%llu)\n", (Addr)op->inst->instruction_addr, op->inst_uid);
+  DEBUG(proc_id, "Fetch Op end: %llx (%llu) off %d fake %d/%d\n", (Addr)op->inst->instruction_addr, op->inst_uid,
+        op->off_path, dbg_fake, dbg_reason);
 }
 
 void pin_exec_driven_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr) {

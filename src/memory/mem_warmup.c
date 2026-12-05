@@ -44,6 +44,8 @@
  *   a miss inserts it, unless, when exclusive, the other uncore level holds it, which
  *   then takes the dirty bit (the dup checks in mlc_fill_line/l1_fill_line).
  *
+ * Replacement state: the MLC and LLC count demand misses at lookup (mem_report_miss), as
+ *   DRRIP's PSEL needs; inserts there do not count as misses (repl_miss_by_report).
  * Not warmed here: prefetchers, the L1/dcache prefetch caches (they take only prefetch
  * and off-path fills), and write-through levels (asserted off).
  ***************************************************************************************/
@@ -153,6 +155,7 @@ static Flag warm_uncore_demand(uns proc_id, Addr addr, Flag is_inst) {
     L1_Data* mlc_line = (L1_Data*)cache_access(warm_cache(proc_id, WARM_MLC), addr, &line_addr, TRUE);
     if (mlc_line)
       return warm_promote(proc_id, WARM_MLC, mlc_line, addr, is_inst);
+    cache_report_miss(warm_cache(proc_id, WARM_MLC), proc_id, addr);
   }
   if (L1_PART_SHADOW_WARMUP)
     cache_part_l1_warmup(proc_id, addr);
@@ -163,6 +166,7 @@ static Flag warm_uncore_demand(uns proc_id, Addr addr, Flag is_inst) {
       warm_uncore_insert(proc_id, WARM_MLC, addr, FALSE);
     return dirty;
   }
+  cache_report_miss(warm_cache(proc_id, WARM_LLC), proc_id, addr);
   if (!EXCLUSIVE_CACHES) {
     warm_uncore_insert(proc_id, WARM_LLC, addr, FALSE);
     if (MLC_PRESENT)

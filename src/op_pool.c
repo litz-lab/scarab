@@ -198,6 +198,13 @@ void free_op(Op* op) {
   if (PIPEVIEW)
     pipeview_print_op(op);
 
+  for (Op* rep = op->rep_next; rep;) {
+    Op* next = rep->rep_next;
+    rep->rep_next = NULL;
+    free_op(rep);
+    rep = next;
+  }
+
   op->op_pool_valid = FALSE;
   op_pool_active_ops--;
   ASSERTM(0, op_pool_active_ops >= 0, "op_pool_active_ops:%u\n", op_pool_active_ops);

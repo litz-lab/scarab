@@ -139,6 +139,8 @@ void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, Op* op) {
   update_op_buffer_if_empty(proc_id);
   const int dbg_fake = cached_cop_buffers[proc_id].front().st.fake_inst;
   const int dbg_reason = cached_cop_buffers[proc_id].front().st.fake_inst_reason;
+  (void)dbg_fake;
+  (void)dbg_reason;
 
   Flag eom = uop_generator_extract_op(proc_id, op, &cached_cop_buffers[proc_id].front());
   if (eom) {

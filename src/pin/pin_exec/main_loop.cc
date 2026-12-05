@@ -26,7 +26,9 @@
 
 #include "scarab_interface.h"
 
-extern "C" __attribute__((weak)) int dbg_fe_cause = 6;  // scarab's DFE sets it when linked in
+extern "C" {
+__attribute__((weak)) int dbg_fe_cause = 6;  // scarab's DFE sets it when linked in
+}
 static void dbg_cmd(int cause);
 namespace {
 // The checkpoint index of uid, which must still be checkpointed.

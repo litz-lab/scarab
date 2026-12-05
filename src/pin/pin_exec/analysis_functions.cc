@@ -19,6 +19,7 @@
  * SOFTWARE.
  */
 
+#include <set>
 #include "analysis_functions.h"
 
 #include <sys/mman.h>
@@ -63,8 +64,14 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
         iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV)
       reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
   }
-  if (reason == WPNM_NOT_IN_WPNM)
+  if (reason == WPNM_NOT_IN_WPNM) {
     runnable.insert(addr);
+    static std::set<std::string> seen;  // dbg: first wrong-path entry into each mapping
+    if (seen.insert(entry->path).second)
+      fprintf(stderr, "DBG_WP_NEWPATH uid %lu addr %lx path '%s' map %lx-%lx\n", (unsigned long)uid_ctr,
+              (unsigned long)addr, entry->path.c_str(), (unsigned long)entry->addr_begin,
+              (unsigned long)entry->addr_end);
+  }
   return reason;
 }
 

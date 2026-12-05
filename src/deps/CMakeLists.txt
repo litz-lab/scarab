@@ -23,57 +23,65 @@ endif()
 
 set($ENV{TARGET} ia32)
 add_library(xed INTERFACE)
-target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/include/public/xed/)
-target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/)
-target_link_libraries(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/libxed.a)
+if(SCARAB_IN_PIN)
+  # Inside the PIN tool, XED is PIN's: its headers must match the iclass numbers PIN decodes.
+  target_include_directories(xed INTERFACE $ENV{PIN_ROOT}/extras/xed-intel64/include/xed/)
+else()
+  target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/include/public/xed/)
+  target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/)
+  target_link_libraries(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/libxed.a)
+endif()
 
-# EXCLUDE_FROM_ALL: `make` builds only the DynamoRIO targets scarab links (via
-# pt_memtrace below), not the rest of DynamoRIO (elfutils, drrun, drsyms, the drmemtrace
-# client and launchers, ...), which was nearly half of the build's CPU time.
-# To build the tracing tools (drrun, libdrmemtrace.so, drraw2trace) as well:
-#   make -C <build dir>/deps/dynamorio
-add_subdirectory(dynamorio EXCLUDE_FROM_ALL)
-add_library(pt_memtrace INTERFACE)
+# The trace frontends; DynamoRIO does not build with PIN's runtime (SCARAB_IN_PIN).
+if(NOT SCARAB_IN_PIN)
+  # EXCLUDE_FROM_ALL: `make` builds only the DynamoRIO targets scarab links (via
+  # pt_memtrace below), not the rest of DynamoRIO (elfutils, drrun, drsyms, the drmemtrace
+  # client and launchers, ...), which was nearly half of the build's CPU time.
+  # To build the tracing tools (drrun, libdrmemtrace.so, drraw2trace) as well:
+  #   make -C <build dir>/deps/dynamorio
+  add_subdirectory(dynamorio EXCLUDE_FROM_ALL)
+  add_library(pt_memtrace INTERFACE)
 
-target_include_directories(pt_memtrace
-  INTERFACE
-  ${CMAKE_BINARY_DIR}/deps/dynamorio/include/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/ext/drcovlib/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/ext/drmgr/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/ext/drcontainers/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/core/lib/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/reader/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/common/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/tracer/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/scheduler/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/
-  ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/third_party/zlib/contrib/
-  )
+  target_include_directories(pt_memtrace
+    INTERFACE
+    ${CMAKE_BINARY_DIR}/deps/dynamorio/include/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/ext/drcovlib/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/ext/drmgr/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/ext/drcontainers/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/core/lib/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/reader/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/common/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/tracer/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/scheduler/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/clients/drcachesim/
+    ${CMAKE_CURRENT_SOURCE_DIR}/dynamorio/third_party/zlib/contrib/
+    )
 
-target_link_libraries(pt_memtrace
-  INTERFACE
-  drmemtrace_raw2trace
-  directory_iterator
-  drfrontendlib
-  drutil_static
-  drmgr_static
-  drmemfuncs
+  target_link_libraries(pt_memtrace
+    INTERFACE
+    drmemtrace_raw2trace
+    directory_iterator
+    drfrontendlib
+    drutil_static
+    drmgr_static
+    drmemfuncs
 
-  drlibc
-  drcovlib_static
-  drx_static
-  drreg_static
-  drcontainers
-  drmemtrace_analyzer
-  minizip
-  xed
-  snappy
-  dl
-  config++
-  z
-  rt
-  pthread
-  )
+    drlibc
+    drcovlib_static
+    drx_static
+    drreg_static
+    drcontainers
+    drmemtrace_analyzer
+    minizip
+    xed
+    snappy
+    dl
+    config++
+    z
+    rt
+    pthread
+    )
+endif()
 
 # Ramulator 2 (src/deps/ramulator2) and the two libraries it needs, yaml-cpp and fmt,
 # all pinned as submodules. Ramulator 2 is built from its sources here rather than with

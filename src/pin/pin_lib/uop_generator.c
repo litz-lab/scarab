@@ -603,6 +603,8 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
       for (uns j = 0; j < pi->st.num_dst_regs; ++j) {
         Reg_Id dest_reg = pi->st.dst_regs[j];
         ASSERT(proc_id, dest_reg <= REG_OTHER);
+        if (has_pop && is_stack_reg(dest_reg))  // the ALU uop updates the stack pointer
+          continue;
         add_dest_reg(uop, dest_reg);
       }
     }

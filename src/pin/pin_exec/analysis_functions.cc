@@ -98,19 +98,28 @@ void capture_blocked_cf(const CONTEXT* ctxt, ADDRINT target, BOOL target_in_mem,
   blocked_cf_push = push;
 }
 
+UINT64 wrongpath_resteers;
+static bool wrongpath_store_resteered;  // this instruction's stores went through wrongpath_mem_ea
+
 void clear_blocked_cf() {
   blocked_cf_pending = false;
+  wrongpath_store_resteered = false;  // a redirect drops the instruction before finish_before_ins_all
 }
 
-UINT64 wrongpath_resteers;
+bool wrongpath_access_ok(ADDRINT ea, UINT32 size, BOOL write) {
+  const UINT8 perm = write ? 2 : 4;  // /proc maps 'w' / 'r'
+  pageTableEntryStruct *first, *last;
+  return page_table->get_entry(ea, &first) && (first->permissions & perm) &&
+         page_table->get_entry(ea + size - 1, &last) && (last->permissions & perm) &&
+         (!write || (first->writtenToOnRightPath && last->writtenToOnRightPath));
+}
+
 ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write) {
   // two pages each: a page offset plus an access of up to a page
   static void* const zeros = mmap(NULL, 2 * 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   static void* const sink = mmap(NULL, 2 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  const UINT8 perm = write ? 2 : 4;  // /proc maps 'w' / 'r'
-  pageTableEntryStruct *first, *last;
-  if (page_table->get_entry(ea, &first) && (first->permissions & perm) && page_table->get_entry(ea + size - 1, &last) &&
-      (last->permissions & perm))
+  wrongpath_store_resteered |= write;
+  if (wrongpath_access_ok(ea, size, write))
     return ea;
   wrongpath_resteers++;
   return (ADDRINT)(write ? sink : zeros) + (ea & 4095);
@@ -218,6 +227,8 @@ void handle_rightpath_exc(const CONTEXT* ctxt) {
 void check_if_region_written_to(ADDRINT write_addr) {
   pageTableEntryStruct* p_entry = NULL;
   if(on_wrongpath) {
+    if (wrongpath_store_resteered)
+      return;
     if(page_table->get_entry(write_addr, &p_entry)) {
       if(!p_entry->writtenToOnRightPath) {
         if(p_entry->permissions & 2) {
@@ -281,6 +292,9 @@ void save_mem(ADDRINT write_addr, UINT32 write_size, UINT write_index) {
   write_addr = ADDR_MASK(write_addr);
 
   check_if_region_written_to(write_addr);
+  // write_addr is the store's own address (IARG_MEMORYWRITE_EA): one sent to the sink must not be undone there
+  if (on_wrongpath && wrongpath_store_resteered && !wrongpath_access_ok(write_addr, write_size, true))
+    write_size = 0;
 
   checkpoints.get_tail().mem_state_list[write_index].init(write_addr,
                                                           write_size);
@@ -290,6 +304,7 @@ void save_mem(ADDRINT write_addr, UINT32 write_size, UINT write_index) {
 
 void finish_before_ins_all(bool from_syscall) {
   entered_wpnm = false;
+  wrongpath_store_resteered = false;
   if (blocked_cf_pending) {
     blocked_cf_pending = false;
     ASSERTM(0, on_wrongpath_nop_mode, "Blocked branch at uid %" PRIu64 " did not enter WPNM\n", uid_ctr - 1);

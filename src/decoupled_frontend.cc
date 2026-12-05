@@ -1,6 +1,9 @@
 #include "decoupled_frontend.h"
 extern "C" int dbg_fe_cause;
 extern "C" { int dbg_fe_cause = 6; }
+// dbg: cause of each frontend command, popped by PIN in send order
+extern "C" { int dbg_q[1 << 16]; unsigned dbg_q_head, dbg_q_tail; }
+static void dbg_push(int c) { dbg_q[dbg_q_tail++ & 0xffff] = c; }
 
 #include <cmath>
 #include <deque>
@@ -432,7 +435,8 @@ void Decoupled_FE::dfe_recover_op() {
     INC_STAT_EVENT(proc_id, FTQ_OFFPATH_CYCLES, offpath_cycles);
 
     // FIXME always fetch off path ops? should we get rid of this parameter?
-    dbg_fe_cause = 4 + (op->bp_pred_info->recovery_point != RECOVER_AT_DECODE);
+    dbg_push(op->bp_pred_info->recovery_point == RECOVER_AT_DECODE ? 6
+             : op->bp_pred_info->recovery_point == RECOVER_AT_EXEC ? 7 : 8);
     frontend_recover(proc_id, bp_id, bp_recovery_info->recovery_inst_uid);
     if (CONFIDENCE_ENABLE)
       conf->recover(op);
@@ -667,6 +671,7 @@ void Decoupled_FE::update() {
             return;
           }
           if (build_event == FT_EVENT_MISPREDICT || build_event == FT_EVENT_OFFPATH_TAKEN_REDIRECT) {
+            dbg_push(build_event == FT_EVENT_MISPREDICT ? dbg_fe_cause : 5);
             frontend_redirect(proc_id, bp_id, current_ft_to_push->get_last_op()->inst_uid,
                               current_ft_to_push->get_last_op()->bp_pred_info->pred_npc);
           } else if (build_event == FT_EVENT_FETCH_BARRIER && FRONTEND == FE_PIN_EXEC_DRIVEN) {
@@ -802,6 +807,7 @@ void Decoupled_FE::bp_sync_from_main() {
 
 void Decoupled_FE::activate_off_path_only(uns64 inst_uid, Addr fetch_addr) {
   ASSERT(proc_id, bp_id != MAIN_BP);
+  dbg_push(9);
   frontend_redirect(proc_id, bp_id, inst_uid, fetch_addr);
   // Update both state and next_state so is_active() reflects the activation
   // immediately. The alt-event dispatchers may stop and re-trigger alt within
@@ -1067,6 +1073,10 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
   }
   redirect_cycle = cycle_count;
   next_state = SERVING_OFF_PATH;
+  dbg_push(result.op->off_path ? 11
+           : result.op->bp_pred_info->recovery_point == RECOVER_AT_DECODE ? 0
+           : result.op->bp_pred_info->recovery_point == RECOVER_AT_EXEC   ? 1
+                                                                          : 2);
   frontend_redirect(proc_id, bp_id, result.op->inst_uid, result.pred_addr);
   if (bp_id == MAIN_BP) {
     // Misprediction event: drive alt DFEs that subscribe to it. The
@@ -1090,6 +1100,7 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
                                   true, conf_off_path, []() { return decoupled_fe_get_next_off_path_op_num(); });
     ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
     if (build_event == FT_EVENT_MISPREDICT || build_event == FT_EVENT_OFFPATH_TAKEN_REDIRECT) {
+      dbg_push(build_event == FT_EVENT_MISPREDICT ? dbg_fe_cause : 5);
       frontend_redirect(proc_id, bp_id, current_ft_to_push->get_last_op()->inst_uid,
                         current_ft_to_push->get_last_op()->bp_pred_info->pred_npc);
     } else if (build_event == FT_EVENT_FETCH_BARRIER && FRONTEND == FE_PIN_EXEC_DRIVEN) {

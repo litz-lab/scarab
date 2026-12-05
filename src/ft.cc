@@ -360,7 +360,7 @@ FT_Event FT::predict_op_ft_event(Op* op, Bp_Pred_Level pred_level) {
       ASSERT(0,
              !(bp_pred_info->recovery_point == RECOVER_AT_DECODE && bp_pred_info->recovery_point == RECOVER_AT_EXEC));
 
-      dbg_fe_cause = (op->off_path ? 2 : 0) + (bp_pred_info->recovery_point != RECOVER_AT_DECODE);
+      dbg_fe_cause = 3 + (bp_pred_info->recovery_point != RECOVER_AT_DECODE);
       if (op->off_path) {
         bp_pred_info->recovery_point = RECOVER_AT_NONE;
       }

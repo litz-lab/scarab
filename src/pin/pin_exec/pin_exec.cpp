@@ -655,13 +655,13 @@ void Fini(INT32 code, void* v) {
        << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNDECODABLE] << " unsupported "
        << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNSUPPORTED] << " resteered accesses " << wrongpath_resteers << endl;
   {
-    extern UINT64 dbg_cost[7], dbg_cnt[7], dbg_seg_ops[7], dbg_seg_pin[7], dbg_t_start;
+    extern UINT64 dbg_cost[13], dbg_cnt[13], dbg_seg_ops[13], dbg_seg_pin[13], dbg_t_start;
     const UINT64 total = __rdtsc() - dbg_t_start;
     *out << "DBG_RESTEER total_cycles " << total << endl;
     extern std::map<std::string, UINT64> dbg_wp_paths;
     for (auto& kv : dbg_wp_paths)
       *out << "DBG_WP_PATH " << kv.second << " " << kv.first << endl;
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 13; i++)
       *out << "DBG_RESTEER cause " << i << " cnt " << dbg_cnt[i] << " cmd_cycles " << dbg_cost[i] << " seg_ins "
            << dbg_seg_ops[i] << " seg_pin_cycles " << dbg_seg_pin[i] << endl;
   }

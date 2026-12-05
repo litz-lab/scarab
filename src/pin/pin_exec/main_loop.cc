@@ -27,8 +27,10 @@
 #include "scarab_interface.h"
 
 extern "C" {
-__attribute__((weak)) int dbg_fe_cause = 6;  // scarab's DFE sets it when linked in
+__attribute__((weak)) int dbg_q[1 << 16];  // scarab's DFE fills it when linked in
+__attribute__((weak)) unsigned dbg_q_head, dbg_q_tail;
 }
+static int dbg_pop() { return dbg_q_head == dbg_q_tail ? 10 : dbg_q[dbg_q_head++ & 0xffff]; }
 static void dbg_cmd(int cause);
 namespace {
 // The checkpoint index of uid, which must still be checkpointed.
@@ -190,7 +192,7 @@ void retire_older_checkpoints(UINT64 uid) {
 }
 
 bool do_fe_recover(Scarab_To_Pin_Msg& cmd) {
-  dbg_cmd(dbg_fe_cause);
+  dbg_cmd(dbg_pop());
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "recover curr_uid=%" PRIu64 ", target_uid=%" PRIu64 "\n", uid_ctr,
             cmd.inst_uid);
@@ -223,7 +225,7 @@ bool do_fe_recover(Scarab_To_Pin_Msg& cmd) {
 }
 
 bool do_fe_redirect(Scarab_To_Pin_Msg& cmd) {
-  dbg_cmd(dbg_fe_cause);
+  dbg_cmd(dbg_pop());
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "redirect curr_uid=%" PRIu64 ", target_uid=%" PRIu64
             ", target_eip=%llx\n",
@@ -262,18 +264,19 @@ bool do_fe_redirect(Scarab_To_Pin_Msg& cmd) {
 }  // namespace
 
 void finish_before_ins_all(bool from_syscall);  // analysis_functions.cc
-// dbg: resteer cost per cause (0 on-dec 1 on-exec 2 off-dec 3 off-other 4 rec-dec 5 rec-exec), segment 6 = on-path
-UINT64 dbg_cost[7], dbg_cnt[7], dbg_seg_ops[7], dbg_seg_pin[7], dbg_t_start, dbg_t_sim;
+// dbg: redirect 0 on-dec 1 on-exec 2 on-L0 3 off-dec 4 off-other 5 off-taken; recover 6 dec 7 exec 8 L0/other;
+// 9 alt 10 unattributed 11 off-path predict_ft redirect; segment 12 = on-path
+UINT64 dbg_cost[13], dbg_cnt[13], dbg_seg_ops[13], dbg_seg_pin[13], dbg_t_start, dbg_t_sim;
 static UINT64 dbg_t0, dbg_t_exit;
-static int dbg_pending = -1, dbg_seg = 6;
+static int dbg_pending = -1, dbg_seg = 12;
 static void dbg_cmd(int cause) {
   dbg_t0 = __rdtsc();
   dbg_pending = cause;
   dbg_cnt[cause]++;
-  if (cause <= 1)
+  if (cause <= 2)
     dbg_seg = cause;
-  else if (cause >= 4)
-    dbg_seg = 6;
+  else if (cause >= 6 && cause <= 8)
+    dbg_seg = 12;
 }
 void dbg_count_ins() {
   dbg_seg_ops[dbg_seg]++;

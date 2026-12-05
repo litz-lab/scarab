@@ -119,8 +119,17 @@ ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write) {
   static void* const zeros = mmap(NULL, 2 * 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   static void* const sink = mmap(NULL, 2 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   wrongpath_store_resteered |= write;
-  if (wrongpath_access_ok(ea, size, write))
+  if (wrongpath_access_ok(ea, size, write)) {
+    if (write) {
+      static UINT64 n;
+      int local;
+      pageTableEntryStruct *e, *s;
+      if (page_table->get_entry(ea, &e) && page_table->get_entry((ADDRINT)&local, &s) && e == s && n++ < 50)
+        fprintf(stderr, "DBG_PINSTACK_WRITE uid %lu ea %lx local %p region %lx-%lx\n", (unsigned long)uid_ctr,
+                (unsigned long)ea, (void*)&local, (unsigned long)e->addr_begin, (unsigned long)e->addr_end);
+    }
     return ea;
+  }
   wrongpath_resteers++;
   return (ADDRINT)(write ? sink : zeros) + (ea & 4095);
 }

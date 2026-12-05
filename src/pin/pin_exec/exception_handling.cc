@@ -85,6 +85,16 @@ bool signal_handler(THREADID tid, INT32 sig, CONTEXT* ctxt, bool hasHandler,
   // right-path exception -- no op was staged into the mailbox yet, so the first
   // do_fe_null would assert "Expected full mailbox". Treat hyper-FF like regular FF
   // (fall through, deliver to the app).
+  {
+    static UINT64 n;
+    int local;
+    ADDRINT sp;
+    PIN_GetContextRegval(ctxt, REG_STACK_PTR, (UINT8*)&sp);
+    if (n++ < 200 || !(n & (n - 1)))
+      fprintf(stderr, "DBG_SIG n %lu sig %d wp %d wpnm %d uid %lu eip %lx sp %lx local %p\n", (unsigned long)n, sig,
+              on_wrongpath, on_wrongpath_nop_mode, (unsigned long)uid_ctr, (unsigned long)curr_eip, (unsigned long)sp,
+              (void*)&local);
+  }
   if ((!fast_forward_count && !hyper_ff) || on_wrongpath) {
     if(on_wrongpath) {
       if(sig == SIGFPE || sig == SIGSEGV || sig == SIGBUS) {

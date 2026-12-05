@@ -103,7 +103,7 @@ void process_syscall(ADDRINT ip, ADDRINT num, ADDRINT arg0, ADDRINT arg1,
 }
 
 void save_context(const CONTEXT* ctxt, CtxtKind kind) {
-  PIN_SaveContext(ctxt, &checkpoints.get_tail().ctxt);
+  PIN_SaveContext(ctxt, checkpoints.get_tail().ctxt_buf());
   checkpoints.get_tail().ctxt_kind = kind;
 }
 

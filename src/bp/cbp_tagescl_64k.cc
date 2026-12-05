@@ -1091,6 +1091,56 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
   }
 
   if (stat_on) {
+    if (tage_component == TAGE_SC) {
+      int bias_sum = (2 * Bias[INDBIAS(Pstate)] + 1) + (2 * BiasSK[INDBIASSK(Pstate)] + 1) +
+                     (2 * BiasBank[INDBIASBANK(Pstate)] + 1);
+#ifdef VARTHRES
+      bias_sum = (1 + (WB[INDUPDS] >= 0)) * bias_sum;
+#endif
+      int gehl_sum = Pstate.LSUM - bias_sum;
+
+      bool tage_pred = Pstate.pred_inter;
+      bool bias_wants_flip = ((bias_sum >= 0) != tage_pred);
+      bool gehl_wants_flip = ((gehl_sum >= 0) != tage_pred);
+
+      // 0: bias only, 1: gehl only, 2: both
+      int flip_cause = (bias_wants_flip && gehl_wants_flip) ? 2 : gehl_wants_flip ? 1 : 0;
+      bool mispred = (Pstate.pred_taken != op->oracle_info.dir);
+
+      if (flip_cause == 2) {
+        // smallest |sum| that still overrides (must match the SC chooser above)
+        int need = 0;  // low confidence: SC always overrides
+        if (Pstate.HighConf) {
+          if (SecondH < 0)
+            need = Pstate.THRES / 4;  // SC was more often right in the THRES/4..THRES/2 range
+          else
+            need = Pstate.THRES / 2;
+        } else if (Pstate.MedConf) {
+          if (FirstH >= 0)
+            need = Pstate.THRES / 4;  // else SC was more often right below THRES/4: always overrides
+        }
+
+        bool bias_enough = abs(bias_sum) >= need;
+        bool gehl_enough = abs(gehl_sum) >= need;
+
+        // 0: bias enough, 1: gehl enough, 2: either, 3: needs both
+        int both_kind = 3;
+        if (bias_enough && gehl_enough)
+          both_kind = 2;
+        else if (gehl_enough)
+          both_kind = 1;
+        else if (bias_enough)
+          both_kind = 0;
+
+        STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_BOTH_BIAS_ENOUGH_CORRECT + both_kind * 2 + mispred);
+        if (is_h2p(PC))
+          STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_H2P_BOTH_BIAS_ENOUGH_CORRECT + both_kind * 2 + mispred);
+      }
+
+      STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_BIAS_ONLY_CORRECT + flip_cause * 2 + mispred);
+      if (is_h2p(PC))
+        STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_H2P_BIAS_ONLY_CORRECT + flip_cause * 2 + mispred);
+    }
     STAT_EVENT(op->proc_id,
                TAGESCL_COMP_TAGE_BASE_CORRECT + (Pstate.pred_taken != op->oracle_info.dir) + tage_component * 2);
 

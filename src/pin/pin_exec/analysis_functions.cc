@@ -517,6 +517,8 @@ void redirect(CONTEXT* ctx) {
 
 void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr,
              BOOL taken) {
+  if (!fast_forward_count)
+    dbg_ev(1, curr_eip);
   static bool first = true;
   if(fast_forward_count) {
     if(!(fast_forward_count & 0xFFFFF)) {

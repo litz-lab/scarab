@@ -36,6 +36,9 @@
 #include "../pin_lib/message_queue_interface_lib.h"
 #include "read_mem_map.h"
 #include "utils.h"
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 // Global Variables
 extern std::ostream* out;
@@ -62,6 +65,40 @@ extern ADDRINT                   pending_magic_inst;
 extern bool                      on_wrongpath;
 extern bool                      on_wrongpath_nop_mode;
 extern Wrongpath_Nop_Mode_Reason wrongpath_nop_mode_reason;
+
+// dbg: crash-surviving event ring (MAP_SHARED file in DBG_RING_DIR, one per pid)
+#define DBG_RING_DIR "/home/hlitz/" "simulations/dbgring"
+struct DbgEv {
+  uint64_t seq, ev, wp, sp, pc, uid;
+};
+inline DbgEv* dbg_ring() {
+  static DbgEv* r = nullptr;
+  static bool tried = false;
+  if (!tried) {
+    tried = true;
+    char path[256];
+    snprintf(path, sizeof path, DBG_RING_DIR "/ring_%d.bin", getpid());
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    const size_t sz = (1 << 20) * sizeof(DbgEv);
+    void* m = (fd >= 0 && ftruncate(fd, sz) == 0) ? mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    r = m == MAP_FAILED ? nullptr : (DbgEv*)m;
+    fprintf(stderr, "DBG_RING %s %p\n", path, (void*)r);
+  }
+  return r;
+}
+inline void dbg_ev(uint64_t ev, uint64_t pc) {
+  static uint64_t seq = 0;
+  DbgEv* r = dbg_ring();
+  if (!r)
+    return;
+  DbgEv& e = r[seq & ((1 << 20) - 1)];
+  e.seq = ++seq;
+  e.ev = ev;
+  e.wp = on_wrongpath;
+  e.sp = (uint64_t)__builtin_frame_address(0);
+  e.pc = pc;
+  e.uid = uid_ctr;
+}
 extern bool                      generate_dummy_nops;
 extern bool                      wpnm_skip_ckp;
 extern bool                      entered_wpnm;

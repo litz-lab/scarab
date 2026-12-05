@@ -76,6 +76,7 @@ bool signal_handler(THREADID tid, INT32 sig, CONTEXT* ctxt, bool hasHandler,
                     const EXCEPTION_INFO* pExceptInfo, void* v) {
   ADDRINT curr_eip;
   PIN_GetContextRegval(ctxt, REG_INST_PTR, (UINT8*)&curr_eip);
+  dbg_ev(600 + sig, curr_eip);
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "signalhandler curr_uid=%" PRIu64 ", curr_eip=%" PRIx64
             ", sig=%d, wp=%d\n",
@@ -181,6 +182,7 @@ bool signal_handler(THREADID tid, INT32 sig, CONTEXT* ctxt, bool hasHandler,
 }
 
 bool excp_main_loop(int sig) {
+  dbg_ev(7, next_eip);
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "excp main loop next_eip=%" PRIx64 "\n", (uint64_t)next_eip);
 
@@ -195,6 +197,7 @@ bool excp_main_loop(int sig) {
 
     if(need_scarab_cmd) {
       cmd = get_scarab_cmd();
+      dbg_ev(8, cmd.type);
     }
     saved_cmd = cmd;
 

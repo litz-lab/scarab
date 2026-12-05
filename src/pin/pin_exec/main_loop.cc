@@ -49,6 +49,7 @@ void undo_mem(const ProcState& undo_state) {
 
 void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
                                 bool enter_ff) {
+  dbg_ev(5, uid);
   capture_pending = false;  // PIN no longer stands right after that op
   clear_blocked_cf();
   INT64 idx = checkpoints.get_tail_index();
@@ -122,6 +123,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
 }
 
 void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
+  dbg_ev(4, inst_addr);
   recover_to_past_checkpoint(uid, true, false);
   scarab_clear_all_buffers();
 
@@ -306,6 +308,7 @@ void main_loop() {
 
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "main loop next_eip=%" PRIx64 "\n", (uint64_t)next_eip);
+  dbg_ev(2, next_eip);
 
   while(true) {
     Scarab_To_Pin_Msg cmd = {};
@@ -315,6 +318,7 @@ void main_loop() {
       cmd             = saved_cmd;
     } else if(need_scarab_cmd) {
       cmd = get_scarab_cmd();
+      dbg_ev(3, cmd.type);
     }
 
     if(cmd.type == FE_RECOVER_BEFORE || cmd.type == FE_RECOVER_AFTER) {

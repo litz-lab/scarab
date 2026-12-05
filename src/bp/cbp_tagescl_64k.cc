@@ -1107,7 +1107,6 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
       int flip_cause = (bias_wants_flip && gehl_wants_flip) ? 2 : gehl_wants_flip ? 1 : 0;
       bool mispred = (Pstate.pred_taken != op->oracle_info.dir);
 
-
       if (flip_cause == 2) {
         // smallest |sum| that still overrides (must match the SC chooser above)
         int need = 0;  // low confidence: SC always overrides

@@ -204,7 +204,7 @@ class Pin:
     # one basic block per JIT region: PIN register-allocates multi-block regions far more slowly (about 2x
     # exec speed on gcc), and overlapping multi-block traces recompile the same code. Unlimited regbindings cache:
     # PIN compiles a trace per entry register binding, and evicting bindings recompiled hot traces ~5x on gcc
-    self.cmd = "{pin} -xyzzy -region_max_bbls 1 -regbindings_cache_limit 0 -mt 0 -t {pin_tool} -socket_path {socket} -core_id {core_id} {additional_args}{in_pin} -- {program_command}".format(
+    self.cmd = "{pin} -xyzzy -pin_memory_range 0x7e0000000000:0x7e0400000000 -region_max_bbls 1 -regbindings_cache_limit 0 -mt 0 -t {pin_tool} -socket_path {socket} -core_id {core_id} {additional_args}{in_pin} -- {program_command}".format(
         pin=args.pin,
         pin_tool=args.frontend_pin_tool,
         socket=self.socket_path,

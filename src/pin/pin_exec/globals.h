@@ -37,6 +37,7 @@
 #include "read_mem_map.h"
 #include "utils.h"
 #include <fcntl.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -77,7 +78,9 @@ inline DbgEv* dbg_ring() {
   if (!tried) {
     tried = true;
     char path[256];
-    snprintf(path, sizeof path, DBG_RING_DIR "/ring_%d.bin", getpid());
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    snprintf(path, sizeof path, DBG_RING_DIR "/ring_%ld_%ld.bin", (long)ts.tv_sec, (long)ts.tv_nsec);
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
     const size_t sz = (1 << 20) * sizeof(DbgEv);
     void* m = (fd >= 0 && ftruncate(fd, sz) == 0) ? mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;

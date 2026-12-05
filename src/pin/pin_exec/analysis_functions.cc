@@ -21,12 +21,98 @@
 
 #include "analysis_functions.h"
 
-#include "main_loop.h"
+#include <map>
+#include <unordered_set>
 
 #include "../pin_lib/decoder.h"
 #include "../pin_lib/gather_scatter_addresses.h"
+#include "../pin_lib/x86_decoder.h"
+
+#include "main_loop.h"
 // 256 bytes, safe for any realistic cache line size
 static const ADDRINT DUMMY_NOP_BASE = (ADDRINT)0x100;
+
+UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
+
+// Images the app loaded (low -> high). PIN never reports its own or the tool's, so no wrong path runs them.
+static std::map<ADDRINT, ADDRINT> app_images;
+void app_image_load(IMG img, void*) {
+  app_images[IMG_LowAddress(img)] = IMG_HighAddress(img);
+}
+void app_image_unload(IMG img, void*) {
+  app_images.erase(IMG_LowAddress(img));
+}
+static bool in_app_image(ADDRINT addr) {
+  auto it = app_images.upper_bound(addr);
+  return it != app_images.begin() && addr <= std::prev(it)->second;
+}
+
+static bool ends_block(const xed_decoded_inst_t* xedd) {
+  switch (xed_decoded_inst_get_category(xedd)) {
+    case XED_CATEGORY_COND_BR:
+    case XED_CATEGORY_UNCOND_BR:
+    case XED_CATEGORY_CALL:
+    case XED_CATEGORY_RET:
+    case XED_CATEGORY_SYSCALL:
+    case XED_CATEGORY_SYSTEM:
+    case XED_CATEGORY_INTERRUPT:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// The wrong path runs code PIN and scarab can run: on a mapped executable page of an app image, decoding for the host's
+// ISA (PIN raises SIGILL on undecodable bytes before any analysis call), and neither a far transfer, IRET,
+// system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
+Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
+  static std::unordered_set<ADDRINT> runnable;
+  addr = ADDR_MASK(addr);
+  if (runnable.count(addr))
+    return WPNM_NOT_IN_WPNM;
+  Wrongpath_Nop_Mode_Reason reason = WPNM_NOT_IN_WPNM;
+  pageTableEntryStruct* entry;
+  UINT8 bytes[XED_MAX_INSTRUCTION_BYTES];
+  xed_decoded_inst_t xedd;
+  auto decodes = [&bytes, &xedd](ADDRINT a) {
+    xed_decoded_inst_zero(&xedd);
+    xed_decoded_inst_set_mode(&xedd, XED_MACHINE_MODE_LONG_64, XED_ADDRESS_WIDTH_64b);
+    xed_decoded_inst_set_input_chip(&xedd, XED_CHIP_SAPPHIRE_RAPIDS);
+    const size_t n = PIN_SafeCopy(bytes, (void*)a, sizeof(bytes));
+    return n && xed_decode(&xedd, bytes, (unsigned)n) == XED_ERROR_NONE;
+  };
+  auto fetchable = [&entry](ADDRINT a) {  // /proc maps 'x'
+    return in_app_image(a) && page_table->get_entry(a, &entry) && (entry->permissions & 1);
+  };
+  if (!fetchable(addr)) {
+    reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
+  } else if (!decodes(addr)) {
+    reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;
+  } else if (!fetchable(addr + xed_decoded_inst_get_length(&xedd) - 1)) {  // ends on the next page
+    reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
+  } else {
+    const xed_category_enum_t cat = xed_decoded_inst_get_category(&xedd);
+    if (xed_decoded_inst_get_attribute(&xedd, XED_ATTRIBUTE_FAR_XFER) ||
+        xed_decoded_inst_get_attribute(&xedd, XED_ATTRIBUTE_RING0) || cat == XED_CATEGORY_SYSTEM ||
+        cat == XED_CATEGORY_INTERRUPT || cat == XED_CATEGORY_IO || cat == XED_CATEGORY_IOSTRINGOP ||
+        iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV)
+      reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
+    // PIN compiles the block up to its control-flow op before running any of it, and asserts on bytes it cannot
+    // re-encode: the rest of the block must decode too
+    for (ADDRINT a = addr + xed_decoded_inst_get_length(&xedd); reason == WPNM_NOT_IN_WPNM && !ends_block(&xedd);
+         a += xed_decoded_inst_get_length(&xedd)) {
+      if (!fetchable(a))
+        break;
+      if (!decodes(a))
+        reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;
+    }
+  }
+  if (reason == WPNM_NOT_IN_WPNM)
+    runnable.insert(addr);
+  else
+    wrongpath_blocks[reason]++;
+  return reason;
+}
 
 #define ENABLE_HYPER_FF_HEARTBEAT
 void PIN_FAST_ANALYSIS_CALL docount(UINT32 c) {
@@ -414,23 +500,16 @@ void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr,
       *out << "Heartbeat (uid=" << uid_ctr << ")" << endl;
     }
 
-    if(on_wrongpath && check_next_addr && !taken &&
-       !instrumented_rip_tracker.contains(n_eip)) {
-      // if we're currently on the wrong path and we somehow
-      // about to come across an instruction that was never
-      // instrumented, then go in WPNM right away to avoid the
-      // possibility of PIN going off and instrumenting wrong
-      // path code that might crash PIN
-      on_wrongpath_nop_mode     = true;
-      wrongpath_nop_mode_reason = WPNM_REASON_NOT_TAKEN_TO_NOT_INSTRUMENTED;
+    if (on_wrongpath && check_next_addr && !taken) {
+      if (const Wrongpath_Nop_Mode_Reason reason = wrongpath_block(n_eip)) {
+        on_wrongpath_nop_mode = true;
+        wrongpath_nop_mode_reason = reason;
+      }
     }
 
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
-              "Curr EIP=%" PRIx64 ", next EIP=%" PRIx64 ", Curr uid=%" PRIu64
-              ", wrongpath=%d, wpnm=%d, instrumented=%d\n",
-              (uint64_t)curr_eip, (uint64_t)n_eip, uid_ctr, on_wrongpath,
-              on_wrongpath_nop_mode,
-              instrumented_rip_tracker.contains(next_eip));
+              "Curr EIP=%" PRIx64 ", next EIP=%" PRIx64 ", Curr uid=%" PRIu64 ", wrongpath=%d, wpnm=%d\n",
+              (uint64_t)curr_eip, (uint64_t)n_eip, uid_ctr, on_wrongpath, on_wrongpath_nop_mode);
   }
 }
 
@@ -449,12 +528,13 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Ret Control targetaddr=%" PRIx64 "\n", (uint64_t)target_addr);
 
-    if(on_wrongpath && !instrumented_rip_tracker.contains(target_addr)) {
+    Wrongpath_Nop_Mode_Reason reason;
+    if (on_wrongpath && (reason = wrongpath_block(target_addr))) {
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Entering from ret WPNM targetaddr=%" PRIx64 "\n",
                 (uint64_t)target_addr);
       on_wrongpath_nop_mode     = true;
-      wrongpath_nop_mode_reason = WPNM_REASON_RETURN_TO_NOT_INSTRUMENTED;
+      wrongpath_nop_mode_reason = reason;
       target_addr = ADDR_MASK(target_addr);  // 48 bit canonical VA
       if(!target_addr) {
         next_eip = DUMMY_NOP_BASE;
@@ -475,13 +555,13 @@ void check_nonret_control_ins(BOOL taken, ADDRINT target_addr) {
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Non Ret Control targetaddr=%" PRIx64 "\n",
               (uint64_t)target_addr);
-    if(on_wrongpath && taken &&
-       !instrumented_rip_tracker.contains(target_addr)) {
+    Wrongpath_Nop_Mode_Reason reason;
+    if (on_wrongpath && taken && (reason = wrongpath_block(target_addr))) {
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Entering from nonret WPNM targetaddr=%" PRIx64 "\n",
                 (uint64_t)target_addr);
       on_wrongpath_nop_mode     = true;
-      wrongpath_nop_mode_reason = WPNM_REASON_NONRET_CF_TO_NOT_INSTRUMENTED;
+      wrongpath_nop_mode_reason = reason;
       target_addr = ADDR_MASK(target_addr);  // 48 bit canonical VA
       if(!target_addr) {
         next_eip = DUMMY_NOP_BASE;

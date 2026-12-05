@@ -400,9 +400,9 @@ struct PredictorEntry {
 
 struct CheckpointEntry {
   Counter counter;
-  Checkpoint state;
+  mutable Checkpoint state;  // not part of the key, so TakeCheckpoint fills it in the container
 
-  CheckpointEntry(const Counter& c, const Checkpoint& cp) : counter(c), state(cp) {}
+  explicit CheckpointEntry(const Counter& c) : counter(c) {}
 };
 
 typedef boost::multi_index_container<

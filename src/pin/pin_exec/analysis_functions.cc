@@ -19,6 +19,7 @@
  * SOFTWARE.
  */
 
+#include <map>
 #include "analysis_functions.h"
 
 #include <sys/mman.h>
@@ -37,11 +38,18 @@ UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 // The wrong path runs code PIN and scarab can run: on a mapped executable page, decoding for the host's ISA
 // (PIN raises SIGILL on undecodable bytes before any analysis call), and neither a far transfer, IRET,
 // system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
+std::map<std::string, UINT64> dbg_wp_paths;  // dbg: runnable wrong-path targets per mapping
+static void dbg_wp_path(ADDRINT addr) {
+  pageTableEntryStruct* e;
+  dbg_wp_paths[page_table->get_entry(addr, &e) ? (e->path.empty() ? "[anon]" : e->path) : "[none]"]++;
+}
 static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
   addr = ADDR_MASK(addr);
-  if (runnable.count(addr))
+  if (runnable.count(addr)) {
+    dbg_wp_path(addr);
     return WPNM_NOT_IN_WPNM;
+  }
   Wrongpath_Nop_Mode_Reason reason = WPNM_NOT_IN_WPNM;
   pageTableEntryStruct* entry;
   UINT8 bytes[XED_MAX_INSTRUCTION_BYTES];
@@ -63,8 +71,10 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
         iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV)
       reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
   }
-  if (reason == WPNM_NOT_IN_WPNM)
+  if (reason == WPNM_NOT_IN_WPNM) {
     runnable.insert(addr);
+    dbg_wp_path(addr);
+  }
   return reason;
 }
 

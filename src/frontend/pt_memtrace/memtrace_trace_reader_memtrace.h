@@ -52,9 +52,8 @@ class TraceReaderMemtrace : public TraceReader {
   void init(const std::string& _trace);
   static const char* parse_buildid_string(const char* src, OUT void** data);
   bool getNextInstruction__(InstInfo* _info, InstInfo* _prior);
-  /// predecoded_dr: DR decode from the trace probe (same bytes); XED still decodes below.
-  void processInst(InstInfo* _info, instr_t* predecoded_dr);
-  /// When non-null and encoding_is_new, use this instead of decoding again (caller-owned).
+  void processInst(InstInfo* _info);
+  /// predecoded: the record's DR decode, needed (non-null) only when encoding_is_new (caller-owned).
   void processDrIsaInst(InstInfo* _info, bool has_another_mem, instr_t* predecoded);
   DecodedInst* lookupDecoded(instr_t* dr_isa = nullptr);
   void drIsaKeyBytes(instr_t* drinst, uint64_t* lsb, uint64_t* msb);
@@ -67,6 +66,7 @@ class TraceReaderMemtrace : public TraceReader {
   void* dcontext_ = nullptr;
   unsigned int knob_verbose_ = 0;
   bool trace_has_encodings_ = false;
+  bool is_regdeps_ = false;  // OFFLINE_FILE_TYPE_ARCH_REGDEPS: records are DR_ISA, decoded by DR not XED
 
   enum class MTState {
     INST,

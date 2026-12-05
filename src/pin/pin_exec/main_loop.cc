@@ -137,7 +137,8 @@ void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
     ADDRINT sp;
     PIN_GetContextRegval(&last_ctxt, REG_STACK_PTR, (UINT8*)&sp);
     sp += rec.cf_sp_delta;
-    if (rec.cf_push)  // a call; its checkpoint saved this slot for undo. Unwritable: dropped, as wrongpath_mem_ea does
+    // a call; its checkpoint saved this slot for undo unless wrongpath_mem_ea would drop the store, as here
+    if (rec.cf_push && wrongpath_access_ok(sp, sizeof(ADDRINT), true))
       PIN_SafeCopy((void*)sp, &rec.cf_push, sizeof(ADDRINT));
     PIN_SetContextRegval(&last_ctxt, REG_STACK_PTR, (const UINT8*)&sp);
   }

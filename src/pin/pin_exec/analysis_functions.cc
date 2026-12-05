@@ -126,7 +126,12 @@ ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write) {
 }
 
 #define ENABLE_HYPER_FF_HEARTBEAT
-void PIN_FAST_ANALYSIS_CALL docount(UINT32 c) {
+void PIN_FAST_ANALYSIS_CALL docount(UINT32 c, ADDRINT sp) {
+  static bool dbg_first = true;
+  if (dbg_first && sp) {
+    dbg_first = false;
+    fprintf(stderr, "DBG_SP first %lx\n", (unsigned long)sp);
+  }
   int64_t temp = hyper_fast_forward_count - c;
   // Saturating subtract: temp &= -(temp <= hyper_fast_forward_count);
   hyper_fast_forward_count = temp;
@@ -149,6 +154,7 @@ void PIN_FAST_ANALYSIS_CALL docount(UINT32 c) {
     hyper_ff = false;
     prior_rep_eip = 0;
     *out << "Exiting Hyper Fast Forward Mode." << endl;
+    fprintf(stderr, "DBG_SP hyperff_exit %lx\n", (unsigned long)sp);
     {  // dbg: app address-space layout at the end of hyper FF
       FILE* f = fopen("/proc/self/maps", "r");
       char line[512];

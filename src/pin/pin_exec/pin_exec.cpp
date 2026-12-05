@@ -583,7 +583,7 @@ void instrumentation_func_per_trace(TRACE trace, void* v) {
 
       if (non_rep_count > 0) {
         BBL_InsertCall(bbl, IPOINT_BEFORE, (AFUNPTR)docount, IARG_FAST_ANALYSIS_CALL, IARG_UINT32, non_rep_count,
-                       IARG_END);
+                       IARG_REG_VALUE, REG_STACK_PTR, IARG_END);
       }
     }
   }

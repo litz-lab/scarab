@@ -88,6 +88,8 @@ bool signal_handler(THREADID tid, INT32 sig, CONTEXT* ctxt, bool hasHandler,
   if ((!fast_forward_count && !hyper_ff) || on_wrongpath) {
     if(on_wrongpath) {
       if(sig == SIGFPE || sig == SIGSEGV || sig == SIGBUS) {
+        // resuming at the faulting instruction would fault again inside this handler, until PIN's stack overflows
+        ASSERTM(0, next_eip != curr_eip, "Wrong-path fault fetching %" PRIx64 "\n", (uint64_t)curr_eip);
         PIN_SetContextRegval(ctxt, REG_INST_PTR, (const UINT8*)(&next_eip));
 
         // mark the checkpoint for the excepting instruction as unretireable

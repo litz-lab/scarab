@@ -50,8 +50,9 @@ KNOB<std::string> KnobScarabArgs(KNOB_MODE_WRITEONCE, "pintool", "scarab_args", 
 KNOB<std::string> KnobScarabDir(KNOB_MODE_WRITEONCE, "pintool", "scarab_dir", ".",
                                 "scarab's run directory: PARAMS.in and outputs");
 
-// Saves the callee-saved registers and the FP control state (MXCSR, x87 control word) on the current
-// stack, stores its stack pointer in *from and resumes the coroutine whose stack pointer is to.
+// Saves the callee-saved registers and the FP environment (x87 environment, MXCSR) on the current stack,
+// stores its stack pointer in *from and resumes the coroutine whose stack pointer is to. The whole x87
+// environment: a wrong-path app can leave an unmasked pending exception that FLDCW would raise.
 extern "C" void in_pin_switch(void** from, void* to);
 asm(R"(
   .text
@@ -64,14 +65,14 @@ in_pin_switch:
   pushq %r13
   pushq %r14
   pushq %r15
-  subq $16, %rsp
-  stmxcsr 8(%rsp)
-  fnstcw 12(%rsp)
+  subq $32, %rsp
+  fnstenv (%rsp)
+  stmxcsr 28(%rsp)
   movq %rsp, (%rdi)
   movq %rsi, %rsp
-  ldmxcsr 8(%rsp)
-  fldcw 12(%rsp)
-  addq $16, %rsp
+  ldmxcsr 28(%rsp)
+  fldenv (%rsp)
+  addq $32, %rsp
   popq %r15
   popq %r14
   popq %r13
@@ -119,15 +120,17 @@ void start_scarab() {
   char* stack = (char*)mmap(nullptr, SCARAB_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   ASSERTX(stack != MAP_FAILED);
   ASSERTX(mprotect(stack, 4096, PROT_NONE) == 0);  // guard page: an overflow faults
-  // in_pin_switch restores the FP control state and six registers, then returns into scarab_entry,
+  // in_pin_switch restores the FP environment and six registers, then returns into scarab_entry,
   // which sees the stack alignment of a function entry (rsp = 8 mod 16)
   void** sp =
-      (void**)(((uintptr_t)(stack + SCARAB_STACK_SIZE) & ~(uintptr_t)15) - 16 - 2 * sizeof(void*) - 6 * sizeof(void*));
-  ((uint32_t*)sp)[2] = 0x1F80;  // MXCSR default
-  ((uint16_t*)sp)[6] = 0x037F;  // x87 control word default
-  for (int i = 2; i < 8; i++)
+      (void**)(((uintptr_t)(stack + SCARAB_STACK_SIZE) & ~(uintptr_t)15) - 32 - 2 * sizeof(void*) - 6 * sizeof(void*));
+  uint32_t* env = (uint32_t*)sp;  // the fresh mapping is zero: status word and pointers clear
+  env[0] = 0x037F;                // x87 control word default
+  env[2] = 0xFFFF;                // tag word: all empty
+  env[7] = 0x1F80;                // MXCSR default
+  for (int i = 4; i < 10; i++)
     sp[i] = nullptr;
-  sp[8] = (void*)scarab_entry;
+  sp[10] = (void*)scarab_entry;
   scarab_sp = sp;
   scarab_started = true;
 }

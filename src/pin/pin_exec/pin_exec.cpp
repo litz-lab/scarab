@@ -120,9 +120,6 @@ KNOB<bool> KnobCheckpointMemOps(
     "Also checkpoint the context before memory instructions, so scarab can "
     "recover to them (e.g. load speculation); by default only branches are recovery points");
 
-KNOB<bool> KnobTrackAtInstrumentation(KNOB_MODE_WRITEONCE, "pintool", "track_at_instr", "true",
-                                      "Track RIP at instrumentation time instead of execution time");
-
 // PinPlay note: with the SDE pinkit, libsde provides pinplay_engine and the
 // -log/-replay knobs; the tool just inits through SDE (see main), so nothing is
 // declared here.
@@ -245,7 +242,7 @@ void insert_processing_for_syscalls(const INS& ins) {
 }
 
 void insert_checks_for_control_flow(const INS& ins) {
-  if(INS_IsRet(ins)) {
+  if (INS_IsRet(ins)) {
     INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_ret_control_ins), IARG_MEMORYREAD_EA, IARG_MEMORYREAD_SIZE,
                    IARG_END);
   } else if (INS_IsBranch(ins) || INS_IsCall(ins)) {
@@ -308,6 +305,37 @@ void insert_branch_context_saves(const INS& ins) {
     if (INS_IsValidForIpointTakenBranch(ins))
       INS_InsertCall(ins, IPOINT_TAKEN_BRANCH, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
   }
+}
+
+void insert_blocked_cf_capture(const INS& ins) {
+  if (!(INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins)) || INS_IsFarRet(ins) || INS_IsFarCall(ins) ||
+      INS_IsFarJump(ins))
+    return;
+  INT32 sp_delta = 0;
+  ADDRINT push = 0;
+  if (INS_IsRet(ins)) {
+    const xed_decoded_inst_t* xedd = INS_XedDec(ins);
+    sp_delta = sizeof(ADDRINT) +
+               (xed_decoded_inst_get_immediate_width(xedd) ? xed_decoded_inst_get_unsigned_immediate(xedd) : 0);
+  } else if (INS_IsCall(ins)) {
+    sp_delta = -(INT32)sizeof(ADDRINT);
+    push = INS_NextAddress(ins);
+  }
+  // the target as the control-flow checks see it: a wrong-path memory target may be unmapped, so it is read
+  // with PIN_SafeCopy, never by PIN (IARG_BRANCH_TARGET_ADDR)
+  IARGLIST target = IARGLIST_Alloc();
+  if (INS_IsDirectControlFlow(ins))
+    IARGLIST_AddArguments(target, IARG_ADDRINT, INS_DirectControlFlowTargetAddress(ins), IARG_BOOL, false, IARG_END);
+  else if (INS_IsMemoryRead(ins))
+    IARGLIST_AddArguments(target, IARG_MEMORYREAD_EA, IARG_BOOL, true, IARG_END);
+  else if (INS_MaxNumRRegs(ins) > 0)
+    IARGLIST_AddArguments(target, IARG_REG_VALUE, INS_RegR(ins, 0), IARG_BOOL, false, IARG_END);
+  else
+    IARGLIST_AddArguments(target, IARG_ADDRINT, 0, IARG_BOOL, false, IARG_END);
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)blocked_cf, IARG_IARGLIST, target, IARG_BRANCH_TAKEN, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)capture_blocked_cf, IARG_CONST_CONTEXT, IARG_ADDRINT,
+                     (ADDRINT)sp_delta, IARG_ADDRINT, push, IARG_END);
+  IARGLIST_Free(target);
 }
 
 void insert_processing_for_nonsyscall_instructions(const INS& ins) {
@@ -496,6 +524,36 @@ bool insert_merged_calls(const INS& ins) {
   return true;
 }
 
+REG wrongpath_ea_regs[3];
+
+ADDRINT pass_ea(ADDRINT ea) {
+  return ea;
+}
+BOOL is_on_wrongpath() {
+  return on_wrongpath;
+}
+
+void insert_wrongpath_mem_resteer(const INS& ins) {
+  // PIN aborts rewriting a nested ENTER or a PUSH/POP of memory
+  const OPCODE op = INS_Opcode(ins);
+  if (INS_HasScatteredMemoryAccess(ins) || op == XED_ICLASS_ENTER ||
+      ((op == XED_ICLASS_PUSH || op == XED_ICLASS_POP) && INS_MemoryOperandCount(ins) > 1))
+    return;
+  UINT32 n = 0;
+  for (UINT32 i = 0; i < INS_MemoryOperandCount(ins); i++) {
+    const USIZE size = INS_MemoryOperandSize(ins, i);
+    if ((!INS_MemoryOperandIsRead(ins, i) && !INS_MemoryOperandIsWritten(ins, i)) || size > 4096)
+      continue;
+    ASSERTM(0, n < 3, "More than 3 memory operands at %" PRIx64 "\n", (uint64_t)INS_Address(ins));
+    const REG r = wrongpath_ea_regs[n++];
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(pass_ea), IARG_MEMORYOP_EA, i, IARG_RETURN_REGS, r, IARG_END);
+    INS_InsertIfCall(ins, IPOINT_BEFORE, AFUNPTR(is_on_wrongpath), IARG_END);
+    INS_InsertThenCall(ins, IPOINT_BEFORE, AFUNPTR(wrongpath_mem_ea), IARG_MEMORYOP_EA, i, IARG_UINT32, size, IARG_BOOL,
+                       INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS, r, IARG_END);
+    INS_RewriteMemoryOperand(ins, i, r);
+  }
+}
+
 void instrumentation_func_per_trace(TRACE trace, void* v) {
 #ifdef DEBUG_PRINT
   stringstream instructions_ss;
@@ -531,28 +589,19 @@ void instrumentation_func_per_trace(TRACE trace, void* v) {
   }
 }
 
-void track_rip_at_execution(ADDRINT ip) {
-  if (!on_wrongpath) {
-    instrumented_rip_tracker.insert(ip);
-  }
-}
-
 void instrumentation_func_per_instruction(INS ins, void* v) {
   if(!started) {
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)redirect, IARG_CONTEXT,
                    IARG_END);
   } else {
-    if(!hyper_ff) {
-      if (track_at_instr)
-        instrumented_rip_tracker.insert(INS_Address(ins));
-      else
-        INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)track_rip_at_execution, IARG_INST_PTR, IARG_END);
-
+    if (!hyper_ff) {
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Instrument from Instruction() eip=%" PRIx64 "\n",
                 (uint64_t)INS_Address(ins));
 
       xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
+      insert_wrongpath_mem_resteer(ins);
+      insert_blocked_cf_capture(ins);
       if (insert_merged_calls(ins))
         return;
 
@@ -600,6 +649,9 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 void Fini(INT32 code, void* v) {
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "Fini reached, app exit code=%d\n.", code);
+  *out << "WRONGPATH_BLOCKS unmapped " << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNMAPPED] << " undecodable "
+       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNDECODABLE] << " unsupported "
+       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNSUPPORTED] << " resteered accesses " << wrongpath_resteers << endl;
   *out << "End of program reached, disconnect from Scarab.\n" << endl;
   scarab->disconnect();
   *out << "Pintool Fini Reached.\n" << endl;
@@ -632,8 +684,6 @@ int main(int argc, char* argv[]) {
   // and so we have "started"
   started   = (0 == KnobStartRip.Value());
   start_rip = KnobStartRip.Value();
-
-  track_at_instr = KnobTrackAtInstrumentation.Value();
 
   heartbeat_enabled = KnobHeartbeatEnabled.Value();
   max_buffer_size   = KnobMaxBufferSize.Value();
@@ -678,6 +728,10 @@ int main(int argc, char* argv[]) {
   // Register function to be called to instrument traces
   TRACE_AddInstrumentFunction(instrumentation_func_per_trace, 0);
   INS_AddInstrumentFunction(instrumentation_func_per_instruction, 0);
+  IMG_AddInstrumentFunction(app_image_load, 0);
+  IMG_AddUnloadFunction(app_image_unload, 0);
+  for (REG& r : wrongpath_ea_regs)
+    r = PIN_ClaimToolRegister();
 
   // Register function to be called when the application exits
   PIN_AddFiniFunction(Fini, 0);

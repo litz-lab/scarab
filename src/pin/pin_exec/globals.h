@@ -40,8 +40,6 @@
 // Global Variables
 extern std::ostream* out;
 
-extern Address_Tracker instrumented_rip_tracker;
-
 const int checkpoints_init_capacity = 512;
 extern CirBuf<ProcState, checkpoints_init_capacity> checkpoints;
 
@@ -72,6 +70,17 @@ extern bool                      buffer_sentinel;
 extern bool                      started;
 
 extern pageTableStruct* page_table;
+// Why the wrong path cannot run the instruction at addr (WPNM_NOT_IN_WPNM: it can); counted per reason.
+Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr);
+void app_image_load(IMG img, void*);
+void app_image_unload(IMG img, void*);
+void clear_blocked_cf();
+extern UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
+// A wrong-path access the app could not make, or a store to a region the right path has not written (it may be
+// PIN's), goes to a scratch page (reads see zeros) instead of faulting.
+ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write);
+bool wrongpath_access_ok(ADDRINT ea, UINT32 size, BOOL write);
+extern UINT64 wrongpath_resteers;
 
 // Excpetion handling
 extern bool              seen_rightpath_exc_mode;
@@ -104,7 +113,6 @@ extern int64_t  orig_hyper_fast_forward_count;
 extern bool     heartbeat_enabled;
 extern uint32_t max_buffer_size;
 extern uint64_t start_rip;
-extern bool track_at_instr;
 
 extern ADDRINT prior_rep_eip;
 

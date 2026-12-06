@@ -191,6 +191,10 @@ void sync_fds() {
 }
 
 void sync_fs_base(THREADID tid, CONTEXT* ctxt, INT32, VOID*) {
+#if PIN_PRODUCT_VERSION_MAJOR >= 4
+  // Pin 4 loads the app's FS base from the CONTEXT itself.
+  return;
+#endif
   ADDRINT fsb = 0;
   PIN_GetContextRegval(ctxt, REG_SEG_FS_BASE, (UINT8*)&fsb);
   // ARCH_SET_FS, 0x1002 (ref. arch/x86/include/uapi/asm/prctl.h)
@@ -619,7 +623,14 @@ int main(int argc, char* argv[]) {
   // pinball can be replayed deterministically instead of running the live program.
   (void)&Usage;  // unused on the SDE init path
   PIN_InitSymbols();
+#if PIN_PRODUCT_VERSION_MAJOR >= 4
+  // Pin 4 (SDE 10): sde_init() no longer turns on -replay, so activate it here
+  sde_tracing_flags(argc, argv);
+#endif
   sde_pin_init(argc, argv);
+#if PIN_PRODUCT_VERSION_MAJOR >= 4
+  sde_tracing_activate(argc, argv);
+#endif
   sde_init();
   sync_fds();
 #else

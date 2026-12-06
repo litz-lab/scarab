@@ -87,14 +87,20 @@ void insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
 void print_err_if_invalid(ctype_pin_inst* info, const INS& ins);
 
 void get_opcode(UINT32 opcode);
-void get_gather_scatter_eas(bool is_gather, CONTEXT* ctxt,
-                            PIN_MULTI_MEM_ACCESS_INFO* mem_access_info);
+void get_gather_scatter_eas(bool is_gather, const CONTEXT* ctxt, PIN_MULTI_MEM_ACCESS_INFO* mem_access_info);
 void get_ld_ea(ADDRINT addr, UINT32 size);
 void get_ld_ea2(ADDRINT addr1, ADDRINT addr2, UINT32 size);
 void get_st_ea(ADDRINT addr);
 void get_branch_dir(bool taken);
-void get_src_vector_vals(CONTEXT* ctxt, ADDRINT reg_id, ADDRINT scarab_id);
-void get_dst_vector_vals(CONTEXT* ctxt, ADDRINT reg_id, ADDRINT scarab_id);
+void get_src_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size);
+void get_dst_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size);
+static inline bool is_arch_gpr(uint8_t reg_id);
+static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, uint8_t scarab_id);
+static const uns DEC_REG_SLOTS = 4;
+static UINT32 add_reg_val_args(const INS& ins, IARGLIST args, uns* nargs, IPOINT ipoint, const uint8_t* regs,
+                               uns num_regs, AFUNPTR per_reg_fn);
+static void decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
+static void decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
 void fill_register_values(ctype_pin_inst* inst, bool is_dst, const deque<Pin_Reg_Val>& global_vals, int reg_count);
 void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info);
 void create_compressed_op_after(ADDRINT iaddr);
@@ -131,15 +137,19 @@ void pin_decoder_init(bool translate_x87_regs, std::ostream* err_ostream) {
 }
 
 void pin_decoder_insert_analysis_functions(const INS& ins) {
+  insert_analysis_functions(pin_decoder_prepare(ins), ins);
+}
+
+ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
   ctype_pin_inst*     info    = get_inst_info_obj(ins);
   xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
   fill_in_basic_info(info, xed_ins);
 
-  info->instruction_addr = INS_Address(ins);
+  info->st.instruction_addr = INS_Address(ins);
   // Note: should be overwritten for a taken control flow instruction
   info->instruction_next_addr = INS_NextAddress(ins);
-  if(INS_IsDirectBranchOrCall(ins)) {
-    info->branch_target = INS_DirectBranchOrCallTargetAddress(ins);
+  if (INS_IsDirectControlFlow(ins)) {
+    info->st.branch_target = INS_DirectControlFlowTargetAddress(ins);
   }
 
   if(INS_IsVgather(ins) || INS_IsVscatter(ins)) {
@@ -154,8 +164,8 @@ void pin_decoder_insert_analysis_functions(const INS& ins) {
   }
   apply_x87_bug_workaround(info, xed_ins);
   fill_in_cf_info(info, xed_ins);
-  insert_analysis_functions(info, ins);
   print_err_if_invalid(info, xed_ins);
+  return info;
 }
 
 ctype_pin_inst* pin_decoder_get_latest_inst() {
@@ -183,74 +193,84 @@ ctype_pin_inst* get_inst_info_obj(const INS& ins) {
 }
 
 void insert_analysis_functions(ctype_pin_inst* info, const INS& ins) {
-  if(Knob_translate_x87_regs.Value()) {
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_opcode, IARG_UINT32,
-                   INS_Opcode(ins), IARG_END);
-  }
+  uns nargs = 0;
+  IARGLIST args = IARGLIST_Alloc();
+  UINT32 flags = pin_decoder_add_before_args(ins, info, args, &nargs);
+  INS_InsertCall(ins, IPOINT_BEFORE, merged_entry<decoder_before_entry>(nargs), IARG_PTR, info, IARG_INST_PTR,
+                 IARG_UINT32, flags, IARG_IARGLIST, args, IARG_END);
+  IARGLIST_Free(args);
 
-  if(INS_IsVgather(ins) || INS_IsVscatter(ins)) {
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_gather_scatter_eas,
-                   IARG_BOOL, INS_IsVgather(ins), IARG_CONTEXT,
-                   IARG_MULTI_MEMORYACCESS_EA, IARG_END);
-  } else {
-    if(INS_IsMemoryRead(ins)) {
-      if(INS_HasMemoryRead2(ins)) {
-        INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_ld_ea2, IARG_MEMORYREAD_EA, IARG_MEMORYREAD2_EA,
-                       IARG_MEMORYREAD_SIZE, IARG_END);
-      } else {
-        INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_ld_ea, IARG_MEMORYREAD_EA, IARG_MEMORYREAD_SIZE, IARG_END);
-      }
+  if (INS_IsValidForIpointAfter(ins)) {
+    nargs = 0;
+    args = IARGLIST_Alloc();
+    flags = pin_decoder_add_after_args(ins, info, args, &nargs);
+    INS_InsertCall(ins, IPOINT_AFTER, merged_entry<decoder_after_entry>(nargs), IARG_PTR, info, IARG_INST_PTR,
+                   IARG_UINT32, flags, IARG_IARGLIST, args, IARG_END);
+    IARGLIST_Free(args);
+  }
+}
+
+// One BEFORE and one AFTER call per instruction: PIN's JIT cost grows with the number of analysis calls.
+// Only the arguments this instruction needs, in order: ld_ea, ld_ea2, ld_size, st_ea, taken, GPR values.
+UINT32 pin_decoder_add_before_args(const INS& ins, ctype_pin_inst* info, IARGLIST args, uns* nargs) {
+  if (Knob_translate_x87_regs.Value())
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_opcode, IARG_UINT32, INS_Opcode(ins), IARG_END);
+
+  const bool gather_scatter = INS_IsVgather(ins) || INS_IsVscatter(ins);
+  if (gather_scatter)
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_gather_scatter_eas, IARG_BOOL, INS_IsVgather(ins),
+                   IARG_CONST_CONTEXT, IARG_MULTI_MEMORYACCESS_EA, IARG_END);
+
+  UINT32 flags = 0;
+  if (!gather_scatter && INS_IsMemoryRead(ins)) {
+    flags |= DEC_LD;
+    IARGLIST_AddArguments(args, IARG_MEMORYREAD_EA, IARG_END);
+    if (INS_HasMemoryRead2(ins)) {
+      flags |= DEC_LD2;
+      IARGLIST_AddArguments(args, IARG_MEMORYREAD2_EA, IARG_END);
+      (*nargs)++;
     }
-
-    if(INS_IsMemoryWrite(ins)) {
-      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_st_ea,
-                     IARG_MEMORYWRITE_EA, IARG_END);
-    }
+    IARGLIST_AddArguments(args, IARG_MEMORYREAD_SIZE, IARG_END);
+    *nargs += 2;
   }
-
-  if(info->cf_type) {
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_branch_dir,
-                   IARG_BRANCH_TAKEN, IARG_END);
+  if (!gather_scatter && INS_IsMemoryWrite(ins)) {
+    flags |= DEC_ST;
+    IARGLIST_AddArguments(args, IARG_MEMORYWRITE_EA, IARG_END);
+    (*nargs)++;
   }
-
-  // Instrument GPR operands to capture their runtime values.
-  // Src: IPOINT_BEFORE (values ready before exec). Dst: IPOINT_AFTER
-  // (dst values only exist after exec);
-  if (INS_Valid(ins)) {
-    for (uns i = 0; i < info->num_src_regs; i++) {
-      uint8_t scarab_id = info->src_regs[i];
-      auto it = reg_scarab_to_pin_map.find(scarab_id);
-      REG pin_reg = (it != reg_scarab_to_pin_map.end()) ? it->second : REG_INVALID_;
-      // read pin_reg's value and store it into glb_src_vector_vals
-      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_src_vector_vals, IARG_CONST_CONTEXT, IARG_ADDRINT,
-                     (ADDRINT)pin_reg, IARG_ADDRINT, (ADDRINT)scarab_id, IARG_END);
-    }
+  if (info->st.cf_type) {
+    flags |= DEC_CF;
+    IARGLIST_AddArguments(args, IARG_BRANCH_TAKEN, IARG_END);
+    (*nargs)++;
   }
+  return flags | add_reg_val_args(ins, args, nargs, IPOINT_BEFORE, info->st.src_regs, info->st.num_src_regs,
+                                  (AFUNPTR)get_src_vector_vals);
+}
 
-  if (INS_Valid(ins)) {
-    if (INS_IsValidForIpointAfter(ins)) {
-      for (uns i = 0; i < info->num_dst_regs; i++) {
-        uint8_t scarab_id = info->dst_regs[i];
-        auto it = reg_scarab_to_pin_map.find(scarab_id);
-        REG pin_reg = (it != reg_scarab_to_pin_map.end()) ? it->second : REG_INVALID_;
-        // read pin_reg's value and store it into glb_dst_vector_vals
-        INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)get_dst_vector_vals, IARG_CONST_CONTEXT, IARG_ADDRINT,
-                       (ADDRINT)pin_reg, IARG_ADDRINT, (ADDRINT)scarab_id, IARG_END);
-      }
-      // Attach the dst values captured at IPOINT_AFTER.
-      INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)create_compressed_op_after, IARG_INST_PTR, IARG_END);
-    }
-  }
+UINT32 pin_decoder_add_after_args(const INS& ins, ctype_pin_inst* info, IARGLIST args, uns* nargs) {
+  return add_reg_val_args(ins, args, nargs, IPOINT_AFTER, info->st.dst_regs, info->st.num_dst_regs,
+                          (AFUNPTR)get_dst_vector_vals);
+}
 
-  // Build the compressed op at IPOINT_BEFORE (dst values not yet known).
-  INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)create_compressed_op, IARG_INST_PTR, IARG_PTR, info, IARG_END);
+bool pin_decoder_dsts_fit_slots(ADDRINT prev_addr) {
+  const ctype_pin_inst* info = inst_info_storage.at(prev_addr);
+  uns n = 0;
+  for (uns i = 0; i < info->st.num_dst_regs; i++)
+    n += is_arch_gpr(info->st.dst_regs[i]);
+  return n <= DEC_REG_SLOTS && !Knob_translate_x87_regs.Value();
+}
+
+UINT32 pin_decoder_add_prev_dst_args(const INS& ins, ADDRINT prev_addr, IARGLIST args, uns* nargs) {
+  const ctype_pin_inst* info = inst_info_storage.at(prev_addr);
+  return add_reg_val_args(ins, args, nargs, IPOINT_BEFORE, info->st.dst_regs, info->st.num_dst_regs,
+                          (AFUNPTR)get_dst_vector_vals);
 }
 
 void create_compressed_op_after(ADDRINT iaddr) {
   if (fast_forward_count)
     return;
 
-  fill_register_values(filled_inst_info, true, glb_dst_vector_vals, filled_inst_info->num_dst_regs);
+  fill_register_values(filled_inst_info, true, glb_dst_vector_vals, filled_inst_info->st.num_dst_regs);
 }
 
 // int64_t heartbeat = 0;
@@ -264,26 +284,24 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
       filled_inst_info = &tmp_inst_info;
       // translate registers (no need to translate agen, since they won't be
       // FP)
-      for(int i = 0; i < filled_inst_info->num_src_regs; ++i) {
-        filled_inst_info->src_regs[i] = absolute_reg(
-          filled_inst_info->src_regs[i], glb_opcode, false);
+      for (int i = 0; i < filled_inst_info->st.num_src_regs; ++i) {
+        filled_inst_info->st.src_regs[i] = absolute_reg(filled_inst_info->st.src_regs[i], glb_opcode, false);
       }
-      for(int i = 0; i < filled_inst_info->num_dst_regs; ++i) {
-        filled_inst_info->dst_regs[i] = absolute_reg(
-          filled_inst_info->dst_regs[i], glb_opcode, true);
+      for (int i = 0; i < filled_inst_info->st.num_dst_regs; ++i) {
+        filled_inst_info->st.dst_regs[i] = absolute_reg(filled_inst_info->st.dst_regs[i], glb_opcode, true);
       }
-      fill_register_values(filled_inst_info, false, glb_src_vector_vals, filled_inst_info->num_src_regs);
+      fill_register_values(filled_inst_info, false, glb_src_vector_vals, filled_inst_info->st.num_src_regs);
       // update x87 state
       update_x87_stack_state(glb_opcode);
     }
 
     uint num_lds = glb_ld_vaddrs.size();
     assert(num_lds <= MAX_LD_NUM);
-    if(filled_inst_info->num_ld != num_lds) {
+    if (filled_inst_info->st.num_ld != num_lds) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER,
                                          num_lds, filled_inst_info);
     }
-    assert(filled_inst_info->num_ld == num_lds);
+    assert(filled_inst_info->st.num_ld == num_lds);
     assert(glb_ld_data.size() == glb_ld_vaddrs.size());
     for(uint ld = 0; ld < num_lds; ld++) {
       filled_inst_info->ld_vaddr[ld] = glb_ld_vaddrs[ld];
@@ -292,11 +310,11 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
 
     uint num_sts = glb_st_vaddrs.size();
     assert(num_sts <= MAX_ST_NUM);
-    if(filled_inst_info->num_st != num_sts) {
+    if (filled_inst_info->st.num_st != num_sts) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::SCATTER,
                                          num_sts, filled_inst_info);
     }
-    assert(filled_inst_info->num_st == num_sts);
+    assert(filled_inst_info->st.num_st == num_sts);
     for(uint st = 0; st < num_sts; st++) {
       filled_inst_info->st_vaddr[st] = glb_st_vaddrs[st];
     }
@@ -320,8 +338,7 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
 
 static uint64_t read_ld_data(ADDRINT addr, UINT32 size);
 
-void get_gather_scatter_eas(bool is_gather, CONTEXT* ctxt,
-                            PIN_MULTI_MEM_ACCESS_INFO* mem_access_info) {
+void get_gather_scatter_eas(bool is_gather, const CONTEXT* ctxt, PIN_MULTI_MEM_ACCESS_INFO* mem_access_info) {
   const vector<PIN_MEM_ACCESS_INFO> gather_scatter_mem_access_infos =
     get_gather_scatter_mem_access_infos_from_gather_scatter_info(
       ctxt, mem_access_info);
@@ -389,30 +406,121 @@ void get_branch_dir(bool taken) {
   glb_actually_taken = taken;
 }
 
-void get_src_vector_vals(CONTEXT* ctxt, ADDRINT pin_reg, ADDRINT scarab_id) {
-  REG reg = (REG)pin_reg;
-  PINTOOL_REGISTER reg_val;
-  uint64_t val = 0;
-  uint8_t size = 0;
-  if (REG_valid(reg)) {
-    PIN_GetContextRegval(ctxt, reg, (UINT8*)&reg_val);
-    val = reg_val.qword[0];
-    size = (uint8_t)(REG_Size(reg) * 8);
+// Adds up to DEC_REG_SLOTS GPR value args. An instruction with more GPR operands keeps one call per register
+// (inserted here, before the merged call) and uses no slots.
+static UINT32 add_reg_val_args(const INS& ins, IARGLIST args, uns* nargs, IPOINT ipoint, const uint8_t* regs,
+                               uns num_regs, AFUNPTR per_reg_fn) {
+  uns n = 0;
+  for (uns i = 0; i < num_regs; i++)
+    n += is_arch_gpr(regs[i]);
+  UINT32 flags = 0;
+  uns slot = 0;
+  if (n <= DEC_REG_SLOTS) {
+    for (uns i = 0; i < num_regs; i++) {
+      if (!is_arch_gpr(regs[i]))
+        continue;
+      auto it = reg_scarab_to_pin_map.find(regs[i]);
+      REG pin_reg = (it != reg_scarab_to_pin_map.end()) ? it->second : REG_INVALID_;
+      if (REG_valid(pin_reg)) {
+        IARGLIST_AddArguments(args, IARG_REG_VALUE, pin_reg, IARG_END);
+        flags |= (UINT32)REG_Size(pin_reg) << (16 + 4 * slot);
+      } else {
+        IARGLIST_AddArguments(args, IARG_ADDRINT, (ADDRINT)0, IARG_END);
+      }
+      slot++;
+    }
+    flags |= slot << 8;
+    *nargs += slot;
+  } else {
+    for (uns i = 0; i < num_regs; i++)
+      insert_reg_val_call(ins, ipoint, per_reg_fn, regs[i]);
   }
-  glb_src_vector_vals.push_back({(uint16_t)scarab_id, val, size});
+  return flags;
 }
 
-void get_dst_vector_vals(CONTEXT* ctxt, ADDRINT pin_reg, ADDRINT scarab_id) {
-  REG reg = (REG)pin_reg;
-  PINTOOL_REGISTER reg_val;
-  uint64_t val = 0;
-  uint8_t size = 0;
-  if (REG_valid(reg)) {
-    PIN_GetContextRegval(ctxt, reg, (UINT8*)&reg_val);
-    val = reg_val.qword[0];
-    size = (uint8_t)(REG_Size(reg) * 8);
+// Pushes the slot values for the GPR operands, in operand order (fill_register_values consumes them).
+static void push_reg_slots(deque<Pin_Reg_Val>& vals, const uint8_t* regs, uns num_regs, UINT32 flags,
+                           const ADDRINT* slot_vals) {
+  uns n = (flags >> 8) & 7, slot = 0;
+  for (uns i = 0; i < num_regs && slot < n; i++) {
+    if (!is_arch_gpr(regs[i]))
+      continue;
+    vals.push_back({(uint16_t)regs[i], (uint64_t)slot_vals[slot], (uint8_t)(((flags >> (16 + 4 * slot)) & 0xF) * 8)});
+    slot++;
   }
-  glb_dst_vector_vals.push_back({(uint16_t)scarab_id, val, size});
+}
+
+// a: the arguments selected by flags, in instrumentation order. 32-bit args (ld_size, taken) arrive in
+// ADDRINT slots, so only their low bits are read.
+Dec_Vals pin_decoder_parse(UINT32 flags, const ADDRINT* a) {
+  Dec_Vals v = {};
+  if (flags & DEC_LD) {
+    v.ld_ea = *a++;
+    v.ld_ea2 = (flags & DEC_LD2) ? *a++ : 0;
+    v.ld_size = (UINT32)*a++;
+  }
+  if (flags & DEC_ST)
+    v.st_ea = *a++;
+  if (flags & DEC_CF)
+    v.taken = (UINT32)*a++ != 0;
+  v.regs = a;
+  v.end = a + ((flags >> 8) & 7);
+  return v;
+}
+
+void pin_decoder_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const Dec_Vals& v) {
+  if (!fast_forward_count) {
+    if (flags & DEC_LD) {
+      if (flags & DEC_LD2)
+        get_ld_ea2(v.ld_ea, v.ld_ea2, v.ld_size);
+      else
+        get_ld_ea(v.ld_ea, v.ld_size);
+    }
+    if (flags & DEC_ST)
+      get_st_ea(v.st_ea);
+    if (flags & DEC_CF)
+      get_branch_dir(v.taken);
+    push_reg_slots(glb_src_vector_vals, info->st.src_regs, info->st.num_src_regs, flags, v.regs);
+  }
+  create_compressed_op(iaddr, info);
+}
+
+const ADDRINT* pin_decoder_after(ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+  if (!fast_forward_count) {
+    push_reg_slots(glb_dst_vector_vals, filled_inst_info->st.dst_regs, filled_inst_info->st.num_dst_regs, flags, a);
+    create_compressed_op_after(iaddr);
+  }
+  return a + ((flags >> 8) & 7);
+}
+
+static void decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+  pin_decoder_before(info, iaddr, flags, pin_decoder_parse(flags, a));
+}
+
+static void decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+  pin_decoder_after(iaddr, flags, a);
+}
+
+// Only GPR values reach the op (fill_register_values), so only GPR operands are captured.
+static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, uint8_t scarab_id) {
+  if (!is_arch_gpr(scarab_id))
+    return;
+  auto it = reg_scarab_to_pin_map.find(scarab_id);
+  REG pin_reg = (it != reg_scarab_to_pin_map.end()) ? it->second : REG_INVALID_;
+  if (REG_valid(pin_reg))
+    INS_InsertCall(ins, ipoint, fn, IARG_REG_VALUE, pin_reg, IARG_ADDRINT, (ADDRINT)scarab_id, IARG_UINT32,
+                   (UINT32)(REG_Size(pin_reg) * 8), IARG_END);
+  else
+    INS_InsertCall(ins, ipoint, fn, IARG_ADDRINT, (ADDRINT)0, IARG_ADDRINT, (ADDRINT)scarab_id, IARG_UINT32, 0,
+                   IARG_END);
+}
+
+void get_src_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size) {
+  glb_src_vector_vals.push_back({(uint16_t)scarab_id, (uint64_t)val, (uint8_t)size});
+}
+
+void get_dst_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size) {
+  glb_dst_vector_vals.push_back({(uint16_t)scarab_id, (uint64_t)val, (uint8_t)size});
 }
 
 static inline bool is_arch_gpr(uint8_t reg_id) {
@@ -420,30 +528,24 @@ static inline bool is_arch_gpr(uint8_t reg_id) {
 }
 
 void fill_register_values(ctype_pin_inst* inst, bool is_dst, const deque<Pin_Reg_Val>& global_vals, int reg_count) {
+  // global_vals holds the GPR operands only, in operand order
+  uns k = 0;
   for (int i = 0; i < reg_count; ++i) {
-    if (!is_arch_gpr(global_vals[i].id))
+    uint8_t id = is_dst ? inst->st.dst_regs[i] : inst->st.src_regs[i];
+    if (!is_arch_gpr(id))
       continue;
-    if (is_dst) {
-      ASSERTX(global_vals[i].id == inst->dst_regs[i]);
-      inst->dests[i].id = global_vals[i].id;
-      inst->dests[i].val = global_vals[i].val;
-      inst->dests[i].size = global_vals[i].size;
-      continue;
-    }
-
-    ASSERTX(global_vals[i].id == inst->src_regs[i]);
-    inst->srcs[i].id = global_vals[i].id;
-    inst->srcs[i].val = global_vals[i].val;
-    inst->srcs[i].size = global_vals[i].size;
+    ASSERTX(k < global_vals.size() && global_vals[k].id == id);
+    (is_dst ? inst->dests : inst->srcs)[i] = global_vals[k++];
   }
+  ASSERTX(k == global_vals.size());
 }
 
 void update_gather_scatter_num_ld_or_st(const ADDRINT                   iaddr,
                                         const gather_scatter_info::type type,
                                         const uint      num_maskon_memops,
                                         ctype_pin_inst* info) {
-  ASSERTX(info->is_simd);
-  ASSERTX(info->is_gather_scatter);
+  ASSERTX(info->st.is_simd);
+  ASSERTX(info->st.is_gather_scatter);
   ASSERTX(1 == scatter_info_storage.count(iaddr));
   ASSERTX(type == scatter_info_storage[iaddr].get_type());
   // number of actual mask on loads/stores should be less or equal to total of
@@ -453,11 +555,11 @@ void update_gather_scatter_num_ld_or_st(const ADDRINT                   iaddr,
   switch(type) {
     case gather_scatter_info::GATHER:
       assert(num_maskon_memops <= total_mask_on_and_off_mem_ops);
-      info->num_ld = num_maskon_memops;
+      info->st.num_ld = num_maskon_memops;
       break;
     case gather_scatter_info::SCATTER:
       assert(num_maskon_memops <= total_mask_on_and_off_mem_ops);
-      info->num_st = num_maskon_memops;
+      info->st.num_st = num_maskon_memops;
       break;
     default:
       ASSERTX(false);
@@ -631,30 +733,30 @@ bool extract_mask_on(const PINTOOL_REGISTER& mask_reg_val_buf, const UINT32 lane
 
 void init_reg_xed_to_pin_map() {
   reg_xed_to_pin_map[XED_REG_INVALID] = REG_INVALID_;
-  reg_xed_to_pin_map[XED_REG_RDI]     = REG_RDI;
+  reg_xed_to_pin_map[XED_REG_RDI] = LEVEL_BASE::REG_RDI;
   reg_xed_to_pin_map[XED_REG_EDI]     = REG_EDI;
   reg_xed_to_pin_map[XED_REG_ESI]     = REG_ESI;
-  reg_xed_to_pin_map[XED_REG_RSI]     = REG_RSI;
+  reg_xed_to_pin_map[XED_REG_RSI] = LEVEL_BASE::REG_RSI;
   reg_xed_to_pin_map[XED_REG_EBP]     = REG_EBP;
-  reg_xed_to_pin_map[XED_REG_RBP]     = REG_RBP;
+  reg_xed_to_pin_map[XED_REG_RBP] = LEVEL_BASE::REG_RBP;
   reg_xed_to_pin_map[XED_REG_ESP]     = REG_ESP;
-  reg_xed_to_pin_map[XED_REG_RSP]     = REG_RSP;
+  reg_xed_to_pin_map[XED_REG_RSP] = LEVEL_BASE::REG_RSP;
   reg_xed_to_pin_map[XED_REG_EBX]     = REG_EBX;
-  reg_xed_to_pin_map[XED_REG_RBX]     = REG_RBX;
+  reg_xed_to_pin_map[XED_REG_RBX] = LEVEL_BASE::REG_RBX;
   reg_xed_to_pin_map[XED_REG_EDX]     = REG_EDX;
-  reg_xed_to_pin_map[XED_REG_RDX]     = REG_RDX;
+  reg_xed_to_pin_map[XED_REG_RDX] = LEVEL_BASE::REG_RDX;
   reg_xed_to_pin_map[XED_REG_ECX]     = REG_ECX;
-  reg_xed_to_pin_map[XED_REG_RCX]     = REG_RCX;
+  reg_xed_to_pin_map[XED_REG_RCX] = LEVEL_BASE::REG_RCX;
   reg_xed_to_pin_map[XED_REG_EAX]     = REG_EAX;
-  reg_xed_to_pin_map[XED_REG_RAX]     = REG_RAX;
-  reg_xed_to_pin_map[XED_REG_R8]      = REG_R8;
-  reg_xed_to_pin_map[XED_REG_R9]      = REG_R9;
-  reg_xed_to_pin_map[XED_REG_R10]     = REG_R10;
-  reg_xed_to_pin_map[XED_REG_R11]     = REG_R11;
-  reg_xed_to_pin_map[XED_REG_R12]     = REG_R12;
-  reg_xed_to_pin_map[XED_REG_R13]     = REG_R13;
-  reg_xed_to_pin_map[XED_REG_R14]     = REG_R14;
-  reg_xed_to_pin_map[XED_REG_R15]     = REG_R15;
+  reg_xed_to_pin_map[XED_REG_RAX] = LEVEL_BASE::REG_RAX;
+  reg_xed_to_pin_map[XED_REG_R8] = LEVEL_BASE::REG_R8;
+  reg_xed_to_pin_map[XED_REG_R9] = LEVEL_BASE::REG_R9;
+  reg_xed_to_pin_map[XED_REG_R10] = LEVEL_BASE::REG_R10;
+  reg_xed_to_pin_map[XED_REG_R11] = LEVEL_BASE::REG_R11;
+  reg_xed_to_pin_map[XED_REG_R12] = LEVEL_BASE::REG_R12;
+  reg_xed_to_pin_map[XED_REG_R13] = LEVEL_BASE::REG_R13;
+  reg_xed_to_pin_map[XED_REG_R14] = LEVEL_BASE::REG_R14;
+  reg_xed_to_pin_map[XED_REG_R15] = LEVEL_BASE::REG_R15;
 
   /*
   //  reg_xed_to_pin_map[XED_REG_GR_LAST]   = REG_RAX;

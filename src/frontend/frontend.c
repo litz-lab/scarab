@@ -36,6 +36,7 @@
 #include "general.param.h"
 
 #include "bp/bp.h"
+#include "frontend/pt_memtrace/trace_fe.h"
 
 #include "frontend_intf.h"
 #include "icache_stage.h"
@@ -45,10 +46,6 @@
 #include "sim.h"
 #include "statistics.h"
 #include "thread.h"
-
-#ifdef ENABLE_PT_MEMTRACE
-#include "frontend/pt_memtrace/trace_fe.h"
-#endif
 
 /**************************************************************************************/
 /* Macros */
@@ -70,13 +67,11 @@ void frontend_init() {
       trace_init();
       break;
     }
-#ifdef ENABLE_PT_MEMTRACE
     case FE_PT:
     case FE_MEMTRACE: {
       ext_trace_init();
       break;
     }
-#endif
     default:
       ASSERT(0, 0);
       break;
@@ -93,13 +88,11 @@ void frontend_done(Flag* retired_exit) {
       trace_done();
       break;
     }
-#ifdef ENABLE_PT_MEMTRACE
     case FE_PT:
     case FE_MEMTRACE: {
       ext_trace_done();
       break;
     }
-#endif
     default:
       ASSERT(0, 0);
       break;
@@ -116,6 +109,11 @@ Flag frontend_can_fetch_op(uns proc_id, uns bp_id) {
 
 void frontend_fetch_op(uns proc_id, uns bp_id, Op* op) {
   frontend->fetch_op(proc_id, bp_id, op);
+}
+
+void frontend_consume(uns proc_id, uns64 inst_uid) {
+  DEBUG(proc_id, "Consumed up to inst_uid %lld\n", inst_uid);
+  frontend->consume(proc_id, inst_uid);
 }
 
 void frontend_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr) {
@@ -161,7 +159,6 @@ void collect_op_stats(Op* op) {
   }
 }
 
-#ifdef ENABLE_PT_MEMTRACE
 void frontend_extract_basic_block_vectors() {
   switch (FRONTEND) {
     case FE_PT:
@@ -174,5 +171,4 @@ void frontend_extract_basic_block_vectors() {
       break;
   }
 }
-#endif
 /*************************************************************/

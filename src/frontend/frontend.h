@@ -50,6 +50,9 @@ Flag frontend_can_fetch_op(uns proc_id, uns bp_id);
 /* Get an op from the frontend */
 void frontend_fetch_op(uns proc_id, uns bp_id, struct Op_struct* op);
 
+/* Let the frontend know that the core consumed the on-path instructions up to this one */
+void frontend_consume(uns proc_id, uns64 inst_uid);
+
 /* Redirect the front end (down the wrong path) */
 void frontend_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr);
 
@@ -62,10 +65,8 @@ void frontend_retire(uns proc_id, uns64 inst_uid);
 /* Collect statistics for the given op */
 void collect_op_stats(Op* op);
 
-#ifdef ENABLE_PT_MEMTRACE
 /* Trace post-processing to extract basic block vectors */
 void frontend_extract_basic_block_vectors(void);
-#endif
 /*************************************************************/
 
 #endif /*  __FRONTEND_H__*/

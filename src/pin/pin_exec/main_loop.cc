@@ -26,6 +26,18 @@
 #include "../pin_lib/decoder.h"
 
 namespace {
+// The checkpoint index of uid, which must still be checkpointed.
+INT64 checkpoint_index(UINT64 uid) {
+  ASSERTM(
+      0,
+      !checkpoints.empty() && checkpoints[checkpoints.get_head_index()].uid <= uid && uid <= checkpoints.get_tail().uid,
+      "uid %" PRIu64 " not checkpointed\n", uid);
+  INT64 idx = checkpoints.get_tail_index();
+  while (checkpoints[idx].uid != uid)
+    idx--;
+  return idx;
+}
+
 void undo_mem(const ProcState& undo_state) {
   for(uint i = 0; i < undo_state.num_mem_state; i++) {
     void*  write_addr = (void*)undo_state.mem_state_list[i].mem_addr;
@@ -37,7 +49,9 @@ void undo_mem(const ProcState& undo_state) {
 
 void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
                                 bool enter_ff) {
+  capture_pending = false;  // PIN no longer stands right after that op
   INT64 idx = checkpoints.get_tail_index();
+  bool redirect_ctxt_found = false;
 
   scarab_clear_all_buffers();
 
@@ -52,13 +66,26 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
       on_wrongpath          = checkpoints[idx].wrongpath;
       on_wrongpath_nop_mode = checkpoints[idx].wrongpath_nop_mode;
       generate_dummy_nops   = (generate_dummy_nops && on_wrongpath_nop_mode);
+      // A branch's POST context already includes its own execution (and memory writes):
+      // redirect from it, or resume after it without re-executing it.
+      const bool post = checkpoints[idx].ctxt_kind == CTXT_POST;
+      if (post && !on_wrongpath_nop_mode)
+        PIN_SaveContext(checkpoints[idx].ctxt, &last_ctxt);
       if(is_redirect_recover) {
+        ASSERTM(0, post || on_wrongpath_nop_mode || redirect_ctxt_found,
+                "Redirect: no context after uid %" PRIu64 " (wrongpath=%d, ctxt_kind=%d, wpnm_eip=%" PRIx64 ")\n", uid,
+                on_wrongpath, checkpoints[idx].ctxt_kind, (uint64_t)checkpoints[idx].wpnm_eip);
         return;
+      } else if (post && !on_wrongpath_nop_mode) {
+        ASSERTM(0, enter_ff, "Recover before uid %" PRIu64 " needs a pre-execution context\n", uid);
+        PIN_ExecuteAt(&last_ctxt);
+        ASSERTM(0, false, "PIN_ExecuteAt did not redirect execution.\n");
       } else {
         undo_mem(checkpoints[idx]);
-        PIN_SaveContext(&(checkpoints[idx].ctxt), &last_ctxt);
 
         if(!on_wrongpath_nop_mode) {
+          ASSERTM(0, checkpoints[idx].ctxt_kind == CTXT_PRE, "Recover: no context for uid %" PRIu64 "\n", uid);
+          PIN_SaveContext(checkpoints[idx].ctxt, &last_ctxt);
           if(enter_ff) {
             excp_ff = true;
             fast_forward_count += 2;
@@ -69,8 +96,9 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
           PIN_ExecuteAt(&last_ctxt);
           ASSERTM(0, false, "PIN_ExecuteAt did not redirect execution.\n");
         } else {
-          ADDRINT prev_eip;
-          PIN_GetContextRegval(&last_ctxt, REG_INST_PTR, (UINT8*)&prev_eip);
+          ADDRINT prev_eip = checkpoints[idx].wpnm_eip;
+          if (checkpoints[idx].ctxt_kind == CTXT_PRE)
+            PIN_GetContextRegval(checkpoints[idx].ctxt, REG_INST_PTR, (UINT8*)&prev_eip);
           this_eip = checkpoints[idx].wpnm_eip;
           next_eip = ADDR_MASK(enter_ff ? this_eip : prev_eip);
           return;
@@ -82,8 +110,9 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
 
     undo_mem(checkpoints[idx]);
 
-    if(is_redirect_recover && (checkpoints[idx].uid == (uid + 1))) {
-      PIN_SaveContext(&(checkpoints[idx].ctxt), &last_ctxt);
+    if (is_redirect_recover && checkpoints[idx].uid == uid + 1 && checkpoints[idx].ctxt_kind == CTXT_PRE) {
+      PIN_SaveContext(checkpoints[idx].ctxt, &last_ctxt);
+      redirect_ctxt_found = true;
     }
 
     idx = checkpoints.remove_from_cir_buf_tail();
@@ -91,8 +120,7 @@ void recover_to_past_checkpoint(UINT64 uid, bool is_redirect_recover,
   ASSERTM(0, false, "Checkpoint %" PRIu64 " not found. \n", uid);
 }
 
-void redirect_to_inst(ADDRINT inst_addr, CONTEXT* ctxt, UINT64 uid) {
-  PIN_SaveContext(ctxt, &last_ctxt);
+void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
   recover_to_past_checkpoint(uid, true, false);
   scarab_clear_all_buffers();
   PIN_SetContextRegval(&last_ctxt, REG_INST_PTR, (const UINT8*)(&inst_addr));
@@ -113,7 +141,6 @@ void redirect_to_inst(ADDRINT inst_addr, CONTEXT* ctxt, UINT64 uid) {
   }
 }
 
-
 // Retire all instrution upto and including uid
 void retire_older_checkpoints(UINT64 uid) {
   INT64 idx       = checkpoints.get_head_index();
@@ -124,8 +151,7 @@ void retire_older_checkpoints(UINT64 uid) {
               "Tried to retire wrongpath op %" PRIu64 ".\n", uid);
       if(checkpoints[idx].unretireable_instruction) {
         ADDRINT eip;
-        PIN_GetContextRegval(&(checkpoints[idx].ctxt), REG_INST_PTR,
-                             (UINT8*)&eip);
+        PIN_GetContextRegval(checkpoints[idx].ctxt, REG_INST_PTR, (UINT8*)&eip);
         ASSERTM(0, false,
                 "Exception by program caused at address 0x%" PRIx64 "\n",
                 (uint64_t)eip);
@@ -141,7 +167,7 @@ void retire_older_checkpoints(UINT64 uid) {
   ASSERTM(0, found_uid, "Checkpoint %" PRIu64 " not found. \n", uid);
 }
 
-bool do_fe_recover(Scarab_To_Pin_Msg& cmd, CONTEXT* ctxt) {
+bool do_fe_recover(Scarab_To_Pin_Msg& cmd) {
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "recover curr_uid=%" PRIu64 ", target_uid=%" PRIu64 "\n", uid_ctr,
             cmd.inst_uid);
@@ -162,7 +188,6 @@ bool do_fe_recover(Scarab_To_Pin_Msg& cmd, CONTEXT* ctxt) {
   } else {
     ASSERTM(0, false, "Unknown Recover Type (uid=%" PRIu64 ")\n", uid_ctr - 1);
   }
-  PIN_SaveContext(ctxt, &last_ctxt);
   recover_to_past_checkpoint(cmd.inst_uid, false, enter_ff);
   if(on_wrongpath_nop_mode) {
     wpnm_skip_ckp = true;
@@ -174,7 +199,7 @@ bool do_fe_recover(Scarab_To_Pin_Msg& cmd, CONTEXT* ctxt) {
   return on_wrongpath_nop_mode;
 }
 
-bool do_fe_redirect(Scarab_To_Pin_Msg& cmd, CONTEXT* ctxt) {
+bool do_fe_redirect(Scarab_To_Pin_Msg& cmd) {
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "redirect curr_uid=%" PRIu64 ", target_uid=%" PRIu64
             ", target_eip=%llx\n",
@@ -188,7 +213,16 @@ bool do_fe_redirect(Scarab_To_Pin_Msg& cmd, CONTEXT* ctxt) {
   pending_syscall         = false;
   pending_exception       = false;
   buffer_sentinel         = false;
-  redirect_to_inst(cmd.inst_addr, ctxt, cmd.inst_uid);
+  if (lazy_ctxt && checkpoints[checkpoint_index(cmd.inst_uid)].ctxt_kind == CTXT_NONE &&
+      !checkpoints[checkpoint_index(cmd.inst_uid)].wrongpath_nop_mode) {
+    // PIN waits right after the op, at a capture site: do_pending_redirect captures the live context
+    ASSERTM(0, at_capture_site, "Redirect to uid %" PRIu64 " without a context, away from a capture site\n",
+            cmd.inst_uid);
+    redirect_pending = true;
+    pending_redirect = cmd;
+    return true;
+  }
+  redirect_to_inst(cmd.inst_addr, cmd.inst_uid);
   if(on_wrongpath_nop_mode) {
     if(entered_wpnm) {
       wpnm_skip_ckp = true;
@@ -201,14 +235,57 @@ bool do_fe_redirect(Scarab_To_Pin_Msg& cmd, CONTEXT* ctxt) {
   return on_wrongpath_nop_mode;
 }
 
-
 }  // namespace
 
-void main_loop(CONTEXT* ctxt) {
+void finish_before_ins_all(bool from_syscall);  // analysis_functions.cc
+
+namespace {
+// The control-flow op ended its batch (scarab_buffer_ends_at_cf) and nothing after it has executed
+// (ASSERTed), so the live context is its post-execution state, which a later recovery resumes from.
+// tail_unexecuted: the current instruction already has its checkpoint but has not run yet.
+void capture_post_context(INT64 idx, const CONTEXT* ctxt, bool tail_unexecuted) {
+  ProcState& rec = checkpoints[idx];
+  if (rec.ctxt_kind != CTXT_NONE || rec.wrongpath_nop_mode)
+    return;
+  for (INT64 i = idx + 1; i <= checkpoints.get_tail_index(); i++)
+    ASSERTM(0,
+            checkpoints[i].wrongpath_nop_mode || checkpoints[i].ctxt_kind == CTXT_PRE ||
+                (tail_unexecuted && i == checkpoints.get_tail_index()),
+            "Context for uid %" PRIu64 ": uid %" PRIu64 " after it already executed\n", rec.uid, checkpoints[i].uid);
+  PIN_SaveContext(ctxt, rec.ctxt_buf());
+  rec.ctxt_kind = CTXT_POST;
+}
+}  // namespace
+
+void do_pending_redirect(const CONTEXT* ctxt) {
+  if (capture_pending) {
+    capture_pending = false;
+    capture_post_context(checkpoint_index(capture_uid), ctxt, !redirect_pending);
+  }
+  if (!redirect_pending)
+    return;
+  redirect_pending = false;
+  const UINT64 uid = pending_redirect.inst_uid;
+  const INT64 idx = checkpoint_index(uid);
+  capture_post_context(idx, ctxt, false);
+  redirect_to_inst(pending_redirect.inst_addr, uid);  // PIN_ExecuteAt unless the target is in WPNM
+  // WPNM: this instruction does not execute; continue as its deferred analysis call would have
+  next_eip = ADDR_MASK(next_eip);
+  checkpoints.append_to_cir_buf();
+  checkpoints.get_tail().init(uid_ctr, false, on_wrongpath, on_wrongpath_nop_mode, next_eip, 0);
+  uid_ctr++;
+  finish_before_ins_all(false);
+}
+
+void main_loop() {
   bool buffer_ready                    = false;
   bool syscall_has_been_sent_to_scarab = false;
   bool have_consumed_op                = false;
   bool need_scarab_cmd                 = false;
+  // lazy_ctxt: a batch ending at a control-flow op was sent; do not run past it until scarab redirects
+  // or asks for more ops (it passed the op)
+  bool awaiting_cf_decision = false;
+  UINT64 undecided_cf_uid = 0;
 
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "main loop next_eip=%" PRIx64 "\n", (uint64_t)next_eip);
@@ -224,11 +301,11 @@ void main_loop(CONTEXT* ctxt) {
     }
 
     if(cmd.type == FE_RECOVER_BEFORE || cmd.type == FE_RECOVER_AFTER) {
-      if(do_fe_recover(cmd, ctxt)) {
+      if (do_fe_recover(cmd)) {
         break;
       }
     } else if(cmd.type == FE_REDIRECT) {
-      if(do_fe_redirect(cmd, ctxt)) {
+      if (do_fe_redirect(cmd)) {
         break;
       }
     } else if(cmd.type == FE_RETIRE) {
@@ -237,6 +314,16 @@ void main_loop(CONTEXT* ctxt) {
       }
     } else if(cmd.type == FE_FETCH_OP) {
       do_fe_fetch_op(syscall_has_been_sent_to_scarab);
+      // scarab fetches past the op before deciding (a branch inside a fetch target); a right-path exception's
+      // dummy jump already has its context, a WPNM record needs none
+      if (awaiting_cf_decision && checkpoints[checkpoint_index(undecided_cf_uid)].ctxt_kind == CTXT_NONE &&
+          !checkpoints[checkpoint_index(undecided_cf_uid)].wrongpath_nop_mode) {
+        ASSERTM(0, at_capture_site, "Capture for uid %" PRIu64 " away from a capture site, eip %" PRIx64 "\n",
+                undecided_cf_uid, (uint64_t)next_eip);
+        capture_pending = true;
+        capture_uid = undecided_cf_uid;
+      }
+      awaiting_cf_decision = false;
     } else if(cmd.type == FE_NULL) {
       do_fe_null(have_consumed_op);
     }
@@ -245,12 +332,15 @@ void main_loop(CONTEXT* ctxt) {
     bool send_buffer_to_scarab = buffer_ready && pending_fetch_op &&
                                  have_consumed_op;
     if(send_buffer_to_scarab) {
+      awaiting_cf_decision = scarab_buffer_ends_at_cf() && !pending_syscall;
+      if (awaiting_cf_decision)
+        undecided_cf_uid = scarab_op_buffer.back().inst_uid;
       scarab_send_buffer();
       pending_fetch_op                = false;
       syscall_has_been_sent_to_scarab = pending_syscall;
     }
 
-    if(have_consumed_op && !pending_syscall && !scarab_buffer_full())
+    if (have_consumed_op && !pending_syscall && !scarab_buffer_full() && !awaiting_cf_decision)
       break;
 
     if(have_consumed_op)
@@ -310,25 +400,24 @@ void do_fe_null(bool& have_consumed_op) {
         // the user code 11 bytes after the SYSENTER
         // instruction, even though SYSENTER is only a 2 byte
         // instruction...
-        if(strcmp(cop->pin_iclass, "SYSENTER") == 0) {
-          cop->size = 11;
+        if (strcmp(cop->st.pin_iclass, "SYSENTER") == 0) {
+          cop->st.size = 11;
         }
         DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                   "consuming instruction eip:%" PRIx64
                   ", opcode:%s, ifetch_barrier:%u, cf_type:%u, op_type:%u, "
                   "num_ld: %u, num_st: %u, exit: %u, ins_size: %u\n",
-                  cop->instruction_addr, cop->pin_iclass,
-                  cop->is_ifetch_barrier, cop->cf_type, cop->op_type,
-                  cop->num_ld, cop->num_st, cop->exit, cop->size);
+                  cop->st.instruction_addr, cop->st.pin_iclass, cop->st.is_ifetch_barrier, cop->st.cf_type,
+                  cop->st.op_type, cop->st.num_ld, cop->st.num_st, cop->exit, cop->st.size);
       }
       cop->inst_uid = uid_ctr;
 
-      if (cop->is_repeat && cop->instruction_addr == prior_rep_eip)
+      if (cop->st.is_repeat && cop->st.instruction_addr == prior_rep_eip)
         cop->fetched_instruction = 0;
       else
         cop->fetched_instruction = 1;
 
-      prior_rep_eip = cop->is_repeat ? cop->instruction_addr : 0;
+      prior_rep_eip = cop->st.is_repeat ? cop->st.instruction_addr : 0;
 
       if(pending_syscall && exit_syscall_found) {
         exit_syscall_found = false;
@@ -341,16 +430,16 @@ void do_fe_null(bool& have_consumed_op) {
               "Expected full mailbox for exc @ %" PRIu64 ".\n", uid_ctr);
       cop                    = &op_mailbox;
       op_mailbox_full        = false;
-      cop->cf_type           = CF_SYS;
-      cop->is_ifetch_barrier = 1;
+      cop->st.cf_type = CF_SYS;
+      cop->st.is_ifetch_barrier = 1;
       // cop->fake_inst = 1;
       cop->instruction_next_addr = saved_excp_next_eip;
     }
 
     if(op_mailbox_full) {
-      op_mailbox.instruction_next_addr = cop->instruction_addr;
-      if(op_mailbox.cf_type && op_mailbox.actually_taken) {
-        op_mailbox.branch_target = cop->instruction_addr;
+      op_mailbox.instruction_next_addr = cop->st.instruction_addr;
+      if (op_mailbox.st.cf_type && op_mailbox.actually_taken) {
+        op_mailbox.st.branch_target = cop->st.instruction_addr;
       }
       insert_scarab_op_in_buffer(op_mailbox);
       op_mailbox_full = false;

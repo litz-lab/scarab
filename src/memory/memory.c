@@ -368,6 +368,7 @@ void init_uncores(void) {
   /* Initialize MLC cache (shared only for now) */
   Ported_Cache* mlc = (Ported_Cache*)malloc(sizeof(Ported_Cache));
   init_cache(&mlc->cache, "MLC_CACHE", MLC_SIZE, MLC_ASSOC, MLC_LINE_SIZE, sizeof(MLC_Data), MLC_CACHE_REPL_POLICY);
+  mlc->cache.repl_miss_by_report = TRUE; /* see mem_report_miss() */
   mlc->num_banks = MLC_BANKS;
   mlc->ports = (Ports*)malloc(sizeof(Ports) * mlc->num_banks);
   for (uns ii = 0; ii < mlc->num_banks; ii++) {
@@ -389,6 +390,7 @@ void init_uncores(void) {
       char buf[MAX_STR_LENGTH + 1];
       sprintf(buf, "L1[%d]", proc_id);
       init_cache(&l1->cache, buf, L1_SIZE / NUM_CORES, L1_ASSOC, L1_LINE_SIZE, sizeof(L1_Data), L1_CACHE_REPL_POLICY);
+      l1->cache.repl_miss_by_report = TRUE; /* see mem_report_miss() */
 
       l1->num_banks = L1_BANKS / NUM_CORES;
       l1->ports = (Ports*)malloc(sizeof(Ports) * l1->num_banks);
@@ -402,6 +404,7 @@ void init_uncores(void) {
   } else {
     Ported_Cache* l1 = (Ported_Cache*)malloc(sizeof(Ported_Cache));
     init_cache(&l1->cache, "L1_CACHE", L1_SIZE, L1_ASSOC, L1_LINE_SIZE, sizeof(L1_Data), L1_CACHE_REPL_POLICY);
+    l1->cache.repl_miss_by_report = TRUE; /* see mem_report_miss() */
     l1->num_banks = L1_BANKS;
     l1->ports = (Ports*)malloc(sizeof(Ports) * l1->num_banks);
     for (uns ii = 0; ii < l1->num_banks; ii++) {
@@ -980,10 +983,14 @@ void update_memory() {
    copies and the capacity that exclusivity buys is lost. The dirty bit travels with
    the line via req->dirty_l0, which dcache_fill_line() applies to the new copy. A
    dirty line promoted to the icache has nowhere to carry it, so that copy is kept. */
+static inline Flag promote_keeps_dirty_copy(Mem_Req* req, Flag dirty) {
+  return dirty && (req->type == MRT_IFETCH || req->type == MRT_IPRF || req->destination == DEST_ICACHE);
+}
+
 static inline void mem_invalidate_on_promote(Mem_Req* req, Cache* cache, Flag dirty, Stat_Enum inval_stat) {
   if (!EXCLUSIVE_CACHES || !EXCLUSIVE_PROMOTE_INVALIDATE)
     return;
-  if (dirty && (req->type == MRT_IFETCH || req->type == MRT_IPRF || req->destination == DEST_ICACHE)) {
+  if (promote_keeps_dirty_copy(req, dirty)) {
     STAT_EVENT(req->proc_id, EXCL_PROMOTE_KEPT_DIRTY);
     return;
   }
@@ -1001,6 +1008,17 @@ static inline void mem_invalidate_on_promote(Mem_Req* req, Cache* cache, Flag di
    to the one-level rule below. */
 static inline Flag fill_req_is_wb(Mem_Req* req) {
   return req->type == MRT_WB || req->type == MRT_WB_NODIRTY;
+}
+
+/* The MLC and LLC report their misses to the replacement policy (repl_miss_by_report in
+   cache_lib.h) instead of letting each insert count as one, because their inserts are not their
+   misses: under an exclusive hierarchy a level is filled by demotions from the level above, which
+   arrive whether this level hit or missed, and in any hierarchy writebacks fill it too. Each
+   request reports once per level, where it first misses there. A writeback carries a line down
+   rather than looking for one, so its miss is not reported. */
+static inline void mem_report_miss(Cache* cache, Mem_Req* req) {
+  if (!fill_req_is_wb(req))
+    cache_report_miss(cache, req->proc_id, req->addr);
 }
 
 /* Under an exclusive hierarchy these three are mutually exclusive, and each one
@@ -1147,6 +1165,15 @@ Flag mem_process_l1_hit_access(Mem_Req* req, Addr* line_addr, L1_Data* data, int
 /* FALSE when the done_func refused the line; the lookup is retried next cycle. */
 
 Flag mem_process_mlc_hit_access(Mem_Req* req, Addr* line_addr, MLC_Data* data, int lru_position) {
+  /* done_func is the dcache fill, and it applies req->dirty_l0 to the new copy, so a promotion
+     must put the MLC line's dirty bit on the request before done_func runs: set only by
+     mem_invalidate_on_promote below, it came too late, the dcache got a clean copy, the dirty
+     MLC copy was invalidated, and the write was lost. Undone if done_func refuses the line,
+     which then stays in the MLC for the retry. */
+  Flag old_dirty_l0 = req->dirty_l0;
+  if (data && EXCLUSIVE_CACHES && EXCLUSIVE_PROMOTE_INVALIDATE && req->destination < DEST_MLC && req->type != MRT_WB &&
+      req->type != MRT_WB_NODIRTY && !promote_keeps_dirty_copy(req, data->dirty))
+    req->dirty_l0 |= data->dirty;
   if (!req->done_func || req->done_func(req)) {
     /* If done_func is not complete we will keep accessing MLC until done_func returns TRUE */
 
@@ -1217,6 +1244,7 @@ Flag mem_process_mlc_hit_access(Mem_Req* req, Addr* line_addr, MLC_Data* data, i
 
     return TRUE;
   } else {
+    req->dirty_l0 = old_dirty_l0;
     return FALSE;
   }
 }
@@ -1229,6 +1257,7 @@ static Flag mem_process_l1_miss_access(Mem_Req* req, Addr* line_addr, L1_Data* d
         Mem_Req_Type_str(req->type), hexstr64s(req->addr), req->l1_bank, req->size, mem_req_state_names[req->state]);
 
   if (!req->l1_miss) {  // have we collected these statistics already?
+    mem_report_miss(&L1(req->proc_id)->cache, req);
     if (req->type == MRT_DFETCH || req->type == MRT_DSTORE || req->type == MRT_IFETCH) {
       perf_pred_off_chip_effect_start(req);
       if (!req->demand_match_prefetch) {
@@ -1325,6 +1354,7 @@ static Flag mem_process_mlc_miss_access(Mem_Req* req, Addr* line_addr, MLC_Data*
 
   if (!req->mlc_miss) {  // have we marked this as MLC miss already (and thus
                          // collected the statistics)?
+    mem_report_miss(&MLC(req->proc_id)->cache, req);
     if (req->type == MRT_DPRF || req->type == MRT_IPRF || req->demand_match_prefetch) {
       STAT_EVENT(req->proc_id, MLC_PREF_REQ_MISS);
       STAT_EVENT(req->proc_id, CORE_MLC_PREF_REQ_MISS);
@@ -2190,11 +2220,12 @@ Flag mem_adjust_matching_request(Mem_Req* req, Mem_Req_Type type, Addr addr, uns
       req->oldest_op_unique_num =
           ((op->unique_num < req->oldest_op_unique_num) ? op->unique_num : req->oldest_op_unique_num);
       req->oldest_op_op_num = ((op->unique_num < req->oldest_op_unique_num) ? op->op_num : req->oldest_op_op_num);
-      req->oldest_op_addr = ((op->unique_num < req->oldest_op_unique_num) ? op->inst->addr : req->oldest_op_addr);
+      req->oldest_op_addr =
+          ((op->unique_num < req->oldest_op_unique_num) ? op->inst->instruction_addr : req->oldest_op_addr);
     } else {
       req->oldest_op_unique_num = op->unique_num;
       req->oldest_op_op_num = op->op_num;
-      req->oldest_op_addr = op->inst->addr;
+      req->oldest_op_addr = op->inst->instruction_addr;
     }
     if (req->off_path && !(op->off_path)) {  // cmp IGNORE
       STAT_EVENT(req->proc_id, MEM_REQ_MATCH_OFF_PATH_HIT_BY_ON_PATH);
@@ -2443,7 +2474,7 @@ static void mem_init_new_req(Mem_Req* new_req, Mem_Req_Type type, uns8 proc_id, 
 
     new_req->oldest_op_unique_num = op->unique_num;
     new_req->oldest_op_op_num = op->op_num;
-    new_req->oldest_op_addr = op->inst->addr;
+    new_req->oldest_op_addr = op->inst->instruction_addr;
     op->req = new_req;
   }
 
@@ -2641,10 +2672,12 @@ Flag new_mem_req(Mem_Req_Type type, uns8 proc_id, Addr addr, uns size, uns delay
       data = (L1_Data*)cache_access(&L1(proc_id)->cache, addr, &line_addr, FALSE);
 
       if (data) {
-        pref_ul1_hit(proc_id, addr, (op ? op->inst->addr : 0), (op ? op->bp_pred_info->pred_global_hist : 0));
+        pref_ul1_hit(proc_id, addr, (op ? op->inst->instruction_addr : 0),
+                     (op ? op->bp_pred_info->pred_global_hist : 0));
       } else {
         // TREAT queue hits as misses
-        pref_ul1_miss(proc_id, addr, (op ? op->inst->addr : 0), (op ? op->bp_pred_info->pred_global_hist : 0));
+        pref_ul1_miss(proc_id, addr, (op ? op->inst->instruction_addr : 0),
+                      (op ? op->bp_pred_info->pred_global_hist : 0));
       }
     }
   } else {
@@ -2659,10 +2692,12 @@ Flag new_mem_req(Mem_Req_Type type, uns8 proc_id, Addr addr, uns size, uns delay
       data = (MLC_Data*)cache_access(&MLC(proc_id)->cache, addr, &line_addr, FALSE);
 
       if (data) {
-        pref_umlc_hit(proc_id, addr, (op ? op->inst->addr : 0), (op ? op->bp_pred_info->pred_global_hist : 0));
+        pref_umlc_hit(proc_id, addr, (op ? op->inst->instruction_addr : 0),
+                      (op ? op->bp_pred_info->pred_global_hist : 0));
       } else {
         // TREAT queue hits as misses
-        pref_umlc_miss(proc_id, addr, (op ? op->inst->addr : 0), (op ? op->bp_pred_info->pred_global_hist : 0));
+        pref_umlc_miss(proc_id, addr, (op ? op->inst->instruction_addr : 0),
+                       (op ? op->bp_pred_info->pred_global_hist : 0));
       }
     }
   }
@@ -2674,7 +2709,7 @@ Flag new_mem_req(Mem_Req_Type type, uns8 proc_id, Addr addr, uns size, uns delay
 
   /* Step 6: Insert the request into the appropriate MSHR file if it is not already there */
 
-  new_req->loadPC = op ? op->inst->addr : 0;
+  new_req->loadPC = op ? op->inst->instruction_addr : 0;
   new_req->prefetcher_id = (pref_info ? pref_info->prefetcher_id : 0);
   new_req->pref_distance = (pref_info ? pref_info->distance : 0);
   new_req->pref_loadPC = (pref_info ? pref_info->loadPC : 0);
@@ -2704,10 +2739,12 @@ Flag new_mem_req(Mem_Req_Type type, uns8 proc_id, Addr addr, uns size, uns delay
       case DEST_MLC:
         new_req->mlc_miss = TRUE;
         new_req->mlc_miss_cycle = cycle_count;
+        mem_report_miss(&MLC(proc_id)->cache, new_req);
         break;
       case DEST_L1:
         new_req->l1_miss = TRUE;
         new_req->l1_miss_cycle = cycle_count;
+        mem_report_miss(&L1(proc_id)->cache, new_req);
         break;
       default:
         printf("%s: unexpected destination %d\n", __func__, destination);
@@ -3959,7 +3996,7 @@ void wp_process_reqbuf_match(Mem_Req* req, Op* op) {
         DEBUG(0,
               "Reqbuf match: On path hits off path. va:%s op:%s op:0x%s "
               "wp_op:0x%s opu:%s wpu:%s dist:%s%s\n",
-              hexstr64s(op->oracle_info.va), disasm_op(op, TRUE), hexstr64s(op->inst->addr),
+              hexstr64s(op->oracle_info.va), disasm_op(op, TRUE), hexstr64s(op->inst->instruction_addr),
               hexstr64s(req->oldest_op_addr), unsstr64(op->unique_num), unsstr64(req->oldest_op_unique_num),
               op->unique_num > req->oldest_op_unique_num ? " " : "-",
               op->unique_num > req->oldest_op_unique_num ? unsstr64(op->unique_num - req->oldest_op_unique_num)

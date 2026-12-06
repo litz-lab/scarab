@@ -23,12 +23,23 @@ endif()
 
 set($ENV{TARGET} ia32)
 add_library(xed INTERFACE)
-target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/include/public/xed/)
-target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/)
-target_link_libraries(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/libxed.a)
+if(SCARAB_IN_PIN)
+  # Inside the PIN tool, XED is PIN's: its headers must match the iclass numbers PIN decodes.
+  target_include_directories(xed INTERFACE $ENV{PIN_ROOT}/extras/xed-intel64/include/xed/)
+else()
+  target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/include/public/xed/)
+  target_include_directories(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/)
+  target_link_libraries(xed INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/xed/obj/libxed.a)
+endif()
 
-if(DEFINED ENV{SCARAB_ENABLE_PT_MEMTRACE})
-  add_subdirectory(dynamorio)
+# The trace frontends; DynamoRIO does not build with PIN's runtime (SCARAB_IN_PIN).
+if(NOT SCARAB_IN_PIN)
+  # EXCLUDE_FROM_ALL: `make` builds only the DynamoRIO targets scarab links (via
+  # pt_memtrace below), not the rest of DynamoRIO (elfutils, drrun, drsyms, the drmemtrace
+  # client and launchers, ...), which was nearly half of the build's CPU time.
+  # To build the tracing tools (drrun, libdrmemtrace.so, drraw2trace) as well:
+  #   make -C <build dir>/deps/dynamorio
+  add_subdirectory(dynamorio EXCLUDE_FROM_ALL)
   add_library(pt_memtrace INTERFACE)
 
   target_include_directories(pt_memtrace

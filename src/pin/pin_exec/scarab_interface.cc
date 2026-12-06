@@ -37,7 +37,14 @@ void insert_scarab_op_in_buffer(compressed_op& cop) {
   scarab_op_buffer.push_back(cop);
 }
 
+bool scarab_buffer_ends_at_cf() {
+  return lazy_ctxt && !scarab_op_buffer.empty() &&
+         (scarab_op_buffer.back().st.cf_type != NOT_CF || scarab_op_buffer.back().st.is_repeat);
+}
+
 bool scarab_buffer_full() {
+  if (scarab_buffer_ends_at_cf())
+    return true;
   return scarab_op_buffer.size() > (max_buffer_size - 2);
   // Two spots are always reserved in the buffer just in case the
   // exit syscall and sentinel nullop are
@@ -45,10 +52,15 @@ bool scarab_buffer_full() {
 }
 
 void scarab_send_buffer() {
-  Message<ScarabOpBuffer_type> message = scarab_op_buffer;
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "START: Sending message to Scarab.\n");
+#ifdef SCARAB_IN_PIN
+  in_pin::send_ops(scarab_op_buffer);
+#else
+  static Message<ScarabOpBuffer_type> message;  // reused: keeps its buffer across sends
+  message = scarab_op_buffer;
   scarab->send(message);
+#endif
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "END: Sending message to Scarab.\n");
   scarab_op_buffer.clear();

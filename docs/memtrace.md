@@ -14,10 +14,11 @@ paths to the trace file.
 
 ##### Compiling the Trace Frontend
 1. Install additional dependencies: snappy, dl, config++, z, rt, pthread
-2. $ export SCARAB_ENABLE_PT_MEMTRACE=1
-3. $ make (from the main scarab directory)
+2. $ make (from the main scarab directory)
 
 ##### Capturing Memtraces
+0. Build DynamoRIO's tracing tools (`make` builds only the parts of DynamoRIO that scarab links)
+$ make -C <SCARAB_BUILD_DIR>/deps/dynamorio
 1. Trace a workload
 $ <SCARAB_BUILD_DIR>/deps/dynamorio/bin64/drrun -c <SCARAB_BUILD_DIR>deps/dynamorio/clients/lib64/release/libdrmemtrace.so -offline -trace_after_instrs 1M -exit_after_tracing 1G -- <TRACED_WORKLOAD>
 2. Copy binaries and shared libs and convert trace 

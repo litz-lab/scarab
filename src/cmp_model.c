@@ -447,6 +447,7 @@ void warmup_uncore(uns proc_id, Addr addr, Flag write) {
   } else {  // miss
     Addr repl_line_addr;
     Flag repl_line_valid;
+    cache_report_miss(l1_cache, proc_id, addr); /* the LLC reports its misses: see memory.c */
     get_next_repl_line(l1_cache, proc_id, addr, &repl_line_addr, &repl_line_valid);
     STAT_EVENT(proc_id, NORESET_L1_FILL);
     STAT_EVENT(proc_id, NORESET_L1_FILL_NONPREF);
@@ -469,7 +470,7 @@ void warmup_uncore(uns proc_id, Addr addr, Flag write) {
 
 void cmp_warmup(Op* op) {
   uns proc_id = op->proc_id;
-  Addr ia = op->inst->addr;
+  Addr ia = op->inst->instruction_addr;
   Addr va = op->oracle_info.va;
   Addr dummy_line_addr;
   Addr dummy_line_addr2;
@@ -481,14 +482,14 @@ void cmp_warmup(Op* op) {
   // Warmup caches for instructions
   Icache_Stage* ic = &(cmp_model.icache_stage[proc_id]);
   Cache* icache = &(ic->icache);
-  Inst_Info** ic_data = (Inst_Info**)cache_access(icache, ia, &dummy_line_addr, TRUE);
+  void* ic_data = cache_access(icache, ia, &dummy_line_addr, TRUE);
   if (WP_COLLECT_STATS)
     line_info = (Icache_Data*)cache_access(&ic->icache_line_info, ia, &dummy_line_addr2, TRUE);
 
   if (ic_data == NULL) {
     warmup_uncore(proc_id, ia, FALSE);
     Addr repl_line_addr;
-    ic_data = (Inst_Info**)cache_insert(icache, proc_id, ia, &dummy_line_addr, &repl_line_addr);
+    ic_data = cache_insert(icache, proc_id, ia, &dummy_line_addr, &repl_line_addr);
     if (WP_COLLECT_STATS) {
       Addr repl_line_addr2;
       line_info = (Icache_Data*)cache_insert(&ic->icache_line_info, proc_id, ia, &dummy_line_addr2, &repl_line_addr2);

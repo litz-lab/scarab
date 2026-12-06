@@ -195,6 +195,8 @@ static void entropy_index_remap_one_set(Cache* cache) {
     *dst_entry = *src_entry;
     *src_entry = _tmp;
     src_entry->valid = FALSE;
+    cache_line_changed(cache, s->set_ptr, src_entry);
+    cache_line_changed(cache, dst, dst_entry);
 
     if (!found_invalid && dst_entry->valid)
       ENTROPY_INDEX_STAT(s, EI_STAT_REMAP_EVICTION);

@@ -22,9 +22,12 @@
  * interact with scarab.
  */
 
+#include "globals/global_vars.h"
+
 #include "bp/bp.param.h"
 
 #include "cbp_to_scarab.h"
+#include "sim.h"
 
 static inline Bp_Pred_Info* cbp_get_bp_pred_info(Op* op, Bp_Pred_Level pred_level) {
   return (pred_level == BP_PRED_L0) ? &op->bp_pred_l0 : &op->bp_pred_main;
@@ -129,8 +132,8 @@ void CBP_To_Scarab_Intf<TAGE64K>::spec_update(Op* op, Bp_Pred_Level pred_level) 
       op->bp_pred_main.recovery_point == RECOVER_AT_DECODE || op->bp_pred_main.recovery_point == RECOVER_AT_EXEC;
   // FE-only recovery (L0 wrong / main correct) still needs a main-BP
   // checkpoint because off-path speculative updates may already have been
-  // applied before the late correction fires.
-  const Flag fe_only_recovery = bp_l0_enabled() && l0_wrong && !main_wrong;
+  // applied before the late correction fires. Functional warmup has no off path and never recovers at FE.
+  const Flag fe_only_recovery = operating_mode != WARMUP_MODE && bp_l0_enabled() && l0_wrong && !main_wrong;
   const Flag checkpoint_needed = fe_only_recovery || op->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||
                                  op->bp_pred_main.recovery_point == RECOVER_AT_EXEC;
 

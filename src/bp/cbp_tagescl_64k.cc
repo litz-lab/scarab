@@ -566,11 +566,10 @@ void TAGE64K::RestorePredictorstates(Counter key) {
 void TAGE64K::TakeCheckpoint(Counter key) {
   // Guard against checkpoint leaks: there should never be more checkpoints than ROB entries
   ASSERTM(0, checkpoints.size() < NODE_TABLE_SIZE, "TAGE Checkpoint leak\n");
-  auto& key_index = checkpoints.get<0>();  // Get the key index
-  auto it = key_index.find(key);
-  assert(it == key_index.end());
-  long unsigned int org_size = checkpoints.size();
-  Checkpoint state;
+  auto [entry, inserted] = checkpoints.emplace(key);
+  assert(inserted);
+  // Filled in place: the entry is ~7 KB, so building it outside cost two more copies per checkpoint
+  Checkpoint& state = entry->state;
   // Copy scalar values
   state.ptghist = Sstate.ptghist;
   state.phist = Sstate.phist;
@@ -597,8 +596,6 @@ void TAGE64K::TakeCheckpoint(Counter key) {
   }
   if (TAGESCL64KB_LOOP)
     state.ltable = Sstate.ltable;
-  checkpoints.insert(CheckpointEntry(key, state));
-  assert(checkpoints.size() == (org_size + 1));
 }
 
 void TAGE64K::VerifyCheckpoint(Counter key) {

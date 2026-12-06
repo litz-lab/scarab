@@ -21,9 +21,9 @@
 
 #include "main_loop.h"
 
-#include "scarab_interface.h"
-
 #include "../pin_lib/decoder.h"
+
+#include "scarab_interface.h"
 
 namespace {
 // The checkpoint index of uid, which must still be checkpointed.
@@ -126,9 +126,9 @@ void redirect_to_inst(ADDRINT inst_addr, UINT64 uid) {
   PIN_SetContextRegval(&last_ctxt, REG_INST_PTR, (const UINT8*)(&inst_addr));
 
   on_wrongpath = true;  // redirect ALWAYS sets to wrongpath==true
-  if(on_wrongpath && !instrumented_rip_tracker.contains(inst_addr)) {
+  if (const Wrongpath_Nop_Mode_Reason reason = wrongpath_block(inst_addr)) {
     on_wrongpath_nop_mode     = true;
-    wrongpath_nop_mode_reason = WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED;
+    wrongpath_nop_mode_reason = reason;
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Entering from redirect WPNM targetaddr=%" PRIx64 "\n",
               (uint64_t)inst_addr);

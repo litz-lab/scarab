@@ -623,15 +623,15 @@ int main(int argc, char* argv[]) {
   // pinball can be replayed deterministically instead of running the live program.
   (void)&Usage;  // unused on the SDE init path
   PIN_InitSymbols();
+  sde_pin_init(argc, argv);
 #if PIN_PRODUCT_VERSION_MAJOR >= 4
   // Pin 4 (SDE 10): sde_init() no longer turns on -replay, so activate it here
   sde_tracing_flags(argc, argv);
 #endif
-  sde_pin_init(argc, argv);
+  sde_init();
 #if PIN_PRODUCT_VERSION_MAJOR >= 4
   sde_tracing_activate(argc, argv);
 #endif
-  sde_init();
   sync_fds();
 #else
   if(PIN_Init(argc, argv)) {

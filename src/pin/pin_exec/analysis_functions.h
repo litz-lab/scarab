@@ -24,7 +24,8 @@
 
 #include "globals.h"
 
-void PIN_FAST_ANALYSIS_CALL docount(UINT32 c);
+ADDRINT PIN_FAST_ANALYSIS_CALL docount(UINT32 c);
+void docount_event();
 
 void process_syscall(ADDRINT ip, ADDRINT num, ADDRINT arg0, ADDRINT arg1,
                      ADDRINT arg2, ADDRINT arg3, ADDRINT arg4, ADDRINT arg5,

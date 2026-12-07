@@ -120,6 +120,15 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
   return reason;
 }
 
+// A control-flow target in memory as the instruction reads it: on the wrong path wrongpath_mem_ea sends a read the app
+// cannot make to a zero page. 0 (unmapped) if unreadable.
+static ADDRINT read_cf_target(ADDRINT ea, UINT32 size) {
+  ADDRINT target = 0;
+  if (!on_wrongpath || wrongpath_access_ok(ea, size, false))
+    PIN_SafeCopy(&target, (void*)ea, size);
+  return target;
+}
+
 static CONTEXT blocked_cf_ctxt;
 static bool blocked_cf_pending;
 static INT32 blocked_cf_sp_delta;
@@ -131,8 +140,8 @@ static ADDRINT blocked_cf_push;
 ADDRINT blocked_cf(ADDRINT target, BOOL target_in_mem, BOOL taken) {
   if (!on_wrongpath || fast_forward_count || !taken)
     return 0;
-  if (target_in_mem && PIN_SafeCopy(&target, (void*)target, sizeof(target)) != sizeof(target))
-    target = 0;
+  if (target_in_mem)
+    target = read_cf_target(target, sizeof(target));
   return wrongpath_reason(target) != WPNM_NOT_IN_WPNM;
 }
 
@@ -593,8 +602,7 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
             ", size: %u\n",
             (uint64_t)read_addr, read_size);
 #ifndef ASSUME_PERFECT
-    ADDRINT target_addr = 0;  // stays 0 (unmapped) if the stack is unreadable
-    PIN_SafeCopy(&target_addr, (void*)read_addr, read_size);
+    ADDRINT target_addr = read_cf_target(read_addr, read_size);
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Ret Control targetaddr=%" PRIx64 "\n", (uint64_t)target_addr);
 
@@ -648,14 +656,11 @@ void check_nonret_control_ins(BOOL taken, ADDRINT target_addr) {
 void check_nonret_control_mem_target(BOOL taken, ADDRINT addr, UINT32 ld_size) {
   addr = ADDR_MASK(addr);
   if(!fast_forward_count) {
-    ADDRINT target_addr;
-    if(ld_size != 8) {
-      target_addr = 0;
-    } else {
+    ADDRINT target_addr = 0;
 #ifndef ASSUME_PERFECT
-      PIN_SafeCopy(&target_addr, (void*)addr, ld_size);
+    if (ld_size == 8)
+      target_addr = read_cf_target(addr, ld_size);
 #endif
-    }
     check_nonret_control_ins(taken, target_addr);
   }
 }

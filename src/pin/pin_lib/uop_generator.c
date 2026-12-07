@@ -363,7 +363,6 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   Addr target = 0;
   Addr va = 0;
   uns mem_size = 0;
-  uns64 ld_ahead_val = 0;  // loads: value -pref_imp_dist elements past va
   if (so->cf_type) {
     target = pi->st.branch_target;  // FIXME
   } else if (so->mem_type == MEM_ST) {
@@ -380,7 +379,6 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
     ASSERT(proc_id, so->load_seq_num < MAX_LD_NUM);
     ASSERT(proc_id, so->load_seq_num < pi->st.num_ld);
     va = pi->ld_vaddr[so->load_seq_num];
-    ld_ahead_val = pi->ld_ahead_data[so->load_seq_num];
     mem_size = so->mem_size;
     op->dst_val[0] = pi->ld_data[so->load_seq_num];
     DEBUG(proc_id,
@@ -408,7 +406,6 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   /* removing proc_id from target before compare with zero */
   op->oracle_info.target = convert_to_cmp_addr(0, target) ? target : npc;
   op->oracle_info.va = va;
-  op->oracle_info.ld_ahead_val = ld_ahead_val;
   op->oracle_info.npc = npc;
   if (op->proc_id)
     ASSERT(op->proc_id, op->oracle_info.npc);

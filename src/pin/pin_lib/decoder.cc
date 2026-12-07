@@ -48,9 +48,6 @@ KNOB<BOOL> Knob_debug(KNOB_MODE_WRITEONCE, "pintool", "debug", "0",
 KNOB<BOOL> Knob_translate_x87_regs(
   KNOB_MODE_WRITEONCE, "pintool", "translate_x87_regs", "1",
   "translate Pin's relative x87 regs to Scarab's absolute regs");
-KNOB<UINT32> Knob_pref_imp_dist(
-    KNOB_MODE_WRITEONCE, "pintool", "pref_imp_dist", "16",
-    "IMP prefetcher: send the value this many elements past each load (must match scarab's --pref_imp_dist)");
 
 // the most recently built instruction (a pin_decoder_build_slot)
 static ctype_pin_inst* filled_inst_info;
@@ -303,9 +300,6 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
     if (op->st.num_ld != glb_num_lds) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER, glb_num_lds, op);
     }
-    for (uns ld = 0; ld < glb_num_lds; ld++) {
-      op->ld_ahead_data[ld] = read_ld_data(op->ld_vaddr[ld] + Knob_pref_imp_dist.Value() * op->st.ld_size, op->st.ld_size);
-    }
     assert(glb_num_sts <= MAX_ST_NUM);
     if (op->st.num_st != glb_num_sts) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::SCATTER, glb_num_sts, op);
@@ -362,6 +356,11 @@ static uint64_t read_ld_data(ADDRINT addr, UINT32 size) {
   if (size && size <= 8)
     PIN_SafeCopy(&val, (const void*)addr, size);
   return val;
+}
+
+// IMP (scarab_in_pin): scarab reads application memory, B[i + dist] and level-2 pointers
+extern "C" uint64_t imp_read_mem(uint64_t va, uint32_t size) {
+  return read_ld_data(va, size);
 }
 
 void get_ld_ea(ADDRINT addr, UINT32 size) {

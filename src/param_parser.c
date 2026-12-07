@@ -66,6 +66,8 @@ the program.  This way, an exact duplicate run can be performed.
                */
 /* (anything in it is overridden by the command-line args) */
 
+const char* scarab_params_file = ARG_FILE_IN;  // the PIN tool points it at scarab's run directory
+
 #define ARG_FILE_OUT "PARAMS" /* the name of the parameter dump file */
 
 /* param_parser uses a soft ASSERTM (print + exit(0)) for user-facing parse
@@ -82,12 +84,7 @@ the program.  This way, an exact duplicate run can be performed.
 /* Global Variables */
 
 const char* help_options[] = {"-help", "-h", "--help", "--h"}; /* cmd-line help options strings */
-const char* sim_mode_names[] = {"uop", "full"
-#ifdef ENABLE_PT_MEMTRACE
-                                ,
-                                "trace_bbv", "trace_bbv_distributed"
-#endif
-};
+const char* sim_mode_names[] = {"uop", "full", "trace_bbv", "trace_bbv_distributed"};
 const char* exit_cond_names[] = {"last_done", "first_done"};
 /* get_params() builds a heap-allocated merged argv (PARAMS.in + command line)
  * and returns a pointer into it. To avoid leaks, we track the base pointer
@@ -763,7 +760,7 @@ uns add_all_command_line_args_to_end_of_arg_list(char** arg_list, uns arg_list_i
  * is in both PARAMS.in and the command line, then PARAMS.in is ignored
  */
 uns get_param_file_args_and_command_line_args(char*** arg_list_ptr, int argc, char* argv[]) {
-  FILE* param_file_fp = fopen(ARG_FILE_IN, "r"); /*The PARAMS.in file*/
+  FILE* param_file_fp = fopen(scarab_params_file, "r"); /*The PARAMS.in file*/
   uns param_file_arg_count = 0;                  /*Count arguments in param file (like argc for
                                                     the command line)*/
   char** arg_list = NULL;
@@ -885,12 +882,7 @@ char** get_params(int argc, char* argv[]) {
           "RS_CONNECTIONS(%d)",
           NUM_RS, temp);
 
-  if ((FRONTEND == FE_TRACE
-#ifdef ENABLE_PT_MEMTRACE
-       || FRONTEND == FE_MEMTRACE
-#endif
-       ) &&
-      !CBP_TRACE_R0) {
+  if ((FRONTEND == FE_TRACE || FRONTEND == FE_MEMTRACE) && !CBP_TRACE_R0) {
     if (SIM_MODEL != DUMB_MODEL) {
       FATAL_ERROR(0,
                   "Trace frontend specified, but no trace file specified "

@@ -100,15 +100,27 @@ struct MemState {
   }
 };
 
+// PRE: before the instruction executes (syscalls, mem ops with checkpoint_mem_ops).
+// POST: after a branch executes, the state redirects and recoveries resume from.
+enum CtxtKind {
+  CTXT_NONE,
+  CTXT_PRE,
+  CTXT_POST
+};
+
 struct ProcState {
   UINT64 uid = 0;
   MemState* mem_state_list = NULL;
   UINT num_mem_state = 0;
-  CONTEXT ctxt = {};
+  CONTEXT* ctxt = NULL;  // allocated on first save and kept across slot reuse; never moved
+  CtxtKind ctxt_kind = CTXT_NONE;
   bool unretireable_instruction = false;
   bool wrongpath = false;
   bool wrongpath_nop_mode = false;
   ADDRINT wpnm_eip = 0;
+  bool blocked_cf = false;  // a wrong-path branch that entered WPNM unexecuted; ctxt is its PRE context
+  INT32 cf_sp_delta = 0;
+  ADDRINT cf_push = 0;
 
   ProcState() : mem_state_list(NULL), num_mem_state(0) {}
 
@@ -119,6 +131,8 @@ struct ProcState {
     wrongpath                = _wrongpath;
     wrongpath_nop_mode       = _wrongpath_nop_mode;
     wpnm_eip                 = _wpnm_eip;
+    ctxt_kind = CTXT_NONE;
+    blocked_cf = false;
 
     if(_num_mem_state > num_mem_state) {
       delete[] mem_state_list;
@@ -128,7 +142,16 @@ struct ProcState {
     num_mem_state = _num_mem_state;
   }
 
-  ~ProcState() { delete[] mem_state_list; }
+  CONTEXT* ctxt_buf() {
+    if (!ctxt)
+      ctxt = new CONTEXT;
+    return ctxt;
+  }
+
+  ~ProcState() {
+    delete[] mem_state_list;
+    delete ctxt;
+  }
 };
 
 template <typename T, int INIT_CAPACITY>
@@ -235,22 +258,6 @@ class CirBuf {
 
     check_cir_buf_invariant();
   }
-};
-
-class Address_Tracker {
- public:
-  void insert(ADDRINT new_address) {
-    tracked_addresses.insert({new_address, true});
-  }
-
-  bool contains(ADDRINT address) {
-    return tracked_addresses.count(address) > 0;
-  }
-
- private:
-  // Using std::unordered_map instead of std::unordered_set because PinCRT is
-  // incomplete.
-  std::unordered_map<ADDRINT, bool> tracked_addresses;
 };
 
 enum Magic_Inst_Type { NOT_MAGIC = 0, SCARAB_START = 1, SCARAB_END = 2 };

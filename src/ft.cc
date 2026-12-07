@@ -191,7 +191,7 @@ void FT::remove_op_after_exec_recover() {
 }
 
 FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
-                   bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn) {
+                   bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats) {
   FT_Event event = FT_EVENT_NONE;
   do {
     if (!can_fetch_op_fn(proc_id, bp_id)) {
@@ -203,7 +203,8 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
     fetch_op_fn(proc_id, bp_id, op);
     op->off_path = off_path;
     op->conf_off_path = conf_off_path;
-    collect_op_stats(op);
+    if (collect_stats)
+      collect_op_stats(op);
     op->op_num = get_next_op_id_fn();
     op->bp_pred_main.pred_npc = op->oracle_info.npc;
     op->bp_pred_main.pred = op->oracle_info.dir;  // for prebuilt, pred is same as dir
@@ -225,7 +226,8 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
       generate_ft_info();
       return event;
     }
-    STAT_EVENT(proc_id, FTQ_FETCHED_INS_ONPATH + off_path);
+    if (collect_stats)
+      STAT_EVENT(proc_id, FTQ_FETCHED_INS_ONPATH + off_path);
   } while (get_end_reason() == FT_NOT_ENDED);
 
   generate_ft_info();
@@ -335,9 +337,7 @@ FT_Event FT::predict_op_ft_event(Op* op, Bp_Pred_Level pred_level) {
   Bp_Pred_Info* bp_pred_info = (pred_level == BP_PRED_L0) ? &op->bp_pred_l0 : &op->bp_pred_main;
   bool trace_mode = false;
 
-#ifdef ENABLE_PT_MEMTRACE
   trace_mode |= (FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE);
-#endif
   if (op->uop->cf_type) {
     ASSERT(proc_id, op->eom);
     bp_predict_op(g_bp_data, op, op->parent_FT->bp_id, 1, op->inst->instruction_addr, pred_level);

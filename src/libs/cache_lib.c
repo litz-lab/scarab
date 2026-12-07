@@ -91,6 +91,24 @@ static inline uns cache_index(Cache* cache, Addr addr, Addr* tag, Addr* tag_full
   return cache_index_get_set(cache, addr);
 }
 
+/* The way of set holding tag, or -1 */
+static inline int cache_find_way(Cache* cache, uns set, Addr tag) {
+  if (!cache->way_tag) {
+    for (uns ii = 0; ii < cache->assoc; ii++)
+      if (cache->entries[set][ii].valid && cache->entries[set][ii].tag == tag)
+        return ii;
+    return -1;
+  }
+  const Flag* valid = &cache->way_valid[set * cache->assoc];
+  const Addr* tags = &cache->way_tag[set * cache->assoc];
+  for (uns ii = 0; ii < cache->assoc; ii++)
+    if (tags[ii] == tag && valid[ii]) {
+      ASSERT(0, cache->entries[set][ii].valid && cache->entries[set][ii].tag == tag);
+      return ii;
+    }
+  return -1;
+}
+
 uns ext_cache_index(Cache* cache, Addr addr, Addr* tag, Addr* line_addr) {
   Addr tag_full;
   return cache_index(cache, addr, tag, &tag_full, line_addr);
@@ -140,6 +158,13 @@ void init_cache_impl(Cache* cache, const char* name, uns cache_size, uns assoc, 
 
   /* allocate memory for all the sets (pointers to line arrays)  */
   cache->entries = (Cache_Entry**)malloc(sizeof(Cache_Entry*) * num_sets);
+  if (repl_policy != REPL_IDEAL && repl_policy != REPL_SHADOW_IDEAL && repl_policy != REPL_IDEAL_STORAGE) {
+    cache->way_valid = (Flag*)calloc(num_sets * assoc, sizeof(Flag));
+    cache->way_tag = (Addr*)calloc(num_sets * assoc, sizeof(Addr));
+  } else {
+    cache->way_valid = NULL;
+    cache->way_tag = NULL;
+  }
 
   /* allocate memory for the unsure lists (if necessary) */
   if (cache->repl_policy == REPL_IDEAL)
@@ -218,6 +243,7 @@ void init_cache_impl(Cache* cache, const char* name, uns cache_size, uns assoc, 
     init_cache_strategy(cache, name, cache_size, assoc, line_size, data_size, repl_policy);
 
   cache->tag_incl_offset = FALSE;
+  cache->repl_miss_by_report = FALSE;
 }
 
 /**************************************************************************************/
@@ -242,28 +268,27 @@ void* cache_access_impl(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_alia
     line_data = access_ideal_storage(cache, set, tag, tag_full, addr, tag_aliasing);
 
   else {
-    for (ii = 0; ii < cache->assoc; ii++) {
+    int way = cache_find_way(cache, set, tag);
+    if (way >= 0) {
+      ii = way;
       Cache_Entry* line = &cache->entries[set][ii];
+      /* update replacement state if necessary */
+      ASSERT(0, line->data);
+      DEBUG(0, "Found line in cache '%s' at (set %u, way %u, base 0x%s)\n", cache->name, set, ii,
+            hexstr64s(line->base));
 
-      if (line->valid && line->tag == tag) {
-        /* update replacement state if necessary */
-        ASSERT(0, line->data);
-        DEBUG(0, "Found line in cache '%s' at (set %u, way %u, base 0x%s)\n", cache->name, set, ii,
-              hexstr64s(line->base));
-
-        if (update_repl) {
-          if (line->pref) {
-            line->pref = FALSE;
-          }
-          cache->num_demand_access++;
-          update_repl_policy(cache, line, set, ii, FALSE);
-          DEBUG(0, "(%s, %d) [0x%x, 0x%x]: in access\n\n", cache->name, cache->repl_policy, cache->num_sets,
-                cache->assoc);
+      if (update_repl) {
+        if (line->pref) {
+          line->pref = FALSE;
         }
-
-        *tag_aliasing = line->tag_full != tag_full;
-        line_data = line->data;
+        cache->num_demand_access++;
+        update_repl_policy(cache, line, set, ii, FALSE);
+        DEBUG(0, "(%s, %d) [0x%x, 0x%x]: in access\n\n", cache->name, cache->repl_policy, cache->num_sets,
+              cache->assoc);
       }
+
+      *tag_aliasing = line->tag_full != tag_full;
+      line_data = line->data;
     }
   }
 
@@ -350,6 +375,7 @@ void* cache_insert_replpos(Cache* cache, uns8 proc_id, Addr addr, Addr* line_add
   new_line->proc_id = proc_id;
   new_line->valid = TRUE;
   new_line->tag = tag;
+  cache_line_changed(cache, set, new_line);
   new_line->tag_full = tag_full;
   new_line->base = *line_addr;
   new_line->last_access_time = sim_time;  // FIXME: this fixes valgrind warnings in update_prf_
@@ -461,6 +487,7 @@ void cache_invalidate(Cache* cache, Addr addr, Addr* line_addr) {
       line->tag = 0;
       line->valid = FALSE;
       line->base = 0;
+      cache_line_changed(cache, set, line);
     }
   }
 
@@ -1070,6 +1097,7 @@ void* cache_insert_lru(Cache* cache, uns8 proc_id, Addr addr, Addr* line_addr, A
   new_line->proc_id = proc_id;
   new_line->valid = TRUE;
   new_line->tag = tag;
+  cache_line_changed(cache, set, new_line);
   new_line->tag_full = tag_full;
   new_line->base = *line_addr;
   update_repl_policy(cache, new_line, set, repl_index, TRUE);
@@ -1129,6 +1157,7 @@ void reset_cache(Cache* cache) {
   for (ii = 0; ii < cache->num_sets; ii++) {
     for (jj = 0; jj < cache->assoc; jj++) {
       cache->entries[ii][jj].valid = FALSE;
+      cache_line_changed(cache, ii, &cache->entries[ii][jj]);
     }
   }
 
@@ -1303,6 +1332,11 @@ void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_ad
 
   DEBUG(0, "%s, %d: Insert Strategy\n", cache->name, cache->repl_policy);
 
+  // A cache inserts only after a lookup missed, so the insert stands for that miss unless the
+  // cache's owner reports misses itself (repl_miss_by_report).
+  if (!cache->repl_miss_by_report && repl_policy_func_table[policy].update_miss)
+    repl_policy_func_table[policy].update_miss(cache, proc_id, set, NULL);
+
   // update_evict -> action_repl -> update_insert
   // External func also directly call it
   new_line = repl_policy_func_table[policy].update_evict(cache, proc_id, set, &repl_index, NULL, FALSE);
@@ -1312,6 +1346,7 @@ void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_ad
   else
     *repl_line_addr = 0;
   repl_policy_func_table[policy].action_repl(cache, new_line, proc_id, tag, tag_full, line_addr, repl_line_addr);
+  cache_line_changed(cache, set, new_line);
   repl_policy_func_table[policy].update_insert(cache, proc_id, set, repl_index, NULL);
 
   return new_line->data;
@@ -1335,19 +1370,15 @@ void* cache_access_strategy(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_
 
   DEBUG(0, "%s, %d: Access Strategy\n", cache->name, cache->repl_policy);
 
-  for (ii = 0; ii < cache->assoc; ii++) {
-    Cache_Entry* line = &cache->entries[set][ii];
-
-    if (line->valid && line->tag == tag) {
-      if (update_repl)
-        repl_policy_func_table[policy].update_hit(cache, set, ii, NULL);
-
-      *tag_aliasing = line->tag_full != tag_full;
-      return line->data;
-    }
-  }
-
-  return NULL;
+  int way = cache_find_way(cache, set, tag);
+  if (way < 0)
+    return NULL;
+  ii = way;
+  Cache_Entry* line = &cache->entries[set][ii];
+  if (update_repl)
+    repl_policy_func_table[policy].update_hit(cache, set, ii, NULL);
+  *tag_aliasing = line->tag_full != tag_full;
+  return line->data;
 }
 
 /*
@@ -1368,6 +1399,26 @@ Cache_Entry* cache_evict_strategy(Cache* cache, uns8 proc_id, uns set, uns* way)
   /* True flag indicates it is called in the external eviction */
   new_line = repl_policy_func_table[policy].update_evict(cache, proc_id, set, way, NULL, TRUE);
   return new_line;
+}
+
+/*
+  cache_report_miss
+  -- call sub internal func: update_miss
+  -- called by the owner of a cache with repl_miss_by_report set, once per lookup that missed
+*/
+void cache_report_miss(Cache* cache, uns8 proc_id, Addr addr) {
+  Addr tag, tag_full, line_addr;
+  uns set;
+  int policy;
+
+  if (cache->repl_policy < REPL_VOID)
+    return;
+  policy = cache_get_policy_index(cache->repl_policy);
+  if (policy == -1 || !repl_policy_func_table[policy].update_miss)
+    return;
+
+  set = cache_index(cache, addr, &tag, &tag_full, &line_addr);
+  repl_policy_func_table[policy].update_miss(cache, proc_id, set, NULL);
 }
 
 /**************************************************************************************/
@@ -1629,79 +1680,98 @@ void brrip_update_insert(Cache* cache, uns8 proc_id, uns set, uns way, void* arg
 }
 
 /**************************************************************************************/
-/* DRRIP */
-const static int DRRIP_DEDICATED_BIMODAL = 1;
-const static int DRRIP_DEDICATED_STATIC = 2;
+/* DRRIP -- Jaleel, Theobald, Steely & Emer, "High Performance Cache Replacement Using
+ * Re-Reference Interval Prediction (RRIP)", ISCA 2010, Sec. 4: set dueling between SRRIP and
+ * BRRIP.
+ *
+ *  - Leader sets always insert with SRRIP or always with BRRIP. Every other set (a follower)
+ *    inserts with whichever of the two is currently missing less.
+ *  - PSEL, a --drrip_psel_bits saturating counter, starts at its midpoint. A miss in an SRRIP
+ *    leader increments it and a miss in a BRRIP leader decrements it, so PSEL's top bit set
+ *    means SRRIP's leaders have been missing more, and followers then insert with BRRIP.
+ *  - Misses reach PSEL only through update_miss: from each insert, or from the cache's owner via
+ *    cache_report_miss() when it sets repl_miss_by_report (cache_lib.h). Nothing is counted in
+ *    update_evict, which also runs for get_next_repl_line's peek at the victim and again every
+ *    time a refused fill is retried.
+ *  - Hits promote to RRPV 0 (nru_update_hit); the victim search is rrip_update_evict.
+ *
+ * One set in every four leads each policy. */
+#define DRRIP_FOLLOWER 0
+#define DRRIP_LEADER_SRRIP 1
+#define DRRIP_LEADER_BRRIP 2
+
+typedef struct Drrip_State_struct {
+  uns8* role; /* per set: DRRIP_FOLLOWER or the policy it leads */
+  uns psel;
+  uns psel_max;
+} Drrip_State;
 
 void drrip_action_init(Cache* cache, const char* name, uns cache_size, uns assoc, uns line_size, uns data_size,
                        Repl_Policy repl_policy);
 void drrip_update_insert(Cache* cache, uns8 proc_id, uns set, uns way, void* arg);
+void drrip_update_miss(Cache* cache, uns8 proc_id, uns set, void* arg);
+
+static inline Drrip_State* drrip_state(Cache* cache) {
+  return (Drrip_State*)cache->predictor;
+}
 
 void drrip_action_init(Cache* cache, const char* name, uns cache_size, uns assoc, uns line_size, uns data_size,
                        Repl_Policy repl_policy) {
+  Drrip_State* s;
   int ii;
   int shift_dedicated = 0;
-  uns num_sets = cache_size / line_size / assoc;
 
   brrip_action_init(cache, name, cache_size, assoc, line_size, data_size, repl_policy);
+  ASSERTM(0, DRRIP_PSEL_BITS >= 1 && DRRIP_PSEL_BITS <= 30, "--drrip_psel_bits must be in [1, 30] (got %u)\n",
+          DRRIP_PSEL_BITS);
 
-  // init sample
-  cache->miss_count = (Counter*)malloc(sizeof(Counter) * num_sets);
-  for (ii = 0; ii < num_sets; ii++)
-    cache->miss_count[ii] = 0;
-
-  // init dedicated
-  cache->dedicated_policy_set = (uns*)malloc(sizeof(uns) * num_sets);
-  for (ii = 0; ii < num_sets; ii++) {
-    cache->dedicated_policy_set[ii] = 0;  // for dueling
-  }
-  for (ii = 0; ii + 4 <= num_sets; ii = ii + 4) {
-    cache->dedicated_policy_set[ii + shift_dedicated % 4] = DRRIP_DEDICATED_BIMODAL;
-    cache->dedicated_policy_set[ii + (shift_dedicated + 1) % 4] = DRRIP_DEDICATED_STATIC;
+  s = (Drrip_State*)calloc(1, sizeof(Drrip_State));
+  s->role = (uns8*)calloc(cache->num_sets, sizeof(uns8));
+  for (ii = 0; ii + 4 <= cache->num_sets; ii = ii + 4) {
+    s->role[ii + shift_dedicated % 4] = DRRIP_LEADER_BRRIP;
+    s->role[ii + (shift_dedicated + 1) % 4] = DRRIP_LEADER_SRRIP;
     shift_dedicated = (shift_dedicated + 1) % 4;
+  }
+  s->psel_max = (1u << DRRIP_PSEL_BITS) - 1;
+  s->psel = 1u << (DRRIP_PSEL_BITS - 1);
+  cache->predictor = s;
+}
+
+void drrip_update_miss(Cache* cache, uns8 proc_id, uns set, void* arg) {
+  Drrip_State* s = drrip_state(cache);
+
+  if (s->role[set] == DRRIP_LEADER_SRRIP) {
+    if (s->psel < s->psel_max)
+      s->psel++;
+  } else if (s->role[set] == DRRIP_LEADER_BRRIP) {
+    if (s->psel > 0)
+      s->psel--;
   }
 }
 
 void drrip_update_insert(Cache* cache, uns8 proc_id, uns set, uns way, void* arg) {
-  int ii;
-  Counter miss_in_brrip = 0;
-  Counter miss_in_srrip = 0;
-  Flag psel;
+  Drrip_State* s = drrip_state(cache);
+  Flag use_brrip;
 
-  // Count the miss here, once per fill. update_evict also runs when get_next_repl_line peeks at
-  // the victim, and again every time a fill refused for a dirty victim is retried.
-  cache->miss_count[set]++;
-
-  // dedicated set
-  if (cache->dedicated_policy_set[set]) {
-    if (cache->dedicated_policy_set[set] == DRRIP_DEDICATED_BIMODAL)
-      brrip_update_insert(cache, proc_id, set, way, arg);
-    else
-      srrip_update_insert(cache, proc_id, set, way, arg);
-
-    DEBUG(0, "DRRIP insert dedicated: 0x%x, %d\n\n", set, cache->dedicated_policy_set[set]);
-    return;
+  switch (s->role[set]) {
+    case DRRIP_LEADER_SRRIP:
+      use_brrip = FALSE;
+      break;
+    case DRRIP_LEADER_BRRIP:
+      use_brrip = TRUE;
+      break;
+    default:
+      /* The top bit of PSEL: SRRIP's leaders have missed more. */
+      use_brrip = (s->psel >> (DRRIP_PSEL_BITS - 1)) & 1 ? TRUE : FALSE;
+      break;
   }
 
-  // set dueling
-  for (ii = 0; ii < cache->num_sets; ii++) {
-    if (!cache->dedicated_policy_set[ii])
-      continue;
-    // sampling
-    if (cache->dedicated_policy_set[ii] == DRRIP_DEDICATED_BIMODAL)
-      miss_in_brrip += cache->miss_count[ii];
-    else
-      miss_in_srrip += cache->miss_count[ii];
-  }
-  psel = miss_in_brrip < miss_in_srrip ? TRUE : FALSE;
-
-  // do insertion
-  if (psel)
+  if (use_brrip)
     brrip_update_insert(cache, proc_id, set, way, arg);
   else
     srrip_update_insert(cache, proc_id, set, way, arg);
 
-  DEBUG(0, "DRRIP insert dueling: 0x%x, %d, 0x%llx, 0x%llx\n\n", set, psel, miss_in_brrip, miss_in_srrip);
+  DEBUG(0, "DRRIP insert: set 0x%x role %u psel %u brrip %d\n", set, s->role[set], s->psel, use_brrip);
 }
 
 /**************************************************************************************/
@@ -1800,13 +1870,13 @@ Cache_Entry* ship_update_evict(Cache* cache, uns8 proc_id, uns set, uns* way, vo
 
 // clang-format off
 struct repl_policy_func repl_policy_func_table[NUM_REPL] = {
-  { REPL_LRU_REF, general_action_init,  general_action_repl,  lru_update_hit,     lru_update_insert,    lru_update_evict    },
-  { REPL_NRU,     general_action_init,  general_action_repl,  nru_update_hit,     nru_update_insert,    nru_update_evict    },
-  { REPL_SRRIP,   general_action_init,  general_action_repl,  nru_update_hit,     srrip_update_insert,  rrip_update_evict   },
-  { REPL_BRRIP,   brrip_action_init,    general_action_repl,  nru_update_hit,     brrip_update_insert,  rrip_update_evict   },
-  { REPL_DRRIP,   drrip_action_init,    general_action_repl,  nru_update_hit,     drrip_update_insert,  rrip_update_evict   },
-  { REPL_SHIP,    ship_action_init,     general_action_repl,  ship_update_hit,    ship_update_insert,   ship_update_evict   },
-  { REPL_VOID,    NULL,                 NULL,                 NULL,               NULL,                 NULL                },
+  { REPL_LRU_REF, general_action_init,  general_action_repl,  lru_update_hit,     lru_update_insert,    lru_update_evict,   NULL              },
+  { REPL_NRU,     general_action_init,  general_action_repl,  nru_update_hit,     nru_update_insert,    nru_update_evict,   NULL              },
+  { REPL_SRRIP,   general_action_init,  general_action_repl,  nru_update_hit,     srrip_update_insert,  rrip_update_evict,  NULL              },
+  { REPL_BRRIP,   brrip_action_init,    general_action_repl,  nru_update_hit,     brrip_update_insert,  rrip_update_evict,  NULL              },
+  { REPL_DRRIP,   drrip_action_init,    general_action_repl,  nru_update_hit,     drrip_update_insert,  rrip_update_evict,  drrip_update_miss },
+  { REPL_SHIP,    ship_action_init,     general_action_repl,  ship_update_hit,    ship_update_insert,   ship_update_evict,  NULL              },
+  { REPL_VOID,    NULL,                 NULL,                 NULL,               NULL,                 NULL,               NULL              },
 };
 // clang-format on
 

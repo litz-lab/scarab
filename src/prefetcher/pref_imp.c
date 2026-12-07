@@ -75,12 +75,12 @@
 #include "debug/debug_macros.h"
 
 #include "general.param.h"
-#include "memory/memory.h"
 #include "memory/memory.param.h"
 #include "prefetcher/pref.param.h"
 
 #include "frontend/frontend_intf.h"
 #include "libs/cache_lib.h"
+#include "memory/memory.h"
 
 #include "cmp_model.h"
 #include "ctype_pin_inst.h"
@@ -91,7 +91,7 @@
 #define IMP_NSHIFT 4      // paper: {2, 3, 4, -3}; -3 (bit vectors) not modeled; 0 = pointer
 #define IMP_IPD_MISSES 8  // misses recorded per index value
 #define IMP_PENDING 64
-#define IMP_DIST_INIT 4     // adaptive distance (--pref_imp_dist 0): start, limit, graded accesses per step
+#define IMP_DIST_INIT 4  // adaptive distance (--pref_imp_dist 0): start, limit, graded accesses per step
 #define IMP_DIST_MAX 128
 #define IMP_DIST_WINDOW 64
 #define IMP_LEVEL2_MAX_LINES 64  // level 2: lines prefetched per range at most (a long list would flush the L1)
@@ -344,8 +344,8 @@ static void imp_input(uns8 proc_id, Imp_Entry* e, uns64 ld_val) {
           e->base);
 
     /* clear the IPD record.
-    * failure: retry with the next two index values.
-    * success: nidx = 0 stops recording misses for this entry. */
+     * failure: retry with the next two index values.
+     * success: nidx = 0 stops recording misses for this entry. */
     e->nidx = e->nmiss[0] = e->nmiss[1] = 0;
 
     return;

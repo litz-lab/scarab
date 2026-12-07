@@ -85,8 +85,21 @@ DecodedInst* decode_cache_find_fetched(uns proc_id, uint64_t pc, uint64_t inst_u
 }
 
 DecodedInst* decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, uint64_t msb, uint8_t size) {
-  auto it = encodings[proc_id].find({pc, lsb, msb, size});
-  return it == encodings[proc_id].end() ? nullptr : &it->second;
+  // the last hit per PC slot, in front of the map: exec looks up every dynamic instruction
+  struct Recent {
+    EncodingKey key;
+    DecodedInst* decoded;
+  };
+  static Recent recent[MAX_NUM_PROCS][4096];
+  const EncodingKey key = {pc, lsb, msb, size};
+  Recent& r = recent[proc_id][(pc ^ pc >> 12) & 4095];
+  if (r.decoded && r.key == key)
+    return r.decoded;
+  auto it = encodings[proc_id].find(key);
+  if (it == encodings[proc_id].end())
+    return nullptr;
+  r = {key, &it->second};
+  return r.decoded;
 }
 
 void decode_cache_make_current(uns proc_id, uint64_t pc, DecodedInst* decoded) {

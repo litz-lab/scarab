@@ -675,14 +675,17 @@ PATCH_REP:
         _prior->taken = true;
       else
         _prior->taken = non_seq;
-      // For REGDEPS traces the static branch target for direct CBRs is
-      // unavailable from the synthetic encoding.  Learn it from the first
-      // taken instance so that subsequent not-taken CBRs still expose the
-      // correct target to the BTB.  Indirect branches are excluded because
-      // their target varies per execution.
-
-      if (non_seq && _prior->static_info && _prior->static_info->cf_type == CF_CBR) {
-        if (_prior->static_info->branch_target != (Addr)_info->pc)
+      // For REGDEPS traces a direct branch's static target is unavailable from the synthetic encoding.
+      // Learn it from the next PC of its first instance (the first taken one for a conditional branch).
+      // Without it, a wrong-path jump or call overwrites its BTB entry with the fall-through, and a
+      // not-taken instance of a conditional branch has no target to write to BTB.
+      // Indirect branches are excluded because their target varies per execution.
+      const bool same_thread = _prior->tid == _info->tid && _prior->pid == _info->pid;
+      if (_prior->static_info && same_thread) {
+        const auto prior_cf_type = _prior->static_info->cf_type;
+        const bool taken_cbr = prior_cf_type == CF_CBR && non_seq;
+        const bool direct_uncond = prior_cf_type == CF_BR || prior_cf_type == CF_CALL;
+        if ((taken_cbr || direct_uncond) && _prior->static_info->branch_target != (Addr)_info->pc)
           const_cast<ctype_pin_inst_static*>(_prior->static_info)->branch_target = _info->pc;
       }
     } else if (_prior->pc && non_seq &&

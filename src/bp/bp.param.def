@@ -195,6 +195,7 @@ DEF_PARAM(  random_deterministic      , RANDOM_DETERMINISTIC         , Flag  , F
 
 // toggle tage-sc-l 64kb components
 DEF_PARAM( tagescl64kb_sc                 , TAGESCL64KB_SC                 , Flag    , Flag       , TRUE       ,        )
+DEF_PARAM( tagescl64kb_sc_bias            , TAGESCL64KB_SC_BIAS            , Flag    , Flag       , TRUE       ,        )
 DEF_PARAM( tagescl64kb_loop               , TAGESCL64KB_LOOP               , Flag    , Flag       , TRUE       ,        )
 DEF_PARAM( tagescl64kb_alt                , TAGESCL64KB_ALT           , Flag    , Flag       , TRUE       ,        )
 

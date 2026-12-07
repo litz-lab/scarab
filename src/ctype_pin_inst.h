@@ -89,6 +89,9 @@ typedef enum Wrongpath_Nop_Mode_Reason_enum {
   WPNM_REASON_NONRET_CF_TO_NOT_INSTRUMENTED,
   WPNM_REASON_NOT_TAKEN_TO_NOT_INSTRUMENTED,
   WPNM_REASON_WRONG_PATH_STORE_TO_NEW_REGION,
+  WPNM_REASON_WRONG_PATH_UNMAPPED,     // target not on a mapped executable page
+  WPNM_REASON_WRONG_PATH_UNDECODABLE,  // target bytes do not decode (for the host's ISA)
+  WPNM_REASON_WRONG_PATH_UNSUPPORTED,  // far transfer, IRET, system/interrupt/IO, or no scarab op type
   WPNM_FAKE_NOP,
   WPNM_FAKE_JMP,
   WPNM_NUM_REASONS

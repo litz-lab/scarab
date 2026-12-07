@@ -463,14 +463,15 @@ void Decoupled_FE::recover(Cf_Type cf_type, Recovery_Info* info) {
         // In Pin-driven frontend, we need to adjust the on-path op num and remove ops from saved recovery FT
         if (FRONTEND == FE_PIN_EXEC_DRIVEN) {
           set_on_path_op_num(bp_recovery_info->recovery_op->op_num + 1);
+          // the rebuilt ops were counted when first built; do not count them again
           saved_recovery_ft->remove_op_after_exec_recover();
-          auto build_event =
-              saved_recovery_ft->build([](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
-                                       [](uns8 pid, uns8 bid, Op* op) -> bool {
-                                         frontend_fetch_op(pid, bid, op);
-                                         return true;
-                                       },
-                                       false, conf_off_path, []() { return decoupled_fe_get_next_on_path_op_num(); });
+          auto build_event = saved_recovery_ft->build(
+              [](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
+              [](uns8 pid, uns8 bid, Op* op) -> bool {
+                frontend_fetch_op(pid, bid, op);
+                return true;
+              },
+              false, conf_off_path, []() { return decoupled_fe_get_next_on_path_op_num(); }, false);
           ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
         }
         next_state = RECOVERING;

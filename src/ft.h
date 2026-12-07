@@ -120,7 +120,8 @@ struct FT {
 
   // Change return type to FT_BuildResult
   FT_Event build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
-                 bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn);
+                 bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn,
+                 bool collect_stats = true);
   void remove_op_after_exec_recover();
 
   FT_PredictResult predict_ft();

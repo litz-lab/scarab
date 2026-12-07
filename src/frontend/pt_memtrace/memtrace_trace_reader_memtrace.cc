@@ -63,7 +63,7 @@ using namespace dynamorio::drmemtrace;
 
 namespace {
 
-// Ensures instr_free on every exit from getNextInstruction__ (loop break, goto PATCH_REP, return).
+// A DR instr_t freed when it goes out of scope.
 struct DrInstProbe {
   void* dcontext;
   instr_t instr = {};
@@ -422,7 +422,8 @@ bool TraceReaderMemtrace::initTrace() {
   if (is_core_sharded_) {
     warn("Core-sharded trace (filetype 0x%lx): simulating all threads on this core.\n", (unsigned long)type);
   }
-  if (type & dynamorio::drmemtrace::OFFLINE_FILE_TYPE_ARCH_REGDEPS) {
+  is_regdeps_ = type & dynamorio::drmemtrace::OFFLINE_FILE_TYPE_ARCH_REGDEPS;
+  if (is_regdeps_) {
     dr_isa_mode_t dummy;
     dr_set_isa_mode(dcontext_, DR_ISA_REGDEPS, &dummy);
   } else {
@@ -450,8 +451,6 @@ bool TraceReaderMemtrace::getNextInstruction__(InstInfo* _info, InstInfo* _prior
   uint32_t prior_isize = mt_prior_isize_;
   bool complete = false;
 
-  DrInstProbe probe(dcontext_);
-
   if (mt_use_next_ref_) {
     if (!advanceReader())
       reader_at_eof_ = true;
@@ -471,13 +470,15 @@ bool TraceReaderMemtrace::getNextInstruction__(InstInfo* _info, InstInfo* _prior
     switch (mt_state_) {
       case (MTState::INST):
         if (type_is_instr(mt_ref_.instr.type)) {
-          instr_reset(dcontext_, &probe.instr);
-          decode(dcontext_, mt_ref_.instr.encoding, &probe.instr);
-          const bool is_regdeps = (instr_get_isa_mode(&probe.instr) == DR_ISA_REGDEPS);
-          if (is_regdeps) {
+          // Only a new DR_ISA encoding needs DR's decode: the rest hit the decode cache, and x86 is decoded by XED
+          if (!is_regdeps_) {
+            processInst(_info);
+          } else if (mt_ref_.instr.encoding_is_new) {
+            DrInstProbe probe(dcontext_);
+            decode(dcontext_, mt_ref_.instr.encoding, &probe.instr);
             processDrIsaInst(_info, 0, &probe.instr);
           } else {
-            processInst(_info, &probe.instr);
+            processDrIsaInst(_info, 0, nullptr);
           }
           _info->syscall_before = mt_pending_syscall_;
           mt_pending_syscall_ = -1;
@@ -977,30 +978,47 @@ void TraceReaderMemtrace::fill_in_basic_info(ctype_pin_inst* info, instr_t* drin
   info->st.is_repeat = false;
   info->st.is_gather_scatter = false;
 
-  // Note that for DR_ISA the instr_length (encoding bytes) is unequal to size (nextPC-PC)
-  for (int ii = 0; (ii < 8) && (ii < instr_length(dcontext_, drinst)); ii++) {
-    info->st.inst_binary_lsb = (info->st.inst_binary_lsb << 8) + instr_get_raw_byte(drinst, ii);
-  }
-  for (int ii = 8; (ii < 16) && (ii < instr_length(dcontext_, drinst)); ii++) {
-    info->st.inst_binary_msb = (info->st.inst_binary_msb << 8) + instr_get_raw_byte(drinst, ii);
-  }
+  uint64_t lsb, msb;  // st is packed: no pointers into it
+  drIsaKeyBytes(drinst, &lsb, &msb);
+  info->st.inst_binary_lsb = lsb;
+  info->st.inst_binary_msb = msb;
 
   info->st.scarab_marker_roi_begin = false;
   info->st.scarab_marker_roi_end = false;
 }
 
+// The key bytes of a DR_ISA instruction, as its decode-cache entry stores them: encoding bytes 0..7 in
+// lsb and 8..15 in msb. Note that for DR_ISA the instr_length (encoding bytes) is unequal to size
+// (nextPC-PC), so the XED-path packing over size bytes (lookupDecoded) would give a different key.
+void TraceReaderMemtrace::drIsaKeyBytes(instr_t* drinst, uint64_t* lsb, uint64_t* msb) {
+  const int len = instr_length(dcontext_, drinst);
+  *lsb = 0;
+  *msb = 0;
+  for (int ii = 0; (ii < 8) && (ii < len); ii++) {
+    *lsb = (*lsb << 8) + instr_get_raw_byte(drinst, ii);
+  }
+  for (int ii = 8; (ii < 16) && (ii < len); ii++) {
+    *msb = (*msb << 8) + instr_get_raw_byte(drinst, ii);
+  }
+}
+
 // The decode-cache entry for this record, or null if it must be decoded. A record with an
 // encoding (encoding_is_new; the trace re-sends it at every chunk) is looked up by its bytes and
 // becomes the PC's current encoding; one without uses the PC's current encoding.
-DecodedInst* TraceReaderMemtrace::lookupDecoded() {
+// dr_isa: the record's DR_ISA decode, whose key is packed differently (drIsaKeyBytes); null for XED.
+DecodedInst* TraceReaderMemtrace::lookupDecoded(instr_t* dr_isa) {
   const uint64_t pc = mt_ref_.instr.addr;
   if (!mt_ref_.instr.encoding_is_new)
     return decode_cache_find(proc_id_, pc);
   uint64_t lsb = 0, msb = 0;  // first and last 8 bytes, as fill_in_basic_info stores them
-  for (size_t ii = 0; ii < 8 && ii < mt_ref_.instr.size; ii++)
-    lsb = (lsb << 8) + mt_ref_.instr.encoding[ii];
-  for (size_t ii = 0; ii < 16 && ii < mt_ref_.instr.size; ii++)
-    msb = (msb << 8) + mt_ref_.instr.encoding[ii];
+  if (dr_isa) {
+    drIsaKeyBytes(dr_isa, &lsb, &msb);
+  } else {
+    for (size_t ii = 0; ii < 8 && ii < mt_ref_.instr.size; ii++)
+      lsb = (lsb << 8) + mt_ref_.instr.encoding[ii];
+    for (size_t ii = 0; ii < 16 && ii < mt_ref_.instr.size; ii++)
+      msb = (msb << 8) + mt_ref_.instr.encoding[ii];
+  }
   DecodedInst* decoded = decode_cache_find_encoding(proc_id_, pc, lsb, msb, mt_ref_.instr.size);
   if (decoded)
     decode_cache_make_current(proc_id_, pc, decoded);
@@ -1010,9 +1028,10 @@ DecodedInst* TraceReaderMemtrace::lookupDecoded() {
 void TraceReaderMemtrace::processDrIsaInst(InstInfo* _info, bool has_another_mem, instr_t* predecoded) {
   assert(mt_ref_.instr.size);
   _info->pc = mt_ref_.instr.addr;
-  DecodedInst* decoded = lookupDecoded();
+  assert((predecoded != nullptr) == mt_ref_.instr.encoding_is_new);
+  DecodedInst* decoded = lookupDecoded(predecoded);
   if (decoded == nullptr) {
-    assert(mt_ref_.instr.encoding_is_new && predecoded != nullptr);
+    assert(predecoded != nullptr);
     ctype_pin_inst cinst = {};
 
     fill_in_basic_info(&cinst, predecoded, mt_ref_.instr.size, mt_ref_.instr.type);
@@ -1047,8 +1066,7 @@ void TraceReaderMemtrace::processDrIsaInst(InstInfo* _info, bool has_another_mem
   _info->dr_trace_type = (int)mt_ref_.instr.type;
 }
 
-void TraceReaderMemtrace::processInst(InstInfo* _info, [[maybe_unused]] instr_t* predecoded_dr) {
-  // Same bytes as predecoded_dr; XED decode below is still required for mem-op/REP/SIMD/x87/cf helpers.
+void TraceReaderMemtrace::processInst(InstInfo* _info) {
   _info->pc = mt_ref_.instr.addr;
   mt_prior_isize_ = mt_ref_.instr.size;
 

@@ -91,6 +91,24 @@ static inline uns cache_index(Cache* cache, Addr addr, Addr* tag, Addr* tag_full
   return cache_index_get_set(cache, addr);
 }
 
+/* The way of set holding tag, or -1 */
+static inline int cache_find_way(Cache* cache, uns set, Addr tag) {
+  if (!cache->way_tag) {
+    for (uns ii = 0; ii < cache->assoc; ii++)
+      if (cache->entries[set][ii].valid && cache->entries[set][ii].tag == tag)
+        return ii;
+    return -1;
+  }
+  const Flag* valid = &cache->way_valid[set * cache->assoc];
+  const Addr* tags = &cache->way_tag[set * cache->assoc];
+  for (uns ii = 0; ii < cache->assoc; ii++)
+    if (tags[ii] == tag && valid[ii]) {
+      ASSERT(0, cache->entries[set][ii].valid && cache->entries[set][ii].tag == tag);
+      return ii;
+    }
+  return -1;
+}
+
 uns ext_cache_index(Cache* cache, Addr addr, Addr* tag, Addr* line_addr) {
   Addr tag_full;
   return cache_index(cache, addr, tag, &tag_full, line_addr);
@@ -148,6 +166,13 @@ void init_cache_impl(Cache* cache, const char* name, uns cache_size, uns assoc, 
 
   /* allocate memory for all the sets (pointers to line arrays)  */
   cache->entries = (Cache_Entry**)malloc(sizeof(Cache_Entry*) * num_sets);
+  if (repl_policy != REPL_IDEAL && repl_policy != REPL_SHADOW_IDEAL && repl_policy != REPL_IDEAL_STORAGE) {
+    cache->way_valid = (Flag*)calloc(num_sets * assoc, sizeof(Flag));
+    cache->way_tag = (Addr*)calloc(num_sets * assoc, sizeof(Addr));
+  } else {
+    cache->way_valid = NULL;
+    cache->way_tag = NULL;
+  }
 
   /* allocate memory for the unsure lists (if necessary) */
   if (cache->repl_policy == REPL_IDEAL)
@@ -251,28 +276,27 @@ void* cache_access_impl(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_alia
     line_data = access_ideal_storage(cache, set, tag, tag_full, addr, tag_aliasing);
 
   else {
-    for (ii = 0; ii < cache->assoc; ii++) {
+    int way = cache_find_way(cache, set, tag);
+    if (way >= 0) {
+      ii = way;
       Cache_Entry* line = &cache->entries[set][ii];
+      /* update replacement state if necessary */
+      ASSERT(0, line->data);
+      DEBUG(0, "Found line in cache '%s' at (set %u, way %u, base 0x%s)\n", cache->name, set, ii,
+            hexstr64s(line->base));
 
-      if (line->valid && line->tag == tag) {
-        /* update replacement state if necessary */
-        ASSERT(0, line->data);
-        DEBUG(0, "Found line in cache '%s' at (set %u, way %u, base 0x%s)\n", cache->name, set, ii,
-              hexstr64s(line->base));
-
-        if (update_repl) {
-          if (line->pref) {
-            line->pref = FALSE;
-          }
-          cache->num_demand_access++;
-          update_repl_policy(cache, line, set, ii, FALSE);
-          DEBUG(0, "(%s, %d) [0x%x, 0x%x]: in access\n\n", cache->name, cache->repl_policy, cache->num_sets,
-                cache->assoc);
+      if (update_repl) {
+        if (line->pref) {
+          line->pref = FALSE;
         }
-
-        *tag_aliasing = line->tag_full != tag_full;
-        line_data = line->data;
+        cache->num_demand_access++;
+        update_repl_policy(cache, line, set, ii, FALSE);
+        DEBUG(0, "(%s, %d) [0x%x, 0x%x]: in access\n\n", cache->name, cache->repl_policy, cache->num_sets,
+              cache->assoc);
       }
+
+      *tag_aliasing = line->tag_full != tag_full;
+      line_data = line->data;
     }
   }
 
@@ -359,6 +383,7 @@ void* cache_insert_replpos(Cache* cache, uns8 proc_id, Addr addr, Addr* line_add
   new_line->proc_id = proc_id;
   new_line->valid = TRUE;
   new_line->tag = tag;
+  cache_line_changed(cache, set, new_line);
   new_line->tag_full = tag_full;
   new_line->base = *line_addr;
   new_line->last_access_time = sim_time;  // FIXME: this fixes valgrind warnings in update_prf_
@@ -470,6 +495,7 @@ void cache_invalidate(Cache* cache, Addr addr, Addr* line_addr) {
       line->tag = 0;
       line->valid = FALSE;
       line->base = 0;
+      cache_line_changed(cache, set, line);
     }
   }
 
@@ -1079,6 +1105,7 @@ void* cache_insert_lru(Cache* cache, uns8 proc_id, Addr addr, Addr* line_addr, A
   new_line->proc_id = proc_id;
   new_line->valid = TRUE;
   new_line->tag = tag;
+  cache_line_changed(cache, set, new_line);
   new_line->tag_full = tag_full;
   new_line->base = *line_addr;
   update_repl_policy(cache, new_line, set, repl_index, TRUE);
@@ -1138,6 +1165,7 @@ void reset_cache(Cache* cache) {
   for (ii = 0; ii < cache->num_sets; ii++) {
     for (jj = 0; jj < cache->assoc; jj++) {
       cache->entries[ii][jj].valid = FALSE;
+      cache_line_changed(cache, ii, &cache->entries[ii][jj]);
     }
   }
 
@@ -1326,6 +1354,7 @@ void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_ad
   else
     *repl_line_addr = 0;
   repl_policy_func_table[policy].action_repl(cache, new_line, proc_id, tag, tag_full, line_addr, repl_line_addr);
+  cache_line_changed(cache, set, new_line);
   repl_policy_func_table[policy].update_insert(cache, proc_id, set, repl_index, NULL);
 
   return new_line->data;
@@ -1349,19 +1378,15 @@ void* cache_access_strategy(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_
 
   DEBUG(0, "%s, %d: Access Strategy\n", cache->name, cache->repl_policy);
 
-  for (ii = 0; ii < cache->assoc; ii++) {
-    Cache_Entry* line = &cache->entries[set][ii];
-
-    if (line->valid && line->tag == tag) {
-      if (update_repl)
-        repl_policy_func_table[policy].update_hit(cache, set, ii, NULL);
-
-      *tag_aliasing = line->tag_full != tag_full;
-      return line->data;
-    }
-  }
-
-  return NULL;
+  int way = cache_find_way(cache, set, tag);
+  if (way < 0)
+    return NULL;
+  ii = way;
+  Cache_Entry* line = &cache->entries[set][ii];
+  if (update_repl)
+    repl_policy_func_table[policy].update_hit(cache, set, ii, NULL);
+  *tag_aliasing = line->tag_full != tag_full;
+  return line->data;
 }
 
 /*

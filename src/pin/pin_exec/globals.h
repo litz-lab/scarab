@@ -40,8 +40,6 @@
 // Global Variables
 extern std::ostream* out;
 
-extern Address_Tracker instrumented_rip_tracker;
-
 const int checkpoints_init_capacity = 512;
 extern CirBuf<ProcState, checkpoints_init_capacity> checkpoints;
 
@@ -72,6 +70,17 @@ extern bool                      buffer_sentinel;
 extern bool                      started;
 
 extern pageTableStruct* page_table;
+// Why the wrong path cannot run the instruction at addr (WPNM_NOT_IN_WPNM: it can); counted per reason.
+Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr);
+void app_image_load(IMG img, void*);
+void app_image_unload(IMG img, void*);
+void clear_blocked_cf();
+extern UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
+// A wrong-path access the app could not make, or a store to a region the right path has not written (it may be
+// PIN's), goes to a scratch page (reads see zeros) instead of faulting.
+ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write);
+bool wrongpath_access_ok(ADDRINT ea, UINT32 size, BOOL write);
+extern UINT64 wrongpath_resteers;
 
 // Excpetion handling
 extern bool              seen_rightpath_exc_mode;
@@ -79,6 +88,16 @@ extern ADDRINT           saved_excp_eip;
 extern ADDRINT           saved_excp_next_eip;
 extern Scarab_To_Pin_Msg saved_cmd;
 extern bool              excp_rewind_msg;
+// Lazy context capture: batches end at control-flow ops, and a redirect captures the live context
+// (the redirected op's post-execution state) instead of every branch saving one.
+extern bool lazy_ctxt;
+extern bool redirect_pending;
+extern Scarab_To_Pin_Msg pending_redirect;
+// scarab asked for ops past an undecided control-flow op: capture its post-execution state before running on
+extern bool capture_pending;
+extern UINT64 capture_uid;
+// the current instruction carries the capture/redirect If/Then (is_capture_site)
+extern bool at_capture_site;
 extern bool              found_syscall;
 extern bool              excp_ff;
 
@@ -94,7 +113,6 @@ extern int64_t  orig_hyper_fast_forward_count;
 extern bool     heartbeat_enabled;
 extern uint32_t max_buffer_size;
 extern uint64_t start_rip;
-extern bool track_at_instr;
 
 extern ADDRINT prior_rep_eip;
 

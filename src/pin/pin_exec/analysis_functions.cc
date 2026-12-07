@@ -67,9 +67,15 @@ static bool ends_trace(const xed_decoded_inst_t* xedd) {
 // system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
 static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
+  static ADDRINT recent[4096];  // a direct-mapped front of runnable: every taken wrong-path branch checks its target
   addr = ADDR_MASK(addr);
-  if (runnable.count(addr))
+  ADDRINT& slot = recent[(addr ^ addr >> 12) & 4095];
+  if (slot == addr && addr)
     return WPNM_NOT_IN_WPNM;
+  if (runnable.count(addr)) {
+    slot = addr;
+    return WPNM_NOT_IN_WPNM;
+  }
   Wrongpath_Nop_Mode_Reason reason = WPNM_NOT_IN_WPNM;
   pageTableEntryStruct* entry;
   UINT8 bytes[XED_MAX_INSTRUCTION_BYTES];

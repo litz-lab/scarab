@@ -179,27 +179,26 @@ ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write) {
   return (ADDRINT)(write ? sink : zeros) + (ea & 4095);
 }
 
-#define ENABLE_HYPER_FF_HEARTBEAT
-void PIN_FAST_ANALYSIS_CALL docount(UINT32 c) {
-  int64_t temp = hyper_fast_forward_count - c;
-  // Saturating subtract: temp &= -(temp <= hyper_fast_forward_count);
-  hyper_fast_forward_count = temp;
+// docount_event runs when hyper_fast_forward_count drops to this: the next heartbeat or the end
+static int64_t hyper_ff_event = INT64_MAX;
 
-#ifdef ENABLE_HYPER_FF_HEARTBEAT
-  total_ff_count += c;
-  if(!(total_ff_count & 0x7FFFFFF0)) {
-    *out << "Hyper FF Heartbeat: inst_count=" << total_ff_count << " ("
-         << setprecision(2)
-         << (100.0 *
-             (orig_hyper_fast_forward_count - hyper_fast_forward_count)) /
-              orig_hyper_fast_forward_count
-         << "%)" << endl;
+ADDRINT PIN_FAST_ANALYSIS_CALL docount(UINT32 c) {
+  return (hyper_fast_forward_count -= c) <= hyper_ff_event;
+}
+
+void docount_event() {
+  if (!hyper_ff)
+    return;
+  total_ff_count = orig_hyper_fast_forward_count - hyper_fast_forward_delta - hyper_fast_forward_count;
+  if (hyper_fast_forward_count > 0) {
+    if (hyper_ff_event != INT64_MAX)
+      *out << "Hyper FF Heartbeat: inst_count=" << total_ff_count << " (" << setprecision(2)
+           << (100.0 * (orig_hyper_fast_forward_count - hyper_fast_forward_count)) / orig_hyper_fast_forward_count
+           << "%)" << endl;
+    hyper_ff_event = std::max<int64_t>(hyper_fast_forward_count - (1l << 31), 0);
   }
-#endif
 
-  if(hyper_fast_forward_count <= 0) {
-    if (!hyper_ff)
-      return;
+  if (hyper_fast_forward_count <= 0) {
     hyper_ff = false;
     prior_rep_eip = 0;
     *out << "Exiting Hyper Fast Forward Mode." << endl;
@@ -677,9 +676,8 @@ void handle_scarab_marker(ADDRINT op) {
   }
 }
 
-void PIN_FAST_ANALYSIS_CALL docount_rep(ADDRINT iaddr) {
-  if (iaddr != prior_rep_eip) {
-    docount(1);
-    prior_rep_eip = iaddr;
-  }
+ADDRINT PIN_FAST_ANALYSIS_CALL docount_rep(ADDRINT iaddr) {  // a REP counts once, not per iteration
+  const UINT32 first = iaddr != prior_rep_eip;
+  prior_rep_eip = iaddr;
+  return docount(first);
 }

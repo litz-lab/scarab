@@ -24,7 +24,8 @@
 
 #include "globals.h"
 
-void PIN_FAST_ANALYSIS_CALL docount(UINT32 c);
+ADDRINT PIN_FAST_ANALYSIS_CALL docount(UINT32 c);
+void docount_event();
 
 void process_syscall(ADDRINT ip, ADDRINT num, ADDRINT arg0, ADDRINT arg1,
                      ADDRINT arg2, ADDRINT arg3, ADDRINT arg4, ADDRINT arg5,
@@ -70,6 +71,6 @@ void check_nonret_control_mem_target(BOOL taken, ADDRINT addr, UINT32 ld_size);
 
 void handle_scarab_marker(ADDRINT op);
 
-void PIN_FAST_ANALYSIS_CALL docount_rep(ADDRINT iaddr);
+ADDRINT PIN_FAST_ANALYSIS_CALL docount_rep(ADDRINT iaddr);
 
 #endif  // PIN_EXEC_ANALYSIS_FUNCTIONS_H__

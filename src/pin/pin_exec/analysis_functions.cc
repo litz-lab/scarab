@@ -121,6 +121,9 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
 }
 
 static CONTEXT blocked_cf_ctxt;
+static ADDRINT dbg_bcf_target, dbg_bcf_pc;
+static UINT64 dbg_bcf_uid;
+static int dbg_bcf_reason;
 static bool blocked_cf_pending;
 static INT32 blocked_cf_sp_delta;
 static ADDRINT blocked_cf_push;
@@ -133,11 +136,15 @@ ADDRINT blocked_cf(ADDRINT target, BOOL target_in_mem, BOOL taken) {
     return 0;
   if (target_in_mem && PIN_SafeCopy(&target, (void*)target, sizeof(target)) != sizeof(target))
     target = 0;
-  return wrongpath_reason(target) != WPNM_NOT_IN_WPNM;
+  dbg_bcf_target = target;
+  dbg_bcf_uid = uid_ctr;
+  dbg_bcf_reason = wrongpath_reason(target);
+  return dbg_bcf_reason != WPNM_NOT_IN_WPNM;
 }
 
 void capture_blocked_cf(const CONTEXT* ctxt, ADDRINT sp_delta, ADDRINT push) {
   PIN_SaveContext(ctxt, &blocked_cf_ctxt);
+  PIN_GetContextRegval(ctxt, REG_INST_PTR, (UINT8*)&dbg_bcf_pc);
   blocked_cf_pending = true;
   blocked_cf_sp_delta = (INT32)sp_delta;
   blocked_cf_push = push;
@@ -352,6 +359,12 @@ void finish_before_ins_all(bool from_syscall) {
   wrongpath_store_resteered = false;
   if (blocked_cf_pending) {
     blocked_cf_pending = false;
+    if (!on_wrongpath_nop_mode)
+      *out << "DBG_BCF pc=" << hex << dbg_bcf_pc << " target=" << dbg_bcf_target << dec << " reason=" << dbg_bcf_reason
+           << " now_reason=" << wrongpath_reason(dbg_bcf_target) << " uid_at_capture=" << dbg_bcf_uid
+           << " uid_ctr=" << uid_ctr << " on_wrongpath=" << on_wrongpath << " ffc=" << fast_forward_count
+           << " last_inst=" << hex << pin_decoder_get_latest_inst()->st.instruction_addr << dec
+           << " last_cf=" << (int)pin_decoder_get_latest_inst()->st.cf_type << endl;
     ASSERTM(0, on_wrongpath_nop_mode, "Blocked branch at uid %" PRIu64 " did not enter WPNM\n", uid_ctr - 1);
     ProcState& tail = checkpoints.get_tail();
     PIN_SaveContext(&blocked_cf_ctxt, tail.ctxt_buf());

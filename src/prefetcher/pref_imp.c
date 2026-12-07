@@ -130,7 +130,7 @@ typedef struct {
   Addr base;
   uns level2_lines;  // level 2: lines left to prefetch at idx_val, an address made from the prefetched line idx_va
   Imp_Entry* next;   // pattern of the next level (NULL: none)
-} Imp_Pending;  // idx_va == 0: empty
+} Imp_Pending;       // idx_va == 0: empty
 
 /* Prefetch Table, fully associative with LRU (paper: 16 entries); NULL when IMP is off.
  * Levels: entry ii + k * PREF_IMP_PT_ENTRIES holds the pattern of level k + 1 of entry ii. Its

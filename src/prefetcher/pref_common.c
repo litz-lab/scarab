@@ -299,6 +299,17 @@ void pref_dl0_hit(Addr line_addr, Addr load_PC) {
   }
 }
 
+void pref_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit, uns64 ld_val) {
+  if (!PREF_FRAMEWORK_ON)
+    return;
+  for (int ii = 0; ii < pref_table_size; ii++) {
+    if (pref_table[ii].hwp_info->enabled && pref_table[ii].dl0_access_func &&
+        pref_hwp_instance_enabled(&pref_table[ii], PREF_TRAIN_LEVEL_DCACHE)) {
+      pref_table[ii].dl0_access_func(proc_id, va, size, load_PC, hit, ld_val);
+    }
+  }
+}
+
 void pref_dl0_pref_hit(uns8 proc_id, Addr line_addr, Addr load_PC, uns8 prefetcher_id) {
   int ii;
   if (!PREF_FRAMEWORK_ON)

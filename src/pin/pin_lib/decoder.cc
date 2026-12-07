@@ -48,9 +48,6 @@ KNOB<BOOL> Knob_debug(KNOB_MODE_WRITEONCE, "pintool", "debug", "0",
 KNOB<BOOL> Knob_translate_x87_regs(
   KNOB_MODE_WRITEONCE, "pintool", "translate_x87_regs", "1",
   "translate Pin's relative x87 regs to Scarab's absolute regs");
-KNOB<UINT32> Knob_pref_imp_dist(
-    KNOB_MODE_WRITEONCE, "pintool", "pref_imp_dist", "16",
-    "IMP prefetcher: send the value this many elements past each load (must match scarab's --pref_imp_dist)");
 
 // the most recently filled instruction
 static ctype_pin_inst* filled_inst_info;
@@ -311,8 +308,6 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
     for(uint ld = 0; ld < num_lds; ld++) {
       filled_inst_info->ld_vaddr[ld] = glb_ld_vaddrs[ld];
       filled_inst_info->ld_data[ld] = glb_ld_data[ld];
-      filled_inst_info->ld_ahead_data[ld] = read_ld_data(
-          glb_ld_vaddrs[ld] + Knob_pref_imp_dist.Value() * filled_inst_info->st.ld_size, filled_inst_info->st.ld_size);
     }
 
     uint num_sts = glb_st_vaddrs.size();
@@ -389,6 +384,11 @@ static uint64_t read_ld_data(ADDRINT addr, UINT32 size) {
   if (size && size <= 8)
     PIN_SafeCopy(&val, (const void*)addr, size);
   return val;
+}
+
+// IMP (scarab_in_pin): scarab reads application memory, B[i + dist] and level-2 pointers
+extern "C" uint64_t imp_read_mem(uint64_t va, uint32_t size) {
+  return read_ld_data(va, size);
 }
 
 void get_ld_ea(ADDRINT addr, UINT32 size) {

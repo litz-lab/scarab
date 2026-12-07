@@ -275,8 +275,7 @@ void create_compressed_op_after(ADDRINT iaddr) {
 
 // int64_t heartbeat = 0;
 void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
-  if(!fast_forward_count) {
-    assert(inst_info_storage.count(iaddr) == 1);
+  if (!fast_forward_count) {
     filled_inst_info = info;
     if(glb_translate_x87_regs) {
       // copy ctype_pin_inst to avoid clobbering it

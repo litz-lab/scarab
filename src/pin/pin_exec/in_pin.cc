@@ -43,6 +43,7 @@
 #include "../pin_lib/pin_scarab_common_lib.h"
 
 extern "C" int scarab_main(int argc, char* argv[], char* envp[]);
+extern "C" struct DecodedInst* decode_cache_static(unsigned proc_id, const ctype_pin_inst_static* st);
 extern "C" const char* scarab_params_file;  // param_parser.c
 
 KNOB<std::string> KnobScarabArgs(KNOB_MODE_WRITEONCE, "pintool", "scarab_args", "",
@@ -151,6 +152,11 @@ void to_pin(const std::vector<char>& m) {
 void send_ops() {
   ASSERTX(op_ring.head == op_ring.published);  // scarab asked for ops having consumed all
   op_ring.published = op_ring.tail;
+}
+
+// scarab initializes before its first command, which PIN waits for once it started scarab
+DecodedInst* decoded(const ctype_pin_inst_static* st) {
+  return scarab_started ? decode_cache_static(0, st) : nullptr;
 }
 
 void receive_ops() {

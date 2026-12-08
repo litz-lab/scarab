@@ -35,8 +35,7 @@ CONTEXT last_ctxt;
 ADDRINT next_eip;
 
 Client*                   scarab;
-ScarabOpBuffer_type       scarab_op_buffer;
-compressed_op             op_mailbox;
+Pin_Op_Buffer scarab_op_buffer;
 bool                      op_mailbox_full           = false;
 bool                      pending_fetch_op          = false;
 bool                      pending_syscall           = false;

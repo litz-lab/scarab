@@ -87,7 +87,6 @@ namespace {
 const size_t SCARAB_STACK_SIZE = 256ul << 20;
 
 std::deque<std::vector<char>> q_to_pin;  // scarab's commands
-std::deque<ScarabOpBuffer_type> q_ops;
 void* pin_sp;
 void* scarab_sp;
 bool scarab_started, scarab_done;
@@ -142,21 +141,21 @@ std::vector<char> pop(std::deque<std::vector<char>>& q) {
 }
 }  // namespace
 
+Op_Ring op_ring;
+
 namespace in_pin {
 void to_pin(const std::vector<char>& m) {
   q_to_pin.push_back(m);
 }
 
-void send_ops(ScarabOpBuffer_type& ops) {
-  q_ops.emplace_back();
-  q_ops.back().swap(ops);
+void send_ops() {
+  ASSERTX(op_ring.head == op_ring.published);  // scarab asked for ops having consumed all
+  op_ring.published = op_ring.tail;
 }
 
-void receive_ops(ScarabOpBuffer_type& ops) {
-  while (q_ops.empty())
+void receive_ops() {
+  while (op_ring.head == op_ring.published)
     in_pin_switch(&scarab_sp, pin_sp);
-  ops.swap(q_ops.front());
-  q_ops.pop_front();
 }
 
 std::vector<char> from_scarab() {

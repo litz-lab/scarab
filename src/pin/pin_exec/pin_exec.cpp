@@ -552,7 +552,7 @@ void insert_wrongpath_mem_resteer(const INS& ins) {
     const REG r = wrongpath_ea_regs[n++];
     INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(pass_ea), IARG_MEMORYOP_EA, i, IARG_RETURN_REGS, r, IARG_END);
     INS_InsertIfCall(ins, IPOINT_BEFORE, AFUNPTR(is_on_wrongpath), IARG_END);
-    INS_InsertThenCall(ins, IPOINT_BEFORE, AFUNPTR(wrongpath_mem_ea), IARG_MEMORYOP_EA, i, IARG_UINT32, size, IARG_BOOL,
+    INS_InsertThenCall(ins, IPOINT_BEFORE, AFUNPTR(wrongpath_mem_ea), IARG_REG_VALUE, r, IARG_UINT32, size, IARG_BOOL,
                        INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS, r, IARG_END);
     INS_RewriteMemoryOperand(ins, i, r);
   }

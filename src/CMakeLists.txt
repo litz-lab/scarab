@@ -24,7 +24,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(flags_lz4 "-DHAS_LZ4")
 
 if(SCARAB_IN_PIN)
-  add_compile_options(-fPIC -DSCARAB_IN_PIN)
+  # Scarab runs inside the PIN tool here, so build it like other tool code: 
+  # the Pin kit's makefile.unix.config adds -fno-stack-protector to every tool object
+  add_compile_options(-fPIC -DSCARAB_IN_PIN -fno-stack-protector)
   # PIN's runtime has no system include path; boost is header-only, so expose just its directory
   find_path(SCARAB_BOOST_INCLUDE boost/version.hpp PATHS /usr/include /usr/local/include NO_DEFAULT_PATH REQUIRED)
   file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/in_pin_include)

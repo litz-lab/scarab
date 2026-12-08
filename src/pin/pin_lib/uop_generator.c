@@ -333,25 +333,31 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
 
   /* execute op: a register value comes from the matching architectural operand; a load's
      destination gets the loaded data instead (captured at IPOINT_BEFORE) */
+  uns k = 0;
   for (ii = 0; ii < so->num_src_regs; ii++) {
-    op->src_val[ii] = 0;
+    if (!reg_is_gpr(so->srcs[ii].id))
+      continue;
+    op->src_val[k] = 0;
     for (uns j = 0; j < pi->st.num_src_regs; j++) {
       if (pi->st.src_regs[j] == so->srcs[ii].id) {
-        op->src_val[ii] = pi->srcs[j].val;
+        op->src_val[k] = pi->srcs[j].val;
         break;
       }
     }
+    k++;
   }
-  for (ii = 0; ii < so->num_dest_regs; ii++) {
-    op->dst_val[ii] = 0;
-    if (so->mem_type == MEM_LD)
+  k = 0;
+  for (ii = 0; ii < so->num_dest_regs && so->mem_type != MEM_LD; ii++) {
+    if (!reg_is_gpr(so->dests[ii].id))
       continue;
+    op->dst_val[k] = 0;
     for (uns j = 0; j < pi->st.num_dst_regs; j++) {
       if (pi->st.dst_regs[j] == so->dests[ii].id) {
-        op->dst_val[ii] = pi->dests[j].val;
+        op->dst_val[k] = pi->dests[j].val;
         break;
       }
     }
+    k++;
   }
 
   Addr target = 0;
@@ -374,8 +380,7 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
     ASSERT(proc_id, so->load_seq_num < pi->st.num_ld);
     va = pi->ld_vaddr[so->load_seq_num];
     mem_size = so->mem_size;
-    for (ii = 0; ii < so->num_dest_regs; ii++)
-      op->dst_val[ii] = pi->ld_data[so->load_seq_num];
+    op->dst_val[0] = pi->ld_data[so->load_seq_num];
     DEBUG(proc_id,
           "Generating a load: inst @%llx opcode: %s num_ld: %i "
           "num_st: %u va: 0x%s load size: %u\n",
@@ -743,6 +748,12 @@ static void fill_uops(uns8 proc_id, ctype_pin_inst* pi, Uop_Variant* v) {
                                                      pi->st.inst_binary_msb, ii, v->mem_shape, v->cf_type, &so_new);
     *so = uops[ii];
     so->num_uop = num_uop;
+    uns gpr_srcs = 0, gpr_dsts = 0;
+    for (uns jj = 0; jj < so->num_src_regs; jj++)
+      gpr_srcs += reg_is_gpr(so->srcs[jj].id);
+    for (uns jj = 0; jj < so->num_dest_regs; jj++)
+      gpr_dsts += reg_is_gpr(so->dests[jj].id);
+    ASSERT(proc_id, gpr_srcs <= MAX_UOP_GPR_SRCS && gpr_dsts <= MAX_UOP_GPR_DSTS);
     v->uops[ii] = so;
   }
   v->num_uop = num_uop;

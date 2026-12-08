@@ -1020,7 +1020,7 @@ const DecodedInst* TraceReaderMemtrace::priorDecoded(const InstInfo* _prior) {
 DecodedInst* TraceReaderMemtrace::lookupDecoded(instr_t* dr_isa) {
   const uint64_t pc = mt_ref_.instr.addr;
   if (!mt_ref_.instr.encoding_is_new)
-    return decode_cache_find(proc_id_, pc);
+    return decode_cache_find_after(proc_id_, last_decoded_, pc);
   uint64_t lsb = 0, msb = 0;  // first and last 8 bytes, as fill_in_basic_info stores them
   if (dr_isa) {
     drIsaKeyBytes(dr_isa, &lsb, &msb);
@@ -1053,6 +1053,7 @@ void TraceReaderMemtrace::processDrIsaInst(InstInfo* _info, bool has_another_mem
 
   mt_mem_ops_ = decoded->num_mem_ops;
   mt_prior_isize_ = mt_ref_.instr.size;
+  last_decoded_ = decoded;
   _info->is_dr_ins = true;
   _info->static_info = &decoded->inst;
   _info->pid = mt_ref_.instr.pid;
@@ -1150,6 +1151,7 @@ void TraceReaderMemtrace::processInst(InstInfo* _info) {
   }
 
   mt_mem_ops_ = decoded->num_mem_ops;
+  last_decoded_ = decoded;
 
   _info->is_dr_ins = false;
   _info->static_info = &decoded->inst;

@@ -60,6 +60,25 @@ struct PcEntry {
 };
 static std::unordered_map<uint64_t, PcEntry> pcs[MAX_NUM_PROCS];
 
+// pc's entry, from prev's successor links if pc followed prev before; links pc after prev otherwise
+static PcEntry* pc_entry_after(uns proc_id, DecodedInst* prev, uint64_t pc) {
+  if (prev)
+    for (const auto& s : prev->succ)
+      if (s.entry && s.pc == pc)
+        return s.entry;
+  auto it = pcs[proc_id].find(pc);
+  if (it == pcs[proc_id].end())
+    return nullptr;
+  if (prev)
+    prev->succ[pc == prev->trace_pc + prev->inst.size ? 0 : 1] = {pc, &it->second};
+  return &it->second;
+}
+
+DecodedInst* decode_cache_find_after(uns proc_id, DecodedInst* prev, uint64_t pc) {
+  const PcEntry* e = pc_entry_after(proc_id, prev, pc);
+  return e ? e->current : nullptr;
+}
+
 DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
   auto it = pcs[proc_id].find(pc);
   return it == pcs[proc_id].end() ? nullptr : it->second.current;
@@ -87,11 +106,11 @@ DecodedInst* decode_cache_current(const DecodedInst* decoded) {
   return decoded->pc_entry->current;
 }
 
-DecodedInst* decode_cache_find_fetched(uns proc_id, uint64_t pc, uint64_t inst_uid) {
-  auto it = pcs[proc_id].find(pc);
-  if (it == pcs[proc_id].end())
+DecodedInst* decode_cache_find_fetched(uns proc_id, DecodedInst* prev, uint64_t pc, uint64_t inst_uid) {
+  const PcEntry* ep = pc_entry_after(proc_id, prev, pc);
+  if (!ep)
     return nullptr;
-  const PcEntry& e = it->second;
+  const PcEntry& e = *ep;
   return e.current && e.fetched == e.current && e.fetched_uid <= inst_uid ? e.current : nullptr;
 }
 
@@ -114,6 +133,7 @@ DecodedInst* decode_cache_insert(uns proc_id, uint64_t pc, const DecodedInst& de
   DecodedInst* d = &inserted.first->second;
   d->inst.instruction_addr = convert_to_cmp_addr(proc_id, pc);
   d->pc_entry = &pcs[proc_id][pc];  // unordered_map nodes never move
+  d->trace_pc = pc;
   decode_cache_make_current(proc_id, pc, d);
   return d;
 }

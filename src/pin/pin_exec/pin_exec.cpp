@@ -28,6 +28,7 @@
 #include <sys/mman.h>
 #include <syscall.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #undef UNUSED
@@ -558,7 +559,17 @@ void insert_wrongpath_mem_resteer(const INS& ins) {
   }
 }
 
+uint64_t rc_ins, rc_traces;  // DBG recompile counters (simulation phase)
+std::unordered_set<ADDRINT> rc_pcs;
+}  // namespace
+void print_recomp(const char* when) {
+  fprintf(stderr, "RECOMP %s ins %lu unique %zu traces %lu\n", when, rc_ins, rc_pcs.size(), rc_traces);
+}
+namespace {
+
 void instrumentation_func_per_trace(TRACE trace, void* v) {
+  if (started && !hyper_ff)
+    rc_traces++;
 #ifdef DEBUG_PRINT
   stringstream instructions_ss;
 
@@ -599,6 +610,8 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
                    IARG_END);
   } else {
     if (!hyper_ff) {
+      rc_ins++;
+      rc_pcs.insert(INS_Address(ins));
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Instrument from Instruction() eip=%" PRIx64 "\n",
                 (uint64_t)INS_Address(ins));

@@ -87,6 +87,7 @@ in_pin_switch:
   .size in_pin_switch, .-in_pin_switch
 )");
 
+void print_recomp(const char* when);
 namespace {
 void print_rusage(const char* when) {  // measurement only: /proc (PIN's CRT has no getrusage)
   char buf[4096];
@@ -143,6 +144,7 @@ void scarab_entry() {
 
 void start_scarab() {
   print_rusage("sim_start");
+  print_recomp("sim_start");
   char* stack = (char*)mmap(nullptr, SCARAB_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   ASSERTX(stack != MAP_FAILED);
   ASSERTX(mprotect(stack, 4096, PROT_NONE) == 0);  // guard page: an overflow faults
@@ -192,6 +194,7 @@ std::vector<char> from_scarab() {
     in_pin_switch(&pin_sp, scarab_sp);
     if (scarab_done) {
       print_rusage("sim_end");
+      print_recomp("sim_end");
       PIN_ExitApplication(scarab_rc);
     }
   }

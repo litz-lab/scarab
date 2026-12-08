@@ -674,6 +674,8 @@ void Decoupled_FE::update() {
       }
     }
     STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT + is_off_path_state());
+    if (current_ft_to_push->get_end_reason() == FT_REP_LIMIT)
+      STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT_REP_LIMIT + is_off_path_state());
     check_consecutivity_and_push_to_ftq();
     cfs_taken_this_cycle += (current_ft_to_push->get_end_reason() == FT_TAKEN_BRANCH) ||
                             (current_ft_to_push->get_end_reason() == FT_BAR_FETCH);

@@ -153,6 +153,7 @@ struct FT {
   uint64_t op_pos = 0;
   FT_Info ft_info = {};
   bool is_prebuilt = false;
+  uns rep_iters = 0;  // iterations of the REP the last added instruction belongs to (1 if not a repeat)
   std::vector<Op*> ops = {};
   Dynamic_Inst* building_dyn_inst = nullptr;  // macro instance currently being grouped in add_op
   FT* pool_next = nullptr;                    // pool free-list link (valid only while recycled)

@@ -560,16 +560,23 @@ void insert_wrongpath_mem_resteer(const INS& ins) {
 }
 
 uint64_t rc_ins, rc_traces;  // DBG recompile counters (simulation phase)
-std::unordered_set<ADDRINT> rc_pcs;
+std::unordered_set<ADDRINT> rc_pcs, rc_heads;
+uint64_t rc_head_ins, rc_mid_entries;
 }  // namespace
 void print_recomp(const char* when) {
-  fprintf(stderr, "RECOMP %s ins %lu unique %zu traces %lu\n", when, rc_ins, rc_pcs.size(), rc_traces);
+  fprintf(stderr, "RECOMP %s ins %lu unique %zu traces %lu heads %zu repeat_head_ins %lu mid_entries %lu\n", when, rc_ins,
+          rc_pcs.size(), rc_traces, rc_heads.size(), rc_head_ins, rc_mid_entries);
 }
 namespace {
 
 void instrumentation_func_per_trace(TRACE trace, void* v) {
-  if (started && !hyper_ff)
+  if (started && !hyper_ff) {
     rc_traces++;
+    if (!rc_heads.insert(TRACE_Address(trace)).second)  // same head again: a flush or re-JIT
+      rc_head_ins += TRACE_NumIns(trace);
+    else if (rc_pcs.count(TRACE_Address(trace)))  // a new head inside code already instrumented
+      rc_mid_entries++;
+  }
 #ifdef DEBUG_PRINT
   stringstream instructions_ss;
 

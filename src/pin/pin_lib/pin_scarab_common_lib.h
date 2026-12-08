@@ -58,10 +58,20 @@ struct Scarab_To_Pin_Msg {
 
 typedef std::deque<compressed_op> ScarabOpBuffer_type;
 #ifdef SCARAB_IN_PIN
-// Scarab linked into the PIN tool: op batches change hands by swapping deques, without serialization.
+// Scarab linked into the PIN tool: both use one ring of ops, so no op is copied or allocated between them.
+// Scarab consumes [head, published), PIN fills its next batch in [published, tail) and stages the op waiting
+// for its next address at tail. Scarab asks for ops only once it consumed all, and holds the op at head until
+// the op's last uop is fetched.
+struct Op_Ring {
+  static const uint64_t SIZE = 256;  // power of two
+  compressed_op slots[SIZE];
+  uint64_t head, published, tail;
+  compressed_op& at(uint64_t i) { return slots[i & (SIZE - 1)]; }
+};
+extern Op_Ring op_ring;
 namespace in_pin {
-void send_ops(ScarabOpBuffer_type& ops);     // PIN side; leaves ops empty
-void receive_ops(ScarabOpBuffer_type& ops);  // scarab side; ops must be empty
+void send_ops();     // PIN side: publishes [published, tail)
+void receive_ops();  // scarab side: waits until PIN published ops
 }  // namespace in_pin
 #endif
 

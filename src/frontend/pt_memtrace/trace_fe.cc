@@ -244,6 +244,8 @@ void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr)
   // a redirect within the wrong path (its ops have no inst_uid) keeps where it diverged
   if (!off_path_mode[proc_id][bp_id])
     off_path_uid[proc_id][bp_id] = inst_uid;
+  else  // next_offpath_pi is about to change: uop_generator must not be in the middle of it
+    ASSERT(proc_id, uop_generator_get_eom(proc_id));
   off_path_mode[proc_id][bp_id] = true;
   off_path_addr[proc_id][bp_id] = fetch_addr;
   off_path_generate_inst(proc_id, off_path_uid[proc_id][bp_id], &off_path_addr[proc_id][bp_id],
@@ -257,16 +259,16 @@ void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid) {
   dummy_op.bp_pred_l0 = {};
   dummy_op.bp_pred_main = {};
   dummy_op.btb_pred = {};
+  // Finish decoding of the current off-path inst before switching to on-path (uop_generator reads its pi)
+  while (!uop_generator_get_eom(proc_id)) {
+    uop_generator_get_uop(proc_id, &dummy_op, &next_offpath_pi[proc_id][bp_id]);
+  }
   if (bp_id) {
     off_path_addr[proc_id][bp_id] = 0;
     next_offpath_pi[proc_id][bp_id] = {};
   } else
     ASSERT(proc_id, off_path_mode[proc_id][bp_id]);
   off_path_mode[proc_id][bp_id] = false;
-  // Finish decoding of the current off-path inst before switching to on-path
-  while (!uop_generator_get_eom(proc_id)) {
-    uop_generator_get_uop(proc_id, &dummy_op, &next_offpath_pi[proc_id][bp_id]);
-  }
   DEBUG(proc_id, "Recover CF:%lx ", next_onpath_pi[proc_id].st.instruction_addr);
 }
 

@@ -89,12 +89,16 @@ struct Op_Info_struct {
   Addr target;  // decoded target of branch, set by oracle; ADDR_INVALID if unknown (see op_oracle_known)
   Flag dir;     // true direction of branch, set by oracle; DIR_INVALID if unknown
   Flag dcmiss;  // dcache miss has occurred
+};
 
+// The engine's view of the op: only these flags (Op::engine_info)
+typedef struct Op_Engine_Info_struct {
+  Flag dcmiss;              // dcache miss has occurred
   Flag l1_miss;             // is this op an L1 data miss?
   Flag l1_miss_satisfied;   // l1 miss caused by this op is already satisfied
   Flag dep_on_l1_miss;      // op is waiting for an l1_miss to be satisfied
   Flag was_dep_on_l1_miss;  // op was waiting for an l1_miss to be satisfied, but not any more
-};
+} Op_Engine_Info;
 
 /**************************************************************************************/
 

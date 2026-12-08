@@ -128,11 +128,14 @@ static ADDRINT blocked_cf_push;
 // A wrong-path branch to code that cannot run enters WPNM unexecuted; keep its context so that a redirect
 // to a runnable target can still resume after it (redirect_to_inst). The test runs first so that PIN builds
 // the context only for such a branch.
+ADDRINT dbg_blk_ea, dbg_blk_target, dbg_chk_ea, dbg_chk_target, dbg_chk_wp, dbg_chk_taken;
 ADDRINT blocked_cf(ADDRINT target, BOOL target_in_mem, BOOL taken) {
   if (!on_wrongpath || fast_forward_count || !taken)
     return 0;
+  dbg_blk_ea = target;
   if (target_in_mem && PIN_SafeCopy(&target, (void*)target, sizeof(target)) != sizeof(target))
     target = 0;
+  dbg_blk_target = target;
   return wrongpath_reason(target) != WPNM_NOT_IN_WPNM;
 }
 
@@ -352,7 +355,10 @@ void finish_before_ins_all(bool from_syscall) {
   wrongpath_store_resteered = false;
   if (blocked_cf_pending) {
     blocked_cf_pending = false;
-    ASSERTM(0, on_wrongpath_nop_mode, "Blocked branch at uid %" PRIu64 " did not enter WPNM\n", uid_ctr - 1);
+    ASSERTM(0, on_wrongpath_nop_mode,
+            "Blocked branch at uid %" PRIu64 " did not enter WPNM: blk ea %lx target %lx | chk ea %lx target %lx wp %lu taken %lu reason %d\n",
+            uid_ctr - 1, dbg_blk_ea, dbg_blk_target, dbg_chk_ea, dbg_chk_target, dbg_chk_wp, dbg_chk_taken,
+            (int)wrongpath_reason(dbg_blk_target));
     ProcState& tail = checkpoints.get_tail();
     PIN_SaveContext(&blocked_cf_ctxt, tail.ctxt_buf());
     tail.ctxt_kind = CTXT_PRE;
@@ -595,6 +601,7 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
 #ifndef ASSUME_PERFECT
     ADDRINT target_addr = 0;  // stays 0 (unmapped) if the stack is unreadable
     PIN_SafeCopy(&target_addr, (void*)read_addr, read_size);
+    dbg_chk_ea = read_addr; dbg_chk_target = target_addr; dbg_chk_wp = on_wrongpath; dbg_chk_taken = 1;
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Ret Control targetaddr=%" PRIx64 "\n", (uint64_t)target_addr);
 
@@ -621,6 +628,7 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
 
 void check_nonret_control_ins(BOOL taken, ADDRINT target_addr) {
   target_addr = ADDR_MASK(target_addr);
+  dbg_chk_ea = 0; dbg_chk_target = target_addr; dbg_chk_wp = on_wrongpath; dbg_chk_taken = taken;
   if(!fast_forward_count) {
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Non Ret Control targetaddr=%" PRIx64 "\n",

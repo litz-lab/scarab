@@ -104,17 +104,18 @@ void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_a
     (*off_path_addr) += DUMMY_NOP_SIZE;
     return;
   }
-  init_ctype_pin_inst(inst);
   inst->st = d->inst;
+  clear_ctype_pin_inst_dynamic(inst);
+  inst->fetched_instruction = 1;
   inst->decoded = d;
   inst->st.instruction_addr = pc;
   // unconditional direct branches are always taken; everything else falls through
   const bool jumps = (d->inst.cf_type == CF_BR || d->inst.cf_type == CF_CALL) && d->inst.branch_target;
   inst->actually_taken = jumps;
   inst->instruction_next_addr = jumps ? d->inst.branch_target : pc + d->inst.size;
-  for (uns i = 0; i < MAX_LD_NUM; i++)
+  for (uns i = 0; i < d->inst.num_ld; i++)
     inst->ld_vaddr[i] = WRONG_PATH_POISON_VA;
-  for (uns i = 0; i < MAX_ST_NUM; i++)
+  for (uns i = 0; i < d->inst.num_st; i++)
     inst->st_vaddr[i] = WRONG_PATH_POISON_VA;
   (*off_path_addr) += d->inst.size;
   DEBUG(proc_id, "Generate off-path inst:%lx inst_size:%i ", pc, d->inst.size);
@@ -241,6 +242,7 @@ void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr)
   // handled entirely Scarab-side via state = INACTIVE, so the previous
   // (fetch_addr == 0) "stop the secondary stream" path is no longer reached.
   ASSERT(proc_id, fetch_addr);
+  ASSERT(proc_id, uop_generator_get_bom(proc_id));  // the current instance is not overwritten mid-instruction
   // a redirect within the wrong path (its ops have no inst_uid) keeps where it diverged
   if (!off_path_mode[proc_id][bp_id])
     off_path_uid[proc_id][bp_id] = inst_uid;
@@ -257,15 +259,16 @@ void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid) {
   dummy_op.bp_pred_l0 = {};
   dummy_op.bp_pred_main = {};
   dummy_op.btb_pred = {};
-  if (bp_id) {
-    off_path_addr[proc_id][bp_id] = 0;
-    next_offpath_pi[proc_id][bp_id] = {};
-  } else
+  if (!bp_id)
     ASSERT(proc_id, off_path_mode[proc_id][bp_id]);
   off_path_mode[proc_id][bp_id] = false;
   // Finish decoding of the current off-path inst before switching to on-path
   while (!uop_generator_get_eom(proc_id)) {
     uop_generator_get_uop(proc_id, &dummy_op, &next_offpath_pi[proc_id][bp_id]);
+  }
+  if (bp_id) {
+    off_path_addr[proc_id][bp_id] = 0;
+    next_offpath_pi[proc_id][bp_id] = {};
   }
   DEBUG(proc_id, "Recover CF:%lx ", next_onpath_pi[proc_id].st.instruction_addr);
 }

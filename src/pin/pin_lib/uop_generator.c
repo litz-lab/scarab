@@ -69,7 +69,7 @@ char dbg_print_buf[1024];
 
 /* The macro being cracked, per core. inst is copied at bom because callers may reuse their buffer
    before the macro's last uop is fetched. */
-static ctype_pin_inst cur_inst[MAX_NUM_PROCS];
+static const ctype_pin_inst* cur_inst[MAX_NUM_PROCS];       // the frontend keeps it until eom
 static const ctype_pin_inst_static* cur_st[MAX_NUM_PROCS];  // becomes op->inst
 static const Uop_Variant* cur_uops[MAX_NUM_PROCS];
 Flag* bom;
@@ -266,7 +266,7 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   if (bom[proc_id]) {
     ASSERT(proc_id, inst != NULL);
     decode_inst(proc_id, inst);
-    cur_inst[proc_id] = *inst;
+    cur_inst[proc_id] = inst;
     num_uops[proc_id] = cur_uops[proc_id]->num_uop;
     num_sending_uop[proc_id] = 0;
     fetched_instruction[proc_id] = inst->fetched_instruction;
@@ -284,7 +284,7 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
           cur_uops[proc_id]->uops[num_uops[proc_id] - 1]->bar_type);
   }
 
-  const ctype_pin_inst* pi = &cur_inst[proc_id];
+  const ctype_pin_inst* pi = cur_inst[proc_id];
   const uns uop_idx = num_sending_uop[proc_id]++;
   Static_Op_Info* so = cur_uops[proc_id]->uops[uop_idx];
   eom[proc_id] = (uop_idx == num_uops[proc_id] - 1);

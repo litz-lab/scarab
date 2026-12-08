@@ -69,9 +69,12 @@ struct Op_Ring {
   compressed_op& at(uint64_t i) { return slots[i & (SIZE - 1)]; }
 };
 extern Op_Ring op_ring;
+struct DecodedInst;
 namespace in_pin {
 void send_ops();     // PIN side: publishes [published, tail)
 void receive_ops();  // scarab side: waits until PIN published ops
+// null until scarab is initialized
+DecodedInst* decoded(const ctype_pin_inst_static* st);
 }  // namespace in_pin
 #endif
 

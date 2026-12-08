@@ -83,15 +83,11 @@ static void op_sources_ensure_capacity(Op* op, uns need) {
   op->src_info_cap = new_cap;
 }
 
+// Empty the sources; their storage stays with the pooled op for its next use.
 void op_sources_free(Op* op) {
   if (!op)
     return;
-  free(op->src_info);
-  op->src_info = NULL;
-  free(op->srcs_not_rdy_words);
-  op->srcs_not_rdy_words = NULL;
-  op->src_info_cap = 0;
-  op->srcs_not_rdy_nwords = 0;
+  memset(op->srcs_not_rdy_words, 0, op->srcs_not_rdy_nwords * sizeof(uns64));
   op->num_srcs = 0;
 }
 

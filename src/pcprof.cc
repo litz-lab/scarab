@@ -392,7 +392,7 @@ extern "C" void pcprof_recovery(Op* op) {
     op->pcprof_misp_dir = FALSE;
     uns8 src = MS_OTHER;
     if (cf == CF_CBR || cf == CF_REP) {
-      if (op->bp_pred_main.pred_orig != op->oracle_info.dir) {
+      if (op->pred->bp_pred_main.pred_orig != op->oracle_info.dir) {
         op->pcprof_misp_dir = TRUE;
         switch (op->pcprof_tage_comp) {
           case 1:  // TAGE_SHORT

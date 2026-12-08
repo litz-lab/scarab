@@ -2673,11 +2673,11 @@ Flag new_mem_req(Mem_Req_Type type, uns8 proc_id, Addr addr, uns size, uns delay
 
       if (data) {
         pref_ul1_hit(proc_id, addr, (op ? op->inst->instruction_addr : 0),
-                     (op ? op->bp_pred_info->pred_global_hist : 0));
+                     (op ? op->pred_global_hist[op->bp_pred_level] : 0));
       } else {
         // TREAT queue hits as misses
         pref_ul1_miss(proc_id, addr, (op ? op->inst->instruction_addr : 0),
-                      (op ? op->bp_pred_info->pred_global_hist : 0));
+                      (op ? op->pred_global_hist[op->bp_pred_level] : 0));
       }
     }
   } else {
@@ -2693,11 +2693,11 @@ Flag new_mem_req(Mem_Req_Type type, uns8 proc_id, Addr addr, uns size, uns delay
 
       if (data) {
         pref_umlc_hit(proc_id, addr, (op ? op->inst->instruction_addr : 0),
-                      (op ? op->bp_pred_info->pred_global_hist : 0));
+                      (op ? op->pred_global_hist[op->bp_pred_level] : 0));
       } else {
         // TREAT queue hits as misses
         pref_umlc_miss(proc_id, addr, (op ? op->inst->instruction_addr : 0),
-                       (op ? op->bp_pred_info->pred_global_hist : 0));
+                       (op ? op->pred_global_hist[op->bp_pred_level] : 0));
       }
     }
   }

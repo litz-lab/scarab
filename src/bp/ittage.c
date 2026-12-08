@@ -567,7 +567,7 @@ void bp_ibtb_ittage_recover(Bp_Data* bp_data, Recovery_Info* info) {
  * update inserts the op with its predicted outcome. */
 
 void bp_ittage_checkpoint(Bp_Data* bp_data, Op* op) {
-  op->recovery_info.ittage_ckpt = bp_data->ittage_hist->st;
+  op->pred->recovery_info.ittage_ckpt = bp_data->ittage_hist->st;
 }
 
 void bp_ittage_spec_update(Bp_Data* bp_data, Op* op, const Bp_Pred_Info* bp_pred_info) {

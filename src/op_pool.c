@@ -77,6 +77,39 @@ static Op* op_pool_free_head;
 
 Op invalid_op;
 
+/* Prediction/recovery state: a pooled instance, cleared on hand-out, for an op that can resteer; every other op
+   points at op_pred_zero, which nothing may write. */
+static Op_Pred_State op_pred_zero;
+static Op_Pred_State* op_pred_free_list = NULL;
+
+void op_pred_attach(Op* op) {
+  if (!op_needs_pred_state(op)) {
+#ifndef NO_DEBUG
+    static const Op_Pred_State all_zero;
+    ASSERTM(op->proc_id, !memcmp(&op_pred_zero, &all_zero, sizeof(all_zero)),
+            "op_pred_zero was written through: an op without prediction state stored into it\n");
+#endif
+    op->pred = &op_pred_zero;
+    return;
+  }
+  Op_Pred_State* st = op_pred_free_list;
+  if (st) {
+    op_pred_free_list = st->free_list_next;
+    memset(st, 0, sizeof(*st));
+  } else {
+    st = (Op_Pred_State*)calloc(1, sizeof(*st));
+  }
+  op->pred = st;
+}
+
+static void op_pred_release(Op* op) {
+  if (op->pred == &op_pred_zero)
+    return;
+  op->pred->free_list_next = op_pred_free_list;
+  op_pred_free_list = op->pred;
+  op->pred = &op_pred_zero;
+}
+
 /**************************************************************************************/
 /* Prototypes */
 
@@ -91,6 +124,7 @@ void init_op_pool() {
   /* set up invalid op (for use as default value various places) */
   op_pool_init_op(&invalid_op);
   invalid_op.op_pool_valid = FALSE;
+  invalid_op.pred = &op_pred_zero;
   invalid_op.op_num = 0;
   invalid_op.unique_num = 0;
 
@@ -222,6 +256,7 @@ void free_op(Op* op) {
   }
 
   op_sources_free(op);
+  op_pred_release(op);
 
   op->op_pool_next = op_pool_free_head;
   op_pool_free_head = op;
@@ -277,6 +312,7 @@ void op_pool_setup_op(uns proc_id, Op* op) {
   op->queue_entry_id = MAX_UNS16;
 
   op->bp_pred_info = NULL;
+  op->pred = &op_pred_zero;  // until op_pred_attach, once the op's uop is known
   op->btb_pred_info = NULL;
 
   for (ii = 0; ii < MAX_SRCS; ++ii) {

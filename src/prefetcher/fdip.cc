@@ -875,9 +875,9 @@ void FDIP::init(uns _proc_id, uns _bp_id, Icache_Stage* _ic) {
 void FDIP::recover() {
   last_line_addr = 0;
   const bool is_early_recovery = bp_l0_enabled() &&
-                                 bp_recovery_info->recovery_op->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
-                                 bp_recovery_info->recovery_op->bp_pred_main.recovery_point != RECOVER_AT_EXEC &&
-                                 bp_recovery_info->recovery_op->bp_pred_main.recovery_point != RECOVER_AT_DECODE;
+                                 bp_recovery_info->recovery_op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
+                                 bp_recovery_info->recovery_op->pred->bp_pred_main.recovery_point != RECOVER_AT_EXEC &&
+                                 bp_recovery_info->recovery_op->pred->bp_pred_main.recovery_point != RECOVER_AT_DECODE;
   DEBUG(proc_id, "[FDIP%u] recover cycle from %llu", bp_id, fdip_stat->last_recover_cycle);
   if (!is_early_recovery) {
     fdip_stat->last_recover_cycle = cycle_count;
@@ -933,7 +933,7 @@ void FDIP::update() {
       DEBUG(proc_id, "[FDIP%u] fdip off path: %d, conf off path: %d\n", bp_id, op->off_path, op->conf_off_path);
       if (!bp_id)
         log_stats_path_conf_per_pref_candidate();
-      emit_new_prefetch = determine_usefulness(line_addr, op, op->bp_pred_info->pred_global_hist);
+      emit_new_prefetch = determine_usefulness(line_addr, op, op->pred_global_hist[op->bp_pred_level]);
 
       Mem_Req_Type mem_type = is_conf_off_path() ? MRT_FDIPPRFOFF : MRT_FDIPPRFON;
       /* A candidate joins the icache's prefetch queue, which matches its tags ICACHE_LATENCY - 1
@@ -949,7 +949,7 @@ void FDIP::update() {
         }
       }
       if (!emit_new_prefetch)  // TODO: whether to insert the candidate for the subsidiary
-        insert_pref_candidate_to_seniority_ftq(line_addr, op->bp_pred_info->pred_global_hist);
+        insert_pref_candidate_to_seniority_ftq(line_addr, op->pred_global_hist[op->bp_pred_level]);
       if (!bp_id && (FDIP_UTILITY_HASH_ENABLE || FDIP_UC_SIZE || FDIP_BLOOM_FILTER))
         INC_STAT_EVENT(proc_id, FDIP_SENIORITY_FTQ_ACCUMULATED, udp->seniority_ftq.size());
       if (emit_new_prefetch)

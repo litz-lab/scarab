@@ -160,6 +160,11 @@ struct Op_struct {
   Flag op_pool_valid;  // is op allocated from the op_pool?
   Op* op_pool_next;    // either next free or next active op
   uns op_pool_id;      // unique identifier for op (doesn't change)
+  // the dependency sources' storage, kept with its capacity across reuses (op_sources_free empties it)
+  Src_Info* src_info; /* grown by map (2 -> 8 -> 128, then x2) */
+  uns src_info_cap;
+  uns64* srcs_not_rdy_words; /* ceil(src_info_cap/64) words; bit i == src i not ready */
+  uns srcs_not_rdy_nwords;
   // }}}
   // NOTE: op_pool_setup_op zeroes everything after this prefix using
   // offsetof(Op, proc_id). Keep proc_id as the first non-pool field.
@@ -179,8 +184,6 @@ struct Op_struct {
   Op_Info oracle_info;          // information about the execution of the op in the oracle
   Op_Info engine_info;          // information about the execution of the op in the engine
   uns num_srcs;                 // number of map dependencies (order matches srcs_not_rdy_words / wake-up)
-  Src_Info* src_info;           /* grown by map (2 -> 8 -> 128, then x2); freed in free_op */
-  uns src_info_cap;
   Bp_Pred_Info bp_pred_l0;       // l0 branch prediction info
   Bp_Pred_Info bp_pred_main;     // main branch prediction info
   Btb_Pred_Info btb_pred;        // btb prediction info
@@ -221,8 +224,6 @@ struct Op_struct {
   // }}}
 
   // {{{ dependency information
-  uns64* srcs_not_rdy_words; /* ceil(src_info_cap/64) words; bit i == src i not ready */
-  uns srcs_not_rdy_nwords;
   Flag wake_up_signaled[NUM_DEP_TYPES];  // set to true once a wake up has been signaled by the op for the given type
   Wake_Up_Entry* wake_up_head;           // list of ops that are dependent on this op, by dependency type
   Wake_Up_Entry* wake_up_tail;           // last entry in each wake up list (for speed)

@@ -33,6 +33,10 @@
 #include <sstream>
 #include <string>
 #include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "pin.H"
@@ -84,6 +88,27 @@ in_pin_switch:
 )");
 
 namespace {
+void print_rusage(const char* when) {  // measurement only: /proc (PIN's CRT has no getrusage)
+  char buf[4096];
+  const char* files[] = {"/proc/self/stat", "/proc/self/status"};
+  for (int i = 0; i < 2; i++) {
+    int fd = open(files[i], O_RDONLY);
+    ssize_t n = fd >= 0 ? read(fd, buf, sizeof(buf) - 1) : 0;
+    if (fd >= 0)
+      close(fd);
+    buf[n > 0 ? n : 0] = 0;
+    if (i == 0) {  // stat: the fields after the comm
+      const char* p = strrchr(buf, ')');
+      fprintf(stderr, "RUSAGE %s stat %s", when, p ? p + 2 : buf);
+    } else {
+      for (char* l = strtok(buf, "\n"); l; l = strtok(nullptr, "\n"))
+        if (!strncmp(l, "voluntary", 9) || !strncmp(l, "nonvoluntary", 12) || !strncmp(l, "VmHWM", 5))
+          fprintf(stderr, "RUSAGE %s %s\n", when, l);
+    }
+  }
+  fflush(stderr);
+}
+
 const size_t SCARAB_STACK_SIZE = 256ul << 20;
 
 std::deque<std::vector<char>> q_to_pin;  // scarab's commands
@@ -117,6 +142,7 @@ void scarab_entry() {
 }
 
 void start_scarab() {
+  print_rusage("sim_start");
   char* stack = (char*)mmap(nullptr, SCARAB_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   ASSERTX(stack != MAP_FAILED);
   ASSERTX(mprotect(stack, 4096, PROT_NONE) == 0);  // guard page: an overflow faults
@@ -164,8 +190,10 @@ std::vector<char> from_scarab() {
     start_scarab();
   while (q_to_pin.empty()) {
     in_pin_switch(&pin_sp, scarab_sp);
-    if (scarab_done)
+    if (scarab_done) {
+      print_rusage("sim_end");
       PIN_ExitApplication(scarab_rc);
+    }
   }
   return pop(q_to_pin);
 }

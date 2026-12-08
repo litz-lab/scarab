@@ -172,6 +172,9 @@ void check_end_of_trace() {
 }
 
 static ctype_pin_inst build;
+DecodedInst* pin_decoder_decoded(const ctype_pin_inst_static* st) {
+  return nullptr;  // a trace carries no pointers
+}
 ctype_pin_inst* pin_decoder_build_slot() {
   return &build;
 }

@@ -47,6 +47,9 @@ ctype_pin_inst* pin_decoder_get_latest_inst();
 // AFTER values (null: not needed).
 ctype_pin_inst* pin_decoder_build_slot();
 ctype_pin_inst* pin_decoder_after_slot(ADDRINT iaddr);
+// The instruction's decode-cache entry, or null if the tool has none (yet).
+struct DecodedInst;
+DecodedInst* pin_decoder_decoded(const ctype_pin_inst_static* st);
 
 // Merged analysis calls: a caller (pin_exec) can fold the decoder's per-instruction work into its own single
 // call. pin_decoder_add_*_args append only the ADDRINT args the instruction needs and return flags; the

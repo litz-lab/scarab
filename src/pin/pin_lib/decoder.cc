@@ -269,7 +269,7 @@ UINT32 pin_decoder_add_prev_dst_args(const INS& ins, ADDRINT prev_addr, IARGLIST
 // fields around them, zeros for the operands without a value, and the translated x87 registers.
 void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
   if(!fast_forward_count) {
-    assert(inst_info_storage.count(iaddr) == 1);
+    assert(info->st.instruction_addr == iaddr);
     ctype_pin_inst* op = pin_decoder_build_slot();
     memcpy(op, info, offsetof(ctype_pin_inst, srcs));
     memcpy(&op->instruction_next_addr, &info->instruction_next_addr,
@@ -290,6 +290,8 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
       // update x87 state
       update_x87_stack_state(glb_opcode);
     }
+    if (!op->decoded)  // resolved once per PC (info is replaced when its bytes change)
+      op->decoded = info->decoded = pin_decoder_decoded(&op->st);
 
     assert(glb_num_lds <= MAX_LD_NUM);
     if (op->st.num_ld != glb_num_lds) {

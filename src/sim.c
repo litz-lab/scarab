@@ -359,11 +359,22 @@ static inline double sim_progress(void) {
 }
 
 /**************************************************************************************/
+/* open_output_stream: open --stdout/--stderr under OUTPUT_DIR with the name as given */
+static FILE* open_output_stream(const char* name) {
+  char path[MAX_STR_LENGTH + 1];
+  if (name[0] == '/')
+    snprintf(path, sizeof(path), "%s", name);
+  else
+    snprintf(path, sizeof(path), "%s/%s", OUTPUT_DIR, name);
+  return fopen(path, "w");
+}
+
+/**************************************************************************************/
 /* init_output_streams: */
 ///////////////////////// FIXME for cmp support: proc_id??
 static void init_output_streams() {
   if (STDERR_FILE) {
-    mystderr = file_tag_fopen(OUTPUT_DIR, STDERR_FILE, "w");
+    mystderr = open_output_stream(STDERR_FILE);
 
     // can't use assert since my* hasn't been set up yet
     if (!mystderr) {
@@ -377,7 +388,7 @@ static void init_output_streams() {
   }
 
   if (STDOUT_FILE) {
-    mystdout = file_tag_fopen(OUTPUT_DIR, STDOUT_FILE, "w");
+    mystdout = open_output_stream(STDOUT_FILE);
 
     // can't use assert since my* hasn't been set up yet
     if (!mystdout) {

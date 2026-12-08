@@ -170,23 +170,21 @@ typedef struct Op_Pred_State_struct {
 
 struct Op_struct {
   // {{{ op_pool stuff --- don't use outside of op pool management
-  Flag op_pool_valid;  // is op allocated from the op_pool?
-  Op* op_pool_next;    // either next free or next active op
-  uns op_pool_id;      // unique identifier for op (doesn't change)
+  Op* op_pool_next;  // either next free or next active op
   // the dependency sources' storage, kept with its capacity across reuses (op_sources_free empties it)
-  Src_Info* src_info; /* grown by map (2 -> 8 -> 128, then x2) */
-  uns src_info_cap;
+  Src_Info* src_info;        /* grown by map (2 -> 8 -> 128, then x2) */
   uns64* srcs_not_rdy_words; /* ceil(src_info_cap/64) words; bit i == src i not ready */
+  uns op_pool_id;            // unique identifier for op (doesn't change)
+  uns src_info_cap;
   uns srcs_not_rdy_nwords;
+  Flag op_pool_valid;  // is op allocated from the op_pool?
   // }}}
   // NOTE: op_pool_setup_op zeroes everything after this prefix using
   // offsetof(Op, proc_id). Keep proc_id as the first non-pool field.
 
   // {{{ op numbers and info pointers
   uns proc_id;                  // processor id for cmp model
-  Flag bom;                     // begining of macro instruction when we use op as a uop
-  Flag eom;                     // end of macro instruction when we use op as a uop
-  Flag fetched_instruction;     // is this op fetched or a rep op?
+  uns num_srcs;                 // number of map dependencies (order matches srcs_not_rdy_words / wake-up)
   Counter op_num;               // op number
   Counter unique_num;           // unique number for each instance of an op (not reset on recovery)
   Counter unique_num_per_proc;  // unique number per core
@@ -195,74 +193,70 @@ struct Op_struct {
   Static_Op_Info* uop;          // per-uop static info
   Dynamic_Inst* dyn_inst;       // this op's dynamic macro instance (its sibling uop ops)
   Op_Info oracle_info;          // information about the execution of the op in the oracle
-  Op_Info engine_info;          // information about the execution of the op in the engine
-  uns num_srcs;                 // number of map dependencies (order matches srcs_not_rdy_words / wake-up)
   Op_Pred_State* pred;          // prediction/recovery state (the shared zero instance if unused)
-  uns32 pred_global_hist[BP_PRED_NUM_LEVELS];  // per level; every op's is read (prefetchers), so it stays in Op
-  uns8 bp_pred_level;                          // the level bp_pred_info selects
   Bp_Pred_Info* bp_pred_info;    // selected/active branch prediction info
   Btb_Pred_Info* btb_pred_info;  // selected/active btb prediction info
+  uns32 pred_global_hist[BP_PRED_NUM_LEVELS];  // per level; every op's is read (prefetchers), so it stays in Op
+  int32 conf_perceptron_output;                // confidece perceptron
+  Op_State state;                              // the state of the op in the datapath
   // }}}
 
-  int32 conf_perceptron_output;  // confidece perceptron
-  // {{{ state and event cycle counters
-  Op_State state;    // the state of the op in the datapath
-  Op_Cycles cycles;  // all per-op pipeline cycle counters (access via op_get/op_set_<name>_cycle)
-  // }}}
-
-  // {{{ path and fetch info
+  // {{{ flags (kept together: no padding between them)
+  Op_Engine_Info engine_info;   // information about the execution of the op in the engine
+  uns8 bp_pred_level;           // the level bp_pred_info selects
+  Flag bom;                     // begining of macro instruction when we use op as a uop
+  Flag eom;                     // end of macro instruction when we use op as a uop
+  Flag fetched_instruction;     // is this op fetched or a rep op?
   Flag off_path;                // is the op on the correct path of the program? - oracle information
   Flag conf_off_path;           // is the op on the correct path of the program? - confidence information
   Flag exit;                    // is this the last instruction to execute?
-  // }}}
-
-  // {{{ scheduler information
-  uns fu_num;         // functional unit number the op will or did execute on
-  Counter node_id;    // id for position in the node table
-  Counter chkpt_num;  // id for chkpt (WARNING: this can change due to recoveries)
-
-  uns16 queue_id;        // id for which issue queue this op is assigned to
-  uns16 queue_entry_id;  // id for which entry in the issue queue this op is
-
-  struct Op_struct* next_rdy;   // pointer to next ready op (node table)
   Flag in_rdy_list;             // is the op in the node stage's ready list?
-  struct Op_struct* next_node;  // pointer to the next op in the node table
   Flag in_node_list;            // is the op in the node list?
   Flag precommitted;            // if the op is pre-commit in the ROB
   Flag macro_fused;             // if the op should be fused with the previous op (CMP/TEST)
   Flag move_eliminated;         // if the op can be move-eliminated
   Flag replay;                  // is the op waiting to replay?
+  Flag wake_up_signaled[NUM_DEP_TYPES];  // set to true once a wake up has been signaled by the op for the given type
+  Flag marked;                           // for algorithms that mark already seen ops
+  Flag recovery_scheduled;
+  Flag redirect_scheduled;
+  Flag fetched_from_uop_cache;
+  // pc_profile (pcprof.cc): bookkeeping only, never read by the timing model
+  uns8 pcprof_mem_level;      // level that filled this op's dcache miss: 2=MLC 3=LLC 4=DRAM (0=unknown)
+  uns8 pcprof_tage_comp;      // TAGE-SC-L component that made the final direction prediction (tage_component)
+  Flag pcprof_tage_used_alt;  // TAGE used the alternate prediction
+  uns8 pcprof_recov;          // bit0 recovered at exec, bit1 at decode, bit2 at fe
+  uns8 pcprof_misp;           // exec-recovery attribution (Pcprof_Misp_Src)
+  Flag pcprof_misp_dir;       // exec recovery was a wrong direction (else wrong target)
+  Flag pcprof_misp_btb_miss;  // BTB had no usable target at prediction time
+  // }}}
+
+  // {{{ state and event cycle counters
+  Op_Cycles cycles;  // all per-op pipeline cycle counters (access via op_get/op_set_<name>_cycle)
+  // }}}
+
+  // {{{ scheduler information
+  Counter node_id;    // id for position in the node table
+  Counter chkpt_num;  // id for chkpt (WARNING: this can change due to recoveries)
+  struct Op_struct* next_rdy;   // pointer to next ready op (node table)
+  struct Op_struct* next_node;  // pointer to the next op in the node table
+  uns fu_num;                   // functional unit number the op will or did execute on
   uns exec_count;               // how many times has this op been executed?
+  uns16 queue_id;               // id for which issue queue this op is assigned to
+  uns16 queue_entry_id;         // id for which entry in the issue queue this op is
   // }}}
 
   // {{{ dependency information
-  Flag wake_up_signaled[NUM_DEP_TYPES];  // set to true once a wake up has been signaled by the op for the given type
+  uns wake_up_count;                     // count of ops to be awakened by this op (wake up list length)
   Wake_Up_Entry* wake_up_head;           // list of ops that are dependent on this op, by dependency type
   Wake_Up_Entry* wake_up_tail;           // last entry in each wake up list (for speed)
-  uns wake_up_count;                     // count of ops to be awakened by this op (wake up list length)
   // wake_cycle now lives in Op_Cycles (op->cycles.wake_cycle); use op_get/op_set_wake_cycle
   // }}}
 
   struct Mem_Req_struct* req;  // pointer to memory request responsible for waking up the op
-
-  Flag marked;  // for algorithms that mark already seen ops
-
-  /*------------------------------------------------------------------------------------*/
-  // FIELDS BELOW THIS POINT SHOULD BE MOVED INTO OTHER HEADERS
-  // (along with any related structs above)
-
-  // Use bp_pred_info->pred_npc instead
-  // Addr pred_target; // last predicted target for this op.
-
-  // {{{ temporary fields -> will be deleted later (move these)
-  Flag recovery_scheduled;
-  Flag redirect_scheduled;
-  // }}}
-
-  // {{{ uop cache
-  Flag fetched_from_uop_cache;
-  // }}}
   int bp_confidence;
+  uns32 pcprof_stall[4];      // ROB-head zero-retire cycles charged while this op was the head (Pcprof_Op_Cat)
+  int16 pcprof_tage_hitbank;  // TAGE provider bank (0 = no tagged hit)
 
   // {{{ source and destination values: only GPR operands carry one (map_rename.c: op_dst_val)
   uint64_t src_val[MAX_UOP_GPR_SRCS];  // the GPR sources' values, in operand order
@@ -276,18 +270,6 @@ struct Op_struct {
   // }}}
   FT* parent_FT;
   FT* parent_FT_off_path;
-
-  // {{{ pc_profile (pcprof.cc): bookkeeping only, never read by the timing model
-  uns32 pcprof_stall[4];      // ROB-head zero-retire cycles charged while this op was the head (Pcprof_Op_Cat)
-  uns8 pcprof_mem_level;      // level that filled this op's dcache miss: 2=MLC 3=LLC 4=DRAM (0=unknown)
-  uns8 pcprof_tage_comp;      // TAGE-SC-L component that made the final direction prediction (tage_component)
-  Flag pcprof_tage_used_alt;  // TAGE used the alternate prediction
-  int16 pcprof_tage_hitbank;  // TAGE provider bank (0 = no tagged hit)
-  uns8 pcprof_recov;          // bit0 recovered at exec, bit1 at decode, bit2 at fe
-  uns8 pcprof_misp;           // exec-recovery attribution (Pcprof_Misp_Src)
-  Flag pcprof_misp_dir;       // exec recovery was a wrong direction (else wrong target)
-  Flag pcprof_misp_btb_miss;  // BTB had no usable target at prediction time
-  // }}}
 };
 
 /* Per-op cycle-counter accessors. Each counter has its own get/set function so

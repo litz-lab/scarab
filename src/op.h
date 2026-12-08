@@ -46,26 +46,27 @@ typedef struct FT FT;
 
 /* All per-op pipeline cycle counters live in one struct on the Op. Each counter
  * is read through op_get_<name>_cycle() and written through op_set_<name>_cycle()
- * (defined below the Op struct). Every counter is reset to a sentinel when the op
- * is allocated (MAX_CTR, except rdy_cycle which starts at 1); except for the
- * rdy_cycle accumulator, each counter is write-once per op and its setter asserts
- * the counter had not been set since allocation. */
+ * (defined below the Op struct). A counter holds its offset from base (the cycle the op
+ * was allocated) plus 1; 0 means unset and reads as MAX_CTR. Except for the rdy_cycle
+ * accumulator, each counter is write-once per op and its setter asserts the counter
+ * had not been set since allocation. */
 typedef struct Op_Cycles_struct {
-  Counter fetch_cycle;   // cycle an individual instruction is fetched
-  Counter bp_cycle;      // cycle a CF instruction accesses the branch predictor
-  Counter map_cycle;     // cycle an individual instruction enters the map stage
-  Counter dispatch_cycle;  // cycle an individual instruction is dispatched into the node table
-  Counter rdy_cycle;     // cycle the final source value is available (accumulator: MAX over producers)
-  Counter sched_cycle;   // cycle when the op is scheduled (arrives at the functional unit)
-  Counter exec_cycle;    // cycle when execution (or addr gen) of op will be completed (result usable)
-  Counter dcache_cycle;  // cycle when the op accesses the dcache
-  Counter done_cycle;    // cycle when the op is ready to retire
-  Counter retire_cycle;  // cycle when the op actually retires
-  Counter replay_cycle;  // cycle when the op catches a replay signal
-  Counter pred_cycle;
-  Counter precommit_cycle;  // cycle when the op is precommit (will eventually retire)
-  Counter decode_cycle;     // cycle when decode completes
-  Counter wake_cycle;       // cycle a wake up signal is sent to dependents
+  Counter base;          // cycle_count when the op was allocated
+  uns32 fetch_cycle;     // cycle an individual instruction is fetched
+  uns32 bp_cycle;        // cycle a CF instruction accesses the branch predictor
+  uns32 map_cycle;       // cycle an individual instruction enters the map stage
+  uns32 dispatch_cycle;  // cycle an individual instruction is dispatched into the node table
+  uns32 rdy_cycle;       // cycle the final source value is available (accumulator: MAX over producers)
+  uns32 sched_cycle;     // cycle when the op is scheduled (arrives at the functional unit)
+  uns32 exec_cycle;      // cycle when execution (or addr gen) of op will be completed (result usable)
+  uns32 dcache_cycle;    // cycle when the op accesses the dcache
+  uns32 done_cycle;      // cycle when the op is ready to retire
+  uns32 retire_cycle;    // cycle when the op actually retires
+  uns32 replay_cycle;    // cycle when the op catches a replay signal
+  uns32 pred_cycle;
+  uns32 precommit_cycle;  // cycle when the op is precommit (will eventually retire)
+  uns32 decode_cycle;     // cycle when decode completes
+  uns32 wake_cycle;       // cycle a wake up signal is sent to dependents
 } Op_Cycles;
 
 /* Register id slots on Op; must match REG_TABLE_REG_ID_INVALID in map_rename.h (0xFFFF). */
@@ -275,9 +276,17 @@ struct Op_struct {
 /* Per-op cycle-counter accessors. Each counter has its own get/set function so
  * that per-counter behavior (stats, debug, invariants) can be added in one place.
  * op_set_<name>_cycle() is write-once: it asserts the counter has not been set
- * since the op was allocated (still MAX_CTR). Multiple assignment SITES are fine
+ * since the op was allocated (still 0). Multiple assignment SITES are fine
  * as long as they are mutually exclusive for a given op. rdy_cycle is the sole
  * exception (an accumulator: MAX over the op's producers) and has no assert. */
+
+static inline Counter op_cycle_get(const Op* op, uns32 off) {
+  return off ? op->cycles.base + off - 1 : MAX_CTR;
+}
+static inline uns32 op_cycle_off(const Op* op, Counter cycle) {
+  ASSERT(op->proc_id, cycle >= op->cycles.base && cycle - op->cycles.base < MAX_UNS);
+  return (uns32)(cycle - op->cycles.base + 1);
+}
 
 // Reach this op's sibling dynamic uop ops via its Dynamic_Inst (index 0 == bom, num_uops-1 == eom).
 static inline uns op_inst_num_uops(const Op* op) {
@@ -328,128 +337,130 @@ static inline Addr op_target_or_pred(const Op* op, Addr pred_target) {
 }
 
 static inline Counter op_get_fetch_cycle(const Op* op) {
-  return op->cycles.fetch_cycle;
+  return op_cycle_get(op, op->cycles.fetch_cycle);
 }
 static inline void op_set_fetch_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.fetch_cycle == MAX_CTR);
-  op->cycles.fetch_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.fetch_cycle);
+  op->cycles.fetch_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_bp_cycle(const Op* op) {
-  return op->cycles.bp_cycle;
+  return op_cycle_get(op, op->cycles.bp_cycle);
 }
 static inline void op_set_bp_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.bp_cycle == MAX_CTR);
-  op->cycles.bp_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.bp_cycle);
+  op->cycles.bp_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_map_cycle(const Op* op) {
-  return op->cycles.map_cycle;
+  return op_cycle_get(op, op->cycles.map_cycle);
 }
 static inline void op_set_map_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.map_cycle == MAX_CTR);
-  op->cycles.map_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.map_cycle);
+  op->cycles.map_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_dispatch_cycle(const Op* op) {
-  return op->cycles.dispatch_cycle;
+  return op_cycle_get(op, op->cycles.dispatch_cycle);
 }
 static inline void op_set_dispatch_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.dispatch_cycle == MAX_CTR);
-  op->cycles.dispatch_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.dispatch_cycle);
+  op->cycles.dispatch_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_sched_cycle(const Op* op) {
-  return op->cycles.sched_cycle;
+  return op_cycle_get(op, op->cycles.sched_cycle);
 }
 static inline void op_set_sched_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.sched_cycle == MAX_CTR);
-  op->cycles.sched_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.sched_cycle);
+  op->cycles.sched_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_exec_cycle(const Op* op) {
-  return op->cycles.exec_cycle;
+  return op_cycle_get(op, op->cycles.exec_cycle);
 }
 static inline void op_set_exec_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.exec_cycle == MAX_CTR);
-  op->cycles.exec_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.exec_cycle);
+  op->cycles.exec_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_dcache_cycle(const Op* op) {
-  return op->cycles.dcache_cycle;
+  return op_cycle_get(op, op->cycles.dcache_cycle);
 }
 static inline void op_set_dcache_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.dcache_cycle == MAX_CTR);
-  op->cycles.dcache_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.dcache_cycle);
+  op->cycles.dcache_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_done_cycle(const Op* op) {
-  return op->cycles.done_cycle;
+  return op_cycle_get(op, op->cycles.done_cycle);
 }
 static inline void op_set_done_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.done_cycle == MAX_CTR);
-  op->cycles.done_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.done_cycle);
+  op->cycles.done_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_retire_cycle(const Op* op) {
-  return op->cycles.retire_cycle;
+  return op_cycle_get(op, op->cycles.retire_cycle);
 }
 static inline void op_set_retire_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.retire_cycle == MAX_CTR);
-  op->cycles.retire_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.retire_cycle);
+  op->cycles.retire_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_replay_cycle(const Op* op) {
-  return op->cycles.replay_cycle;
+  return op_cycle_get(op, op->cycles.replay_cycle);
 }
 static inline void op_set_replay_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.replay_cycle == MAX_CTR);
-  op->cycles.replay_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.replay_cycle);
+  op->cycles.replay_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_pred_cycle(const Op* op) {
-  return op->cycles.pred_cycle;
+  return op_cycle_get(op, op->cycles.pred_cycle);
 }
 static inline void op_set_pred_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.pred_cycle == MAX_CTR);
-  op->cycles.pred_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.pred_cycle);
+  op->cycles.pred_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_precommit_cycle(const Op* op) {
-  return op->cycles.precommit_cycle;
+  return op_cycle_get(op, op->cycles.precommit_cycle);
 }
 static inline void op_set_precommit_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.precommit_cycle == MAX_CTR);
-  op->cycles.precommit_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.precommit_cycle);
+  op->cycles.precommit_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_decode_cycle(const Op* op) {
-  return op->cycles.decode_cycle;
+  return op_cycle_get(op, op->cycles.decode_cycle);
 }
 static inline void op_set_decode_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.decode_cycle == MAX_CTR);
-  op->cycles.decode_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.decode_cycle);
+  op->cycles.decode_cycle = op_cycle_off(op, cycle);
 }
 
 static inline Counter op_get_wake_cycle(const Op* op) {
-  return op->cycles.wake_cycle;
+  return op_cycle_get(op, op->cycles.wake_cycle);
 }
 static inline void op_set_wake_cycle(Op* op, Counter cycle) {
-  ASSERT(op->proc_id, op->cycles.wake_cycle == MAX_CTR);
-  op->cycles.wake_cycle = cycle;
+  ASSERT(op->proc_id, !op->cycles.wake_cycle);
+  op->cycles.wake_cycle = op_cycle_off(op, cycle);
 }
 
 /* rdy_cycle is an accumulator (MAX over the op's producers), so it is intentionally
  * NOT write-once and has no assert. */
+/* It is kept as an offset from base, clamped at base: every reader compares it with
+ * cycle_count or dispatch_cycle, which are never below base. Unset reads as base. */
 static inline Counter op_get_rdy_cycle(const Op* op) {
-  return op->cycles.rdy_cycle;
+  return op->cycles.base + op->cycles.rdy_cycle;
 }
 static inline void op_set_rdy_cycle(Op* op, Counter cycle) {
-  op->cycles.rdy_cycle = cycle;
+  op->cycles.rdy_cycle = cycle > op->cycles.base ? op_cycle_off(op, cycle) - 1 : 0;
 }
 
 /* At retirement every on-path op has passed through each pipeline stage, so its
- * cycle counters must all be set (!= MAX_CTR). Genuinely conditional counters are
+ * cycle counters must all be set (nonzero). Genuinely conditional counters are
  * handled specially:
  *   - bp_cycle    : only control-flow ops access the branch predictor;
  *   - dcache_cycle: only memory ops access the dcache;
@@ -457,25 +468,24 @@ static inline void op_set_rdy_cycle(Op* op, Counter cycle) {
  *   - replay_cycle: set only when the op actually replayed;
  *   - pred_cycle  : stamped only by predictors that use it (e.g. hybridgp);
  *   - retire_cycle: set at retirement itself, after this check runs.
- * rdy_cycle defaults to 1 for born-ready ops, so it is always set. */
+ * rdy_cycle reads as base for born-ready ops, so it is always set. */
 static inline void op_assert_cycles_set_at_retire(const Op* op) {
-  ASSERT(op->proc_id, op->cycles.fetch_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.map_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.dispatch_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.rdy_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.sched_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.exec_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.done_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.precommit_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.decode_cycle != MAX_CTR);
-  ASSERT(op->proc_id, op->cycles.wake_cycle != MAX_CTR);
+  ASSERT(op->proc_id, op->cycles.fetch_cycle);
+  ASSERT(op->proc_id, op->cycles.map_cycle);
+  ASSERT(op->proc_id, op->cycles.dispatch_cycle);
+  ASSERT(op->proc_id, op->cycles.sched_cycle);
+  ASSERT(op->proc_id, op->cycles.exec_cycle);
+  ASSERT(op->proc_id, op->cycles.done_cycle);
+  ASSERT(op->proc_id, op->cycles.precommit_cycle);
+  ASSERT(op->proc_id, op->cycles.decode_cycle);
+  ASSERT(op->proc_id, op->cycles.wake_cycle);
   // Syscalls and fetch-barrier CF ops are serializing: the frontend treats them as
   // fetch barriers (predict_op_ft_event returns FETCH_BARRIER) rather than predicted
   // branches, so they never stamp bp_cycle. Require it only for predicted CF ops.
   if (op->uop->cf_type && op->uop->cf_type != CF_SYS && !(op->uop->bar_type & BAR_FETCH))
-    ASSERT(op->proc_id, op->cycles.bp_cycle != MAX_CTR);
+    ASSERT(op->proc_id, op->cycles.bp_cycle);
   if (op->uop->mem_type != NOT_MEM)
-    ASSERT(op->proc_id, op->cycles.dcache_cycle != MAX_CTR);
+    ASSERT(op->proc_id, op->cycles.dcache_cycle);
 }
 
 // Extend for value prediction: a load that can mispredict a value also resteers.

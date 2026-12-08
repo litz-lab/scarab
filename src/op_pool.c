@@ -287,23 +287,7 @@ void op_pool_setup_op(uns proc_id, Op* op) {
   op->proc_id = proc_id;
   op->state = OS_FETCHED;
   op->fu_num = -1;
-  /* reset the per-op cycle counters to their sentinels (op_set_<name>_cycle
-   * asserts against MAX_CTR; rdy_cycle is the accumulator and starts at 1). */
-  op->cycles.fetch_cycle = MAX_CTR;
-  op->cycles.bp_cycle = MAX_CTR;
-  op->cycles.dispatch_cycle = MAX_CTR;
-  op->cycles.map_cycle = MAX_CTR;
-  op->cycles.rdy_cycle = 1;
-  op->cycles.sched_cycle = MAX_CTR;
-  op->cycles.exec_cycle = MAX_CTR;
-  op->cycles.dcache_cycle = MAX_CTR;
-  op->cycles.done_cycle = MAX_CTR;
-  op->cycles.retire_cycle = MAX_CTR;
-  op->cycles.replay_cycle = MAX_CTR;
-  op->cycles.pred_cycle = MAX_CTR;
-  op->cycles.precommit_cycle = MAX_CTR;
-  op->cycles.decode_cycle = MAX_CTR;
-  op->cycles.wake_cycle = MAX_CTR;
+  op->cycles.base = cycle_count;  // the counters are offsets from it; the memset left them unset
 
   /* pipelined scheduler fields */
   op->chkpt_num = MAX_CTR;

@@ -193,8 +193,12 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
   if (uop_generator_get_bom(proc_id)) {
     if (!off_path_mode_) {
       const uint64_t pc = next_onpath_pi[proc_id].st.instruction_addr;  // the trace PC, before decode converts it
+      DecodedInst* decoded = next_onpath_pi[proc_id].decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
-      decode_cache_note_fetch(proc_id, pc, op->inst_uid);
+      if (decoded)
+        decode_cache_note_fetch_entry(decoded, op->inst_uid);
+      else
+        decode_cache_note_fetch(proc_id, pc, op->inst_uid);
     } else {
       uop_generator_get_uop(proc_id, op, next_offpath_pi_);
     }

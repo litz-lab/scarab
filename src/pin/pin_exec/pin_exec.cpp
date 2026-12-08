@@ -397,9 +397,12 @@ enum {
 // The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
 // control-flow check, then checkpoint and the scarab protocol.
 void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+  at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
+  const CONTEXT* ctxt = at_capture_site ? (const CONTEXT*)*a++ : nullptr;
+  if (ctxt && rightpath_exc_pending())  // its dummy jump checkpoints the live context; the handler starts a trace
+    handle_rightpath_exc(ctxt);
   ASSERTM(0, !rightpath_exc_pending(), "Right-path exception pending at a non-capture site %" PRIx64 "\n",
           (uint64_t)iaddr);
-  at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
   const Dec_Vals v = pin_decoder_parse(flags, a);
   const ADDRINT* p = v.end;
   const UINT32 write_size = (flags & PX_ONE_MEM) ? (UINT32)*p++ : 0;
@@ -438,6 +441,8 @@ void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT
     before_ins_one_mem(nullptr, v.st_ea, write_size);
   else
     before_ins_no_mem(nullptr);
+  if (ctxt && lazy_ctxt && redirect_is_pending())
+    do_pending_redirect(ctxt);
 }
 
 void ins_after(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
@@ -471,10 +476,15 @@ bool insert_merged_calls(const INS& ins) {
   ctype_pin_inst* info = pin_decoder_prepare(ins);
   uns nargs = 0;
   IARGLIST args = IARGLIST_Alloc();
+  const bool capture_site = is_capture_site(ins);
+  if (capture_site) {  // the right-path exception and the pending redirect run in ins_before with the live context
+    IARGLIST_AddArguments(args, IARG_CONST_CONTEXT, IARG_END);
+    nargs++;
+  }
   UINT32 flags = pin_decoder_add_before_args(ins, info, args, &nargs);
   if (INS_HasFallThrough(ins))
     flags |= PX_FALLTHROUGH;
-  if (is_capture_site(ins))
+  if (capture_site)
     flags |= PX_CAPTURE_SITE;
   if (INS_Category(ins) == XED_CATEGORY_COND_BR)
     flags |= PX_LOG_TAKEN;
@@ -510,15 +520,9 @@ bool insert_merged_calls(const INS& ins) {
     IARGLIST_Free(prev_args);
     nargs += 1 + prev_nargs;
   }
-  // the dummy jump after a right-path exception checkpoints the live context; the app's handler starts a trace
-  if (flags & PX_CAPTURE_SITE) {
-    INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)rightpath_exc_pending, IARG_END);
-    INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_rightpath_exc, IARG_CONST_CONTEXT, IARG_END);
-  }
   INS_InsertCall(ins, IPOINT_BEFORE, merged_entry<ins_before>(nargs), IARG_PTR, info, IARG_INST_PTR, IARG_UINT32, flags,
                  IARG_IARGLIST, args, IARG_END);
   IARGLIST_Free(args);
-  insert_pending_redirect(ins);
 
   if (INS_IsValidForIpointAfter(ins) && !after_folded(ins)) {
     nargs = 0;

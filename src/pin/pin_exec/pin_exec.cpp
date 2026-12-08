@@ -397,6 +397,8 @@ enum {
 // The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
 // control-flow check, then checkpoint and the scarab protocol.
 void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+  ASSERTM(0, !rightpath_exc_pending(), "Right-path exception pending at a non-capture site %" PRIx64 "\n",
+          (uint64_t)iaddr);
   at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
   const Dec_Vals v = pin_decoder_parse(flags, a);
   const ADDRINT* p = v.end;
@@ -508,9 +510,11 @@ bool insert_merged_calls(const INS& ins) {
     IARGLIST_Free(prev_args);
     nargs += 1 + prev_nargs;
   }
-  // the dummy jump after a right-path exception checkpoints the live context
-  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)rightpath_exc_pending, IARG_END);
-  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_rightpath_exc, IARG_CONST_CONTEXT, IARG_END);
+  // the dummy jump after a right-path exception checkpoints the live context; the app's handler starts a trace
+  if (flags & PX_CAPTURE_SITE) {
+    INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)rightpath_exc_pending, IARG_END);
+    INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_rightpath_exc, IARG_CONST_CONTEXT, IARG_END);
+  }
   INS_InsertCall(ins, IPOINT_BEFORE, merged_entry<ins_before>(nargs), IARG_PTR, info, IARG_INST_PTR, IARG_UINT32, flags,
                  IARG_IARGLIST, args, IARG_END);
   IARGLIST_Free(args);

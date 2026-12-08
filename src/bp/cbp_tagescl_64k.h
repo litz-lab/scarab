@@ -63,9 +63,9 @@ class cbp64_folded_history {
     OUTPOINT = OLENGTH % CLENGTH;
   }
 
-  void update(uint8_t* h, int PT) {
-    comp = (comp << 1) ^ h[PT & (HISTBUFFERLENGTH - 1)];
-    comp ^= h[(PT + OLENGTH) & (HISTBUFFERLENGTH - 1)] << OUTPOINT;
+  void update(unsigned in, unsigned out) {
+    comp = (comp << 1) ^ in;
+    comp ^= out << OUTPOINT;
     comp ^= (comp >> CLENGTH);
     comp = (comp) & ((1 << CLENGTH) - 1);
   }

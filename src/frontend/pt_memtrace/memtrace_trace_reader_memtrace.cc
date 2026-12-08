@@ -490,7 +490,7 @@ bool TraceReaderMemtrace::getNextInstruction__(InstInfo* _info, InstInfo* _prior
         } else if (mt_ref_.instr.type == dynamorio::drmemtrace::TRACE_TYPE_INSTR_NO_FETCH) {
           // a repeated rep — is_rep is not set for DR_ISA_REGDEPS (see processDrIsaInst), so only assert for XED path
           if (!_prior->is_dr_ins) {
-            bool is_rep = decode_cache_find(proc_id_, _prior->pc)->is_rep;
+            bool is_rep = priorDecoded(_prior)->is_rep;
             assert(is_rep && ((uint32_t)mt_ref_.instr.pid == _prior->pid) &&
                    ((uint32_t)mt_ref_.instr.tid == _prior->tid) && (mt_ref_.instr.addr == _prior->pc));
           }
@@ -584,7 +584,7 @@ PATCH_REP:
   _info->valid &= complete;
   // Compute the branch target information for the prior instruction
   if (_info->valid) {
-    const DecodedInst* prior_decoded = decode_cache_find(proc_id_, _prior->pc);
+    const DecodedInst* prior_decoded = priorDecoded(_prior);
     bool is_rep = prior_decoded ? prior_decoded->is_rep : false;
     bool non_seq = _info->pc != (_prior->pc + prior_isize);
 
@@ -1003,6 +1003,14 @@ void TraceReaderMemtrace::drIsaKeyBytes(instr_t* drinst, uint64_t* lsb, uint64_t
   for (int ii = 8; (ii < 16) && (ii < len); ii++) {
     *msb = (*msb << 8) + instr_get_raw_byte(drinst, ii);
   }
+}
+
+// The PC's current decode-cache entry for the prior instruction: from the entry it holds, unless it is a
+// reader patch (or none yet).
+const DecodedInst* TraceReaderMemtrace::priorDecoded(const InstInfo* _prior) {
+  if (!_prior->static_info || _prior->static_info->is_trace_patch)
+    return decode_cache_find(proc_id_, _prior->pc);
+  return decode_cache_current(_prior->decoded);
 }
 
 // The decode-cache entry for this record, or null if it must be decoded. A record with an

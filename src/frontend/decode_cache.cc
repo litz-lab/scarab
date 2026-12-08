@@ -65,15 +65,26 @@ DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
   return it == pcs[proc_id].end() ? nullptr : it->second.current;
 }
 
-void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid) {
-  auto it = pcs[proc_id].find(pc);
-  if (it == pcs[proc_id].end() || !it->second.current)  // a PT fake or trace patch decodes nothing
-    return;
-  PcEntry& e = it->second;
+static void note_fetch(PcEntry& e, uint64_t inst_uid) {
   if (e.fetched != e.current) {
     e.fetched = e.current;
     e.fetched_uid = inst_uid;
   }
+}
+
+void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid) {
+  auto it = pcs[proc_id].find(pc);
+  if (it == pcs[proc_id].end() || !it->second.current)  // a PT fake or trace patch decodes nothing
+    return;
+  note_fetch(it->second, inst_uid);
+}
+
+void decode_cache_note_fetch_entry(const DecodedInst* decoded, uint64_t inst_uid) {
+  note_fetch(*decoded->pc_entry, inst_uid);
+}
+
+DecodedInst* decode_cache_current(const DecodedInst* decoded) {
+  return decoded->pc_entry->current;
 }
 
 DecodedInst* decode_cache_find_fetched(uns proc_id, uint64_t pc, uint64_t inst_uid) {
@@ -102,6 +113,7 @@ DecodedInst* decode_cache_insert(uns proc_id, uint64_t pc, const DecodedInst& de
   ASSERT(proc_id, inserted.second);
   DecodedInst* d = &inserted.first->second;
   d->inst.instruction_addr = convert_to_cmp_addr(proc_id, pc);
+  d->pc_entry = &pcs[proc_id][pc];  // unordered_map nodes never move
   decode_cache_make_current(proc_id, pc, d);
   return d;
 }

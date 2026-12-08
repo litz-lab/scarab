@@ -96,6 +96,15 @@ int dump_marker_type(const xed_decoded_inst_t* ins) {
   return 0;
 }
 
+void encoding_bytes(const xed_decoded_inst_t* ins, uint64_t* lsb, uint64_t* msb) {
+  *lsb = *msb = 0;
+  const int size = XED_INS_Size(ins);
+  for (int ii = 0; (ii < 8) && (ii < size); ii++)
+    *lsb = (*lsb << 8) + XED_INS_Byte(ins, ii);
+  for (int ii = 0; (ii < 16) && (ii < size); ii++)
+    *msb = (*msb << 8) + XED_INS_Byte(ins, ii);
+}
+
 void fill_in_basic_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins) {
   int category = XED_INS_Category(ins);
   info->st.size = XED_INS_Size(ins);
@@ -137,12 +146,10 @@ void fill_in_basic_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins) {
   info->st.is_repeat = XED_INS_HasRealRep(ins);
   info->st.is_gather_scatter = XED_INS_IsVgather(ins) || XED_INS_IsVscatter(ins);
 
-  for (int ii = 0; (ii < 8) && (ii < info->st.size); ii++) {
-    info->st.inst_binary_lsb = (info->st.inst_binary_lsb << 8) + XED_INS_Byte(ins, ii);
-  }
-  for (int ii = 0; (ii < 16) && (ii < info->st.size); ii++) {
-    info->st.inst_binary_msb = (info->st.inst_binary_msb << 8) + XED_INS_Byte(ins, ii);
-  }
+  uint64_t lsb, msb;  // the struct is packed: no pointers to its fields
+  encoding_bytes(ins, &lsb, &msb);
+  info->st.inst_binary_lsb = lsb;
+  info->st.inst_binary_msb = msb;
 
   if (dump_marker_type(ins) == 1) {
     info->st.scarab_marker_roi_begin = true;

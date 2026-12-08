@@ -42,6 +42,8 @@ typedef inst_info_map::iterator                      inst_info_map_p;
 void init_reg_compress_map();
 void init_pin_opcode_convert();
 void init_x86_decoder(std::ostream* err_ostream);
+// the instruction bytes as ctype_pin_inst_static keeps them (inst_binary_lsb/msb)
+void encoding_bytes(const xed_decoded_inst_t* ins, uint64_t* lsb, uint64_t* msb);
 void fill_in_basic_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins);
 uint32_t add_dependency_info(ctype_pin_inst*           info,
                              const xed_decoded_inst_t* ins);

@@ -81,8 +81,6 @@ static void init_reg_scarab_to_pin_map() {
 }
 
 /********************* Private Functions Prototypes ***************************/
-ctype_pin_inst* get_inst_info_obj(const INS& ins);
-
 void insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
 void print_err_if_invalid(ctype_pin_inst* info, const INS& ins);
 
@@ -141,8 +139,19 @@ void pin_decoder_insert_analysis_functions(const INS& ins) {
 }
 
 ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
-  ctype_pin_inst*     info    = get_inst_info_obj(ins);
+  // PIN instruments an instruction again for every trace it is compiled into: reuse its info while the bytes match
+  // (a new encoding replaces it; traces compiled for the old one keep theirs)
   xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
+  ctype_pin_inst*& stored = inst_info_storage[INS_Address(ins)];
+  if (stored) {
+    uint64_t lsb, msb;
+    encoding_bytes(xed_ins, &lsb, &msb);
+    if (stored->st.size == INS_Size(ins) && stored->st.inst_binary_lsb == lsb && stored->st.inst_binary_msb == msb)
+      return stored;
+  }
+  ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
+  init_ctype_pin_inst(info);
+  stored = info;
   fill_in_basic_info(info, xed_ins);
 
   info->st.instruction_addr = INS_Address(ins);
@@ -179,19 +188,6 @@ void pin_decoder_print_unknown_opcodes() {
 }
 
 /*************************** Private Functions  *******************************/
-ctype_pin_inst* get_inst_info_obj(const INS& ins) {
-  ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
-  init_ctype_pin_inst(info);
-  inst_info_map_p lp   = inst_info_storage.find(INS_Address(ins));
-  if(lp == inst_info_storage.end()) {
-    inst_info_storage[INS_Address(ins)] = info;
-  } else {
-    // TODO_b: should we free the existing ctype_pin_inst at
-    // inst_info_storage[INS_Address(ins)]?
-  }
-  return info;
-}
-
 void insert_analysis_functions(ctype_pin_inst* info, const INS& ins) {
   uns nargs = 0;
   IARGLIST args = IARGLIST_Alloc();

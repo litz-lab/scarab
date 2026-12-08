@@ -51,7 +51,6 @@ void finish_before_ins_all(bool from_syscall);
 
 void add_right_path_exec_br(const CONTEXT* ctxt);
 
-void after_ins_restage_op(ADDRINT iaddr);
 void before_ins_no_mem(const CONTEXT* ctxt);
 
 void before_ins_one_mem(const CONTEXT* ctxt, ADDRINT write_addr, UINT32 write_size);

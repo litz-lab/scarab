@@ -171,6 +171,14 @@ void check_end_of_trace() {
   trace_insts_left -= 1;
 }
 
+static ctype_pin_inst build;
+ctype_pin_inst* pin_decoder_build_slot() {
+  return &build;
+}
+ctype_pin_inst* pin_decoder_after_slot(ADDRINT iaddr) {
+  return mailbox_full && mailbox.st.instruction_addr == iaddr ? &mailbox : nullptr;
+}
+
 void dump_instruction() {
   if(skip_dumping_instructions)
     return;

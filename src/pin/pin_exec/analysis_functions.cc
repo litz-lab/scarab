@@ -435,17 +435,15 @@ void add_right_path_exec_br(const CONTEXT* ctxt) {
 #endif
 }
 
-// The op is staged at IPOINT_BEFORE, before its destination register values exist (they are produced only
-// at IPOINT_AFTER, by create_compressed_op_after); add them to the staged op here. Inserted only for
-// INS_IsValidForIpointAfter instructions; the op still waits for the next instruction to supply
-// instruction_next_addr, and a faulting op (whose AFTER never runs) keeps its BEFORE snapshot, which the
-// exception path already handles.
-void after_ins_restage_op(ADDRINT iaddr) {
-  if (fast_forward_count)
-    return;
+ctype_pin_inst* pin_decoder_build_slot() {
+  return &scarab_op_buffer.build_slot();
+}
+
+// iaddr's destination values belong in its op while it is staged (it waits for the next instruction's address);
+// a faulting op, whose AFTER never runs, keeps zeros.
+ctype_pin_inst* pin_decoder_after_slot(ADDRINT iaddr) {
   compressed_op& staged = scarab_op_buffer.staged();
-  if (op_mailbox_full && staged.st.instruction_addr == iaddr)  // only the destination values are new
-    memcpy(staged.dests, pin_decoder_get_latest_inst()->dests, sizeof(staged.dests));
+  return op_mailbox_full && staged.st.instruction_addr == iaddr ? &staged : nullptr;
 }
 
 void before_ins_no_mem(const CONTEXT* ctxt) {

@@ -90,6 +90,11 @@ struct DecodedInst {
   std::vector<Uop_Variant>* more_uops;
 
   struct PcEntry* pc_entry;  // its PC's entry (decode_cache.cc), so holders of the pointer need no lookup
+  uint64_t trace_pc;         // the PC as the trace gives it
+  struct {
+    uint64_t pc;
+    struct PcEntry* entry;
+  } succ[2];  // the PC entries that followed it last: [0] its fall-through, [1] another (a taken target)
 };
 
 // Per core (each core's trace has its own address space), one entry per {PC, instruction bytes}:
@@ -98,6 +103,8 @@ struct DecodedInst {
 // (convert_to_cmp_addr); frontends overwrite it per instance.
 // The PC's current encoding: the last one inserted or made current.
 DecodedInst* decode_cache_find(uns proc_id, uint64_t pc);
+// The same for the instruction after prev (an entry, or null): no lookup if prev was followed by pc before.
+DecodedInst* decode_cache_find_after(uns proc_id, DecodedInst* prev, uint64_t pc);
 DecodedInst* decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, uint64_t msb, uint8_t size);
 // Insert a new encoding (keyed by decoded.inst's bytes) and make it the PC's current one.
 DecodedInst* decode_cache_insert(uns proc_id, uint64_t pc, const DecodedInst& decoded);
@@ -108,8 +115,9 @@ void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid);
 void decode_cache_note_fetch_entry(const DecodedInst* decoded, uint64_t inst_uid);
 // The PC's current encoding, for an instruction that holds an entry of that PC.
 DecodedInst* decode_cache_current(const DecodedInst* decoded);
-// The PC's current encoding if the core had fetched it on the path by inst inst_uid, else null.
-DecodedInst* decode_cache_find_fetched(uns proc_id, uint64_t pc, uint64_t inst_uid);
+// The PC's current encoding if the core had fetched it on the path by inst inst_uid, else null;
+// prev as for decode_cache_find_after.
+DecodedInst* decode_cache_find_fetched(uns proc_id, DecodedInst* prev, uint64_t pc, uint64_t inst_uid);
 #endif
 
 #endif

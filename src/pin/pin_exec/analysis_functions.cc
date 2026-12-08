@@ -160,7 +160,12 @@ void clear_blocked_cf() {
   wrongpath_store_resteered = false;  // a redirect drops the instruction before finish_before_ins_all
 }
 
+UINT64 wrongpath_pin_window;
 bool wrongpath_access_ok(ADDRINT ea, UINT32 size, BOOL write) {
+  if (ea + size > 0x7e0000000000 && ea < 0x7f0000000000) {  // PIN's and the tool's memory (-pin_memory_range)
+    wrongpath_pin_window++;
+    return false;
+  }
   const UINT8 perm = write ? 2 : 4;  // /proc maps 'w' / 'r'
   pageTableEntryStruct *first, *last;
   return page_table->get_entry(ea, &first) && (first->permissions & perm) &&

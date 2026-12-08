@@ -81,6 +81,7 @@ extern UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 ADDRINT wrongpath_mem_ea(ADDRINT ea, UINT32 size, BOOL write);
 bool wrongpath_access_ok(ADDRINT ea, UINT32 size, BOOL write);
 extern UINT64 wrongpath_resteers;
+extern UINT64 wrongpath_pin_window;
 
 // Excpetion handling
 extern bool              seen_rightpath_exc_mode;

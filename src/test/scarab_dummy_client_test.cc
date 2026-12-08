@@ -156,9 +156,8 @@ void* scarab_test_FetchOp(void* ptr) {
     for(uint32_t i = 0; i < NUM_CLIENTS; ++i) {
       Op op;
       op_select_bp_pred_info(&op, BP_PRED_MAIN);
-      op.bp_pred_l0 = {};
-      op.bp_pred_main = {};
-      op.btb_pred = {};
+      Op_Pred_State pred_state = {};
+      op.pred = &pred_state;
 
       do {
         pin_exec_driven_can_fetch_op(i);

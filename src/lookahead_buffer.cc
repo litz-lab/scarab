@@ -38,10 +38,14 @@ std::vector<std::unique_ptr<LookaheadBuffer>> per_core_lookahead;
  * ============================================================================ */
 
 LookaheadBuffer::LookaheadBuffer(uns proc_id)
-    : have_seen_exit(0), proc_id(proc_id), rdptr_lb(0), wrptr_lb(0), ft_buffer_count(0) {
+    : have_seen_exit(0), have_popped_exit(0), proc_id(proc_id), rdptr_lb(0), wrptr_lb(0), ft_buffer_count(0) {
 }
 
 LookaheadBuffer::~LookaheadBuffer() {
+  // A run stopped by a limit never pops the exit FT, and the buffer still holds FTs it read ahead.
+  if (!have_popped_exit)
+    return;
+  // The exit FT is the last FT the buffer reads, and FTs pop in order, so popping it empties the buffer.
   ASSERT(proc_id, ft_buffer_count == 0);
   for (FT* ft : lookahead_buffer) {
     ASSERT(proc_id, ft == nullptr);
@@ -130,6 +134,8 @@ FT* LookaheadBuffer::pop_ft() {
   lookahead_buffer[rdptr_lb] = nullptr;
   rdptr_lb = (rdptr_lb + 1) % LOOKAHEAD_BUF_SIZE;
   ft_buffer_count--;
+  if (current_read_FT->get_end_reason() == FT_APP_EXIT)
+    have_popped_exit = 1;
   op_pool_release(current_read_FT->get_ops().size());
   // the frontend follows what the core consumed, not what this buffer read
   frontend_consume(proc_id, current_read_FT->get_last_op()->inst_uid);

@@ -106,7 +106,8 @@ class LookaheadBuffer {
   LookaheadIndex<Addr> pc_to_buf_pos;
   LookaheadIndex<Addr> line_addr_to_buf_pos;
 
-  Flag have_seen_exit;
+  Flag have_seen_exit;    // buffer read the exit FT
+  Flag have_popped_exit;  // core popped the exit FT
   uns proc_id;
 
   uint64_t rdptr_lb;

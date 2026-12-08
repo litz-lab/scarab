@@ -33,6 +33,8 @@
 #include <sstream>
 #include <string>
 #include <sys/mman.h>
+#include <sys/resource.h>
+#include <cstdio>
 #include <vector>
 
 #include "pin.H"
@@ -84,6 +86,15 @@ in_pin_switch:
 )");
 
 namespace {
+void print_rusage(const char* when) {  // measurement only
+  struct rusage u;
+  getrusage(RUSAGE_SELF, &u);
+  fprintf(stderr, "RUSAGE %s user_s %.3f sys_s %.3f minflt %ld majflt %ld nvcsw %ld nivcsw %ld maxrss_kb %ld\n", when,
+          u.ru_utime.tv_sec + u.ru_utime.tv_usec / 1e6, u.ru_stime.tv_sec + u.ru_stime.tv_usec / 1e6, u.ru_minflt,
+          u.ru_majflt, u.ru_nvcsw, u.ru_nivcsw, u.ru_maxrss);
+  fflush(stderr);
+}
+
 const size_t SCARAB_STACK_SIZE = 256ul << 20;
 
 std::deque<std::vector<char>> q_to_pin;  // scarab's commands
@@ -117,6 +128,7 @@ void scarab_entry() {
 }
 
 void start_scarab() {
+  print_rusage("sim_start");
   char* stack = (char*)mmap(nullptr, SCARAB_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   ASSERTX(stack != MAP_FAILED);
   ASSERTX(mprotect(stack, 4096, PROT_NONE) == 0);  // guard page: an overflow faults
@@ -164,8 +176,10 @@ std::vector<char> from_scarab() {
     start_scarab();
   while (q_to_pin.empty()) {
     in_pin_switch(&pin_sp, scarab_sp);
-    if (scarab_done)
+    if (scarab_done) {
+      print_rusage("sim_end");
       PIN_ExitApplication(scarab_rc);
+    }
   }
   return pop(q_to_pin);
 }

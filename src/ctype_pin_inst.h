@@ -193,6 +193,22 @@ static inline void init_ctype_pin_inst(ctype_pin_inst* inst) {
   inst->fetched_instruction = 1;
 }
 
+// Zero an instance's dynamic part for its st: the arrays only up to st's operand counts, all uop generation reads.
+static inline void clear_ctype_pin_inst_dynamic(ctype_pin_inst* inst) {
+  inst->inst_uid = 0;
+  inst->decoded = NULL;
+  for (uint8_t i = 0; i < inst->st.num_src_regs; i++)
+    inst->srcs[i].id = inst->srcs[i].val = inst->srcs[i].size = 0;
+  for (uint8_t i = 0; i < inst->st.num_dst_regs; i++)
+    inst->dests[i].id = inst->dests[i].val = inst->dests[i].size = 0;
+  for (uint8_t i = 0; i < inst->st.num_ld; i++)
+    inst->ld_vaddr[i] = inst->ld_data[i] = 0;
+  for (uint8_t i = 0; i < inst->st.num_st; i++)
+    inst->st_vaddr[i] = 0;
+  inst->instruction_next_addr = 0;
+  inst->actually_taken = inst->exit = inst->last_inst_from_trace = inst->fetched_instruction = 0;
+}
+
 static inline ctype_pin_inst create_sentinel() {
   printf("CREATE SENTINEL\n");
   ctype_pin_inst inst;

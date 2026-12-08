@@ -53,7 +53,19 @@ extern "C" {
 #define DEBUG(proc_id, args...) _DEBUG(proc_id, DEBUG_PIN_EXEC_DRIVEN, ##args)
 
 Server* server;
+#ifdef SCARAB_IN_PIN
+// the ops PIN published and scarab has not consumed: [head, published) of op_ring (one core in PIN)
+struct Scarab_Op_Buffer {
+  compressed_op& front() { return op_ring.at(op_ring.head); }
+  void pop_front() { op_ring.head++; }
+  size_t size() const { return op_ring.published - op_ring.head; }
+  bool empty() const { return !size(); }
+  void clear() { op_ring.head = op_ring.published; }
+};
+std::vector<Scarab_Op_Buffer> cached_cop_buffers;
+#else
 std::vector<ScarabOpBuffer_type> cached_cop_buffers;
+#endif
 
 void get_next_op_buffer_from_pin(uns proc_id);
 void update_op_buffer_if_empty(uns proc_id);
@@ -70,12 +82,12 @@ void get_next_op_buffer_from_pin(uns proc_id) {
 
   server->send(proc_id, (Message<Scarab_To_Pin_Msg>)msg);                       // blocking
 #ifdef SCARAB_IN_PIN
-  in_pin::receive_ops(cached_cop_buffers[proc_id]);
+  in_pin::receive_ops();
 #else
   cached_cop_buffers[proc_id] = server->receive<ScarabOpBuffer_type>(proc_id);  // blocking
-#endif
   for (compressed_op& cop : cached_cop_buffers[proc_id])
     cop.decoded = nullptr;  // a pointer from the PIN process
+#endif
 }
 
 void update_op_buffer_if_empty(uns proc_id) {

@@ -445,7 +445,7 @@ void do_fe_null(bool& have_consumed_op) {
               "Dummy NOP generated exception @uid %" PRIu64 ".\n", uid_ctr);
       ASSERTM(0, op_mailbox_full,
               "Expected full mailbox for exc @ %" PRIu64 ".\n", uid_ctr);
-      cop                    = &op_mailbox;
+      cop = &scarab_op_buffer.staged();
       op_mailbox_full        = false;
       cop->st.cf_type = CF_SYS;
       cop->st.is_ifetch_barrier = 1;
@@ -454,12 +454,13 @@ void do_fe_null(bool& have_consumed_op) {
     }
 
     if(op_mailbox_full) {
-      op_mailbox.instruction_next_addr = cop->st.instruction_addr;
-      if (op_mailbox.st.cf_type && op_mailbox.actually_taken) {
-        op_mailbox.st.branch_target = cop->st.instruction_addr;
+      compressed_op& staged = scarab_op_buffer.staged();
+      staged.instruction_next_addr = cop->st.instruction_addr;
+      if (staged.st.cf_type && staged.actually_taken) {
+        staged.st.branch_target = cop->st.instruction_addr;
       }
-      insert_scarab_op_in_buffer(op_mailbox);
       op_mailbox_full = false;
+      insert_scarab_op_in_buffer(staged);
     }
 
     if(pending_syscall) {
@@ -484,7 +485,7 @@ void do_fe_null(bool& have_consumed_op) {
       insert_scarab_op_in_buffer(sentinel_cop);
       pending_magic_inst = NOT_MAGIC;
     } else {
-      op_mailbox      = *cop;
+      scarab_op_buffer.stage(*cop);
       op_mailbox_full = true;
     }
     have_consumed_op = true;

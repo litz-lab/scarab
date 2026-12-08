@@ -585,8 +585,9 @@ void logging(ADDRINT n_eip, ADDRINT curr_eip, BOOL check_next_addr,
   }
 }
 
+// A wrong-path return or memory-indirect target is read at the raw address, as the access runs: a non-canonical one
+// reads nothing (target 0), the same target blocked_cf saw.
 void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
-  read_addr = ADDR_MASK(read_addr);
   if(!fast_forward_count) {
     ASSERTM(0, read_size <= 8,
             "RET pops more than 8 bytes off the stack as ESP: %" PRIx64
@@ -646,16 +647,12 @@ void check_nonret_control_ins(BOOL taken, ADDRINT target_addr) {
 }
 
 void check_nonret_control_mem_target(BOOL taken, ADDRINT addr, UINT32 ld_size) {
-  addr = ADDR_MASK(addr);
   if(!fast_forward_count) {
-    ADDRINT target_addr;
-    if(ld_size != 8) {
-      target_addr = 0;
-    } else {
+    ADDRINT target_addr = 0;  // stays 0 if the target is unreadable
 #ifndef ASSUME_PERFECT
+    if (ld_size == 8)
       PIN_SafeCopy(&target_addr, (void*)addr, ld_size);
 #endif
-    }
     check_nonret_control_ins(taken, target_addr);
   }
 }

@@ -130,6 +130,9 @@ static ADDRINT read_cf_target(ADDRINT ea, UINT32 size) {
 }
 
 static CONTEXT blocked_cf_ctxt;
+static ADDRINT dbg_bcf_ea, dbg_bcf_target, dbg_chk_ea, dbg_chk_target;
+static UINT64 dbg_bcf_uid, dbg_chk_uid = ~0ull;
+static int dbg_bcf_mem, dbg_chk_kind, dbg_chk_size, dbg_chk_taken;
 static bool blocked_cf_pending;
 static INT32 blocked_cf_sp_delta;
 static ADDRINT blocked_cf_push;
@@ -140,8 +143,12 @@ static ADDRINT blocked_cf_push;
 ADDRINT blocked_cf(ADDRINT target, BOOL target_in_mem, BOOL taken) {
   if (!on_wrongpath || fast_forward_count || !taken)
     return 0;
+  dbg_bcf_ea = target;
+  dbg_bcf_mem = target_in_mem;
   if (target_in_mem)
     target = read_cf_target(target, sizeof(target));
+  dbg_bcf_target = target;
+  dbg_bcf_uid = uid_ctr;
   return wrongpath_reason(target) != WPNM_NOT_IN_WPNM;
 }
 
@@ -361,6 +368,13 @@ void finish_before_ins_all(bool from_syscall) {
   wrongpath_store_resteered = false;
   if (blocked_cf_pending) {
     blocked_cf_pending = false;
+    if (!on_wrongpath_nop_mode)
+      *out << "DBG_BCF ea=" << hex << dbg_bcf_ea << " mem=" << dbg_bcf_mem << " target=" << dbg_bcf_target
+           << " bcf_uid=" << dec << dbg_bcf_uid << " | chk_uid=" << dbg_chk_uid << " kind=" << dbg_chk_kind
+           << " ea=" << hex << dbg_chk_ea << " size=" << dec << dbg_chk_size << " taken=" << dbg_chk_taken
+           << " target=" << hex << dbg_chk_target << dec << " reason_now=" << wrongpath_reason(dbg_chk_target)
+           << " uid_ctr=" << uid_ctr << " pc=" << hex << pin_decoder_get_latest_inst()->st.instruction_addr << dec
+           << " cf=" << (int)pin_decoder_get_latest_inst()->st.cf_type << " on_wp=" << on_wrongpath << endl;
     ASSERTM(0, on_wrongpath_nop_mode, "Blocked branch at uid %" PRIu64 " did not enter WPNM\n", uid_ctr - 1);
     ProcState& tail = checkpoints.get_tail();
     PIN_SaveContext(&blocked_cf_ctxt, tail.ctxt_buf());
@@ -603,6 +617,7 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
             (uint64_t)read_addr, read_size);
 #ifndef ASSUME_PERFECT
     ADDRINT target_addr = read_cf_target(read_addr, read_size);
+    dbg_chk_uid = uid_ctr; dbg_chk_kind = 1; dbg_chk_ea = read_addr; dbg_chk_size = read_size; dbg_chk_target = target_addr;
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Ret Control targetaddr=%" PRIx64 "\n", (uint64_t)target_addr);
 
@@ -629,6 +644,8 @@ void check_ret_control_ins(ADDRINT read_addr, UINT32 read_size) {
 
 void check_nonret_control_ins(BOOL taken, ADDRINT target_addr) {
   target_addr = ADDR_MASK(target_addr);
+  if (dbg_chk_uid != uid_ctr || dbg_chk_kind != 2) { dbg_chk_uid = uid_ctr; dbg_chk_kind = 3; dbg_chk_target = target_addr; }
+  dbg_chk_taken = taken;
   if(!fast_forward_count) {
     DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
               "Non Ret Control targetaddr=%" PRIx64 "\n",
@@ -661,6 +678,7 @@ void check_nonret_control_mem_target(BOOL taken, ADDRINT addr, UINT32 ld_size) {
     if (ld_size == 8)
       target_addr = read_cf_target(addr, ld_size);
 #endif
+    dbg_chk_uid = uid_ctr; dbg_chk_kind = 2; dbg_chk_ea = addr; dbg_chk_size = ld_size; dbg_chk_target = target_addr;
     check_nonret_control_ins(taken, target_addr);
   }
 }

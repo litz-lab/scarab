@@ -157,6 +157,9 @@ typedef struct Dp_Info_struct {
 
 /* Prediction/recovery state, which only an op that can resteer uses (op_needs_pred_state). Such ops get a
    pooled instance; the others point at one shared, permanently zero instance. */
+#define MAX_UOP_GPR_SRCS 8  // GPR sources of one uop (fill_uops asserts it)
+#define MAX_UOP_GPR_DSTS 4
+
 typedef struct Op_Pred_State_struct {
   Bp_Pred_Info bp_pred_l0;                      // l0 branch prediction info
   Bp_Pred_Info bp_pred_main;                    // main branch prediction info
@@ -261,9 +264,9 @@ struct Op_struct {
   // }}}
   int bp_confidence;
 
-  // {{{ source and destination values
-  uint64_t src_val[MAX_SRCS];
-  uint64_t dst_val[MAX_DESTS];
+  // {{{ source and destination values: only GPR operands carry one (map_rename.c: op_dst_val)
+  uint64_t src_val[MAX_UOP_GPR_SRCS];  // the GPR sources' values, in operand order
+  uint64_t dst_val[MAX_UOP_GPR_DSTS];  // the GPR destinations' values in operand order; a load's loaded value in [0]
   // }}}
 
   // {{{ register renaming

@@ -18,10 +18,6 @@
 #define PRINTSIZE
 #include <algorithm>
 #include <array>
-#include <boost/multi_index/member.hpp>
-#include <boost/multi_index/ordered_index.hpp>
-#include <boost/multi_index/sequenced_index.hpp>
-#include <boost/multi_index_container.hpp>
 #include <deque>
 #include <memory>
 #include <set>
@@ -391,38 +387,68 @@ struct Checkpoint : public SpeculativeStatesBase {
   long long IMLIcount = 0;
 };
 
-struct PredictorEntry {
-  Counter counter;
-  PredictorStates state;
+// Entries under increasing keys: added at the back, retired from the front, squashed from the back. Slots and the
+// storage their entries own are reused, so a warmed-up ring allocates nothing.
+template <typename T>
+class KeyedRing {
+ public:
+  template <typename... Args>
+  T& push_back(Counter key, Args&&... args) {
+    assert(!n || key > at(n - 1).key);
+    if (n == slots.size())
+      grow(args...);
+    Slot& s = at(n++);
+    s.key = key;
+    return s.val;
+  }
+  T* find(Counter key) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+      const size_t mid = (lo + hi) / 2;
+      if (at(mid).key < key)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+    return lo < n && at(lo).key == key ? &at(lo).val : nullptr;
+  }
+  void erase_after(Counter key) {
+    while (n && at(n - 1).key > key)
+      n--;
+  }
+  // Retire key, the oldest live one if present
+  void retire(Counter key) {
+    assert(!n || at(0).key >= key);
+    if (n && at(0).key == key) {
+      head = (head + 1) & (slots.size() - 1);
+      n--;
+    }
+  }
+  T& front() { return at(0).val; }
+  bool empty() const { return !n; }
+  size_t size() const { return n; }
 
-  // Constructor that takes ownership of state
-  PredictorEntry(const Counter& c, PredictorStates&& s) : counter(c), state(std::move(s)) {}
+ private:
+  struct Slot {
+    Counter key;
+    T val;
+  };
+  std::vector<Slot> slots;
+  size_t head = 0, n = 0;
+  Slot& at(size_t i) { return slots[(head + i) & (slots.size() - 1)]; }
+  template <typename... Args>
+  void grow(Args&... args) {
+    std::vector<Slot> bigger;
+    const size_t cap = slots.empty() ? 64 : 2 * slots.size();
+    bigger.reserve(cap);
+    for (size_t i = 0; i < n; i++)
+      bigger.push_back(std::move(at(i)));
+    while (bigger.size() < cap)
+      bigger.push_back(Slot{0, T(args...)});
+    slots = std::move(bigger);
+    head = 0;
+  }
 };
-
-struct CheckpointEntry {
-  Counter counter;
-  mutable Checkpoint state;  // not part of the key, so TakeCheckpoint fills it in the container
-
-  explicit CheckpointEntry(const Counter& c) : counter(c) {}
-};
-
-typedef boost::multi_index_container<
-    PredictorEntry,
-    // Ordered by Counter as the key (unique index)
-    boost::multi_index::indexed_by<boost::multi_index::ordered_unique<
-                                       boost::multi_index::member<PredictorEntry, Counter, &PredictorEntry::counter>>,
-                                   // Sequence to maintain insertion order
-                                   boost::multi_index::sequenced<>>>
-    PredictorContainer;
-
-typedef boost::multi_index_container<
-    CheckpointEntry,
-    // Ordered by Counter as the key (unique index)
-    boost::multi_index::indexed_by<boost::multi_index::ordered_unique<
-                                       boost::multi_index::member<CheckpointEntry, Counter, &CheckpointEntry::counter>>,
-                                   // Sequence to maintain insertion order
-                                   boost::multi_index::sequenced<>>>
-    CheckpointContainer;
 
 class TAGE64K {
  protected:
@@ -672,12 +698,12 @@ class TAGE64K {
   Counter branch_id = 0;
   int Seed = 0;  // for the pseudo-random number generator
   // snapshot containers
-  CheckpointContainer checkpoints = {};
+  KeyedRing<Checkpoint> checkpoints;
   // Old value of each speculative GGEHL/PGEHL write made while a checkpoint is live, oldest first: restoring a
   // checkpoint undoes the writes after its position instead of copying the tables
   std::deque<GehlUndo> gehl_undo = {};
   uint64_t gehl_undo_base = 0;  // position of gehl_undo.front()
-  PredictorContainer predictor_states = {};
+  KeyedRing<PredictorStates> predictor_states;
 
   int8_t tage_component = 0;
   int8_t tage_component_inter = 0;

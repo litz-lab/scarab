@@ -451,11 +451,8 @@ void TAGE64K::SavePredictorStates(Counter key) {
   if (SPEC_LEVEL == BP_PRED_ON)
     return;
 
-  auto& key_index = predictor_states.get<0>();  // Get the key index
-  auto it = key_index.find(key);
-  assert(it == key_index.end());
-
-  PredictorStates state(true);
+  // a reused slot's fields the knobs leave unset keep their initial values
+  PredictorStates& state = predictor_states.push_back(key, true);
   // LOOP
   if (TAGESCL64KB_LOOP) {
     state.LHIT = Pstate.LHIT;
@@ -505,9 +502,6 @@ void TAGE64K::SavePredictorStates(Counter key) {
       j++;
     }
   }
-  predictor_states.insert(PredictorEntry(key, std::move(state)));
-  it = key_index.find(key);
-  ASSERTM(0, it != key_index.end(), "it != key_index.end()");
 }
 
 Counter TAGE64K::KeyGeneration() {
@@ -515,49 +509,48 @@ Counter TAGE64K::KeyGeneration() {
 }
 
 void TAGE64K::RestorePredictorstates(Counter key) {
-  auto& key_pindex = predictor_states.get<0>();
-  auto pit = key_pindex.find(key);
-  assert(pit != key_pindex.end());
+  const PredictorStates* pit = predictor_states.find(key);
+  assert(pit);
   // LOOP
   if (TAGESCL64KB_LOOP) {
-    Pstate.LHIT = pit->state.LHIT;
-    Pstate.LVALID = pit->state.LVALID;
-    Pstate.predloop = pit->state.predloop;
-    Pstate.LI = pit->state.LI;
-    Pstate.LIB = pit->state.LIB;
-    Pstate.LTAG = pit->state.LTAG;
+    Pstate.LHIT = pit->LHIT;
+    Pstate.LVALID = pit->LVALID;
+    Pstate.predloop = pit->predloop;
+    Pstate.LI = pit->LI;
+    Pstate.LIB = pit->LIB;
+    Pstate.LTAG = pit->LTAG;
   }
   // SC
   if (TAGESCL64KB_SC) {
-    Pstate.THRES = pit->state.THRES;
-    Pstate.LSUM = pit->state.LSUM;
-    Pstate.L_hist = pit->state.L_hist;
-    Pstate.S_hist = pit->state.S_hist;
-    Pstate.T_hist = pit->state.T_hist;
-    Pstate.IM_hist = pit->state.IM_hist;
-    Pstate.IMLI_cnt = pit->state.IMLI_cnt;
+    Pstate.THRES = pit->THRES;
+    Pstate.LSUM = pit->LSUM;
+    Pstate.L_hist = pit->L_hist;
+    Pstate.S_hist = pit->S_hist;
+    Pstate.T_hist = pit->T_hist;
+    Pstate.IM_hist = pit->IM_hist;
+    Pstate.IMLI_cnt = pit->IMLI_cnt;
   }
   // TAGE
-  Pstate.tage_pred = pit->state.tage_pred;
-  Pstate.pred_inter = pit->state.pred_inter;
-  Pstate.pred_taken = pit->state.pred_taken;
-  Pstate.LongestMatchPred = pit->state.LongestMatchPred;
+  Pstate.tage_pred = pit->tage_pred;
+  Pstate.pred_inter = pit->pred_inter;
+  Pstate.pred_taken = pit->pred_taken;
+  Pstate.LongestMatchPred = pit->LongestMatchPred;
   if (TAGESCL64KB_ALT) {
-    Pstate.alttaken = pit->state.alttaken;
-    Pstate.AltConf = pit->state.AltConf;
-    Pstate.AltBank = pit->state.AltBank;
+    Pstate.alttaken = pit->alttaken;
+    Pstate.AltConf = pit->AltConf;
+    Pstate.AltBank = pit->AltBank;
   }
-  Pstate.HitBank = pit->state.HitBank;
-  Pstate.HighConf = pit->state.HighConf;
-  Pstate.MedConf = pit->state.MedConf;
-  Pstate.LowConf = pit->state.LowConf;
+  Pstate.HitBank = pit->HitBank;
+  Pstate.HighConf = pit->HighConf;
+  Pstate.MedConf = pit->MedConf;
+  Pstate.LowConf = pit->LowConf;
   // store only elements with NOSKIP
   int j = 0;
   for (int i = 0; i <= NHIST; i++) {
     if (NOSKIP[i]) {
       assert(noskip_index[i] >= 0);
-      Pstate.GI[i] = pit->state.GI[j];
-      Pstate.GTAG[i] = pit->state.GTAG[j];
+      Pstate.GI[i] = pit->GI[j];
+      Pstate.GTAG[i] = pit->GTAG[j];
       j++;
     }
   }
@@ -566,10 +559,8 @@ void TAGE64K::RestorePredictorstates(Counter key) {
 void TAGE64K::TakeCheckpoint(Counter key) {
   // Guard against checkpoint leaks: there should never be more checkpoints than ROB entries
   ASSERTM(0, checkpoints.size() < NODE_TABLE_SIZE, "TAGE Checkpoint leak\n");
-  auto [entry, inserted] = checkpoints.emplace(key);
-  assert(inserted);
-  // Filled in place: the entry is ~7 KB, so building it outside cost two more copies per checkpoint
-  Checkpoint& state = entry->state;
+  // Filled in place (~7 KB); a reused slot's fields the knobs leave unset keep their initial values
+  Checkpoint& state = checkpoints.push_back(key);
   // Copy scalar values
   state.ptghist = Sstate.ptghist;
   state.phist = Sstate.phist;
@@ -592,26 +583,19 @@ void TAGE64K::TakeCheckpoint(Counter key) {
 }
 
 void TAGE64K::VerifyCheckpoint(Counter key) {
-  auto& key_index = checkpoints.get<0>();  // Get the key index
-  auto it = key_index.find(key);
-  assert(it != key_index.end());
+  Checkpoint* it = checkpoints.find(key);
+  assert(it);
   // checkpoint states
-  CompareCheckpoint(it->state);
-  it = key_index.upper_bound(key);
-  if (it != key_index.end())
-    key_index.erase(it, key_index.end());
+  CompareCheckpoint(*it);
+  checkpoints.erase_after(key);
 }
 
 void TAGE64K::VerifyPredictorStates(Counter key) {
-  auto& key_pindex = predictor_states.get<0>();
-  auto pit = key_pindex.find(key);
-  assert(pit != key_pindex.end());
-  auto& mutable_state = const_cast<PredictorStates&>(pit->state);
+  PredictorStates* pit = predictor_states.find(key);
+  assert(pit);
   // predictor states
-  ComparePredictor(mutable_state);
-  pit = key_pindex.upper_bound(key);
-  if (pit != key_pindex.end())
-    key_pindex.erase(pit, key_pindex.end());
+  ComparePredictor(*pit);
+  predictor_states.erase_after(key);
 }
 
 void TAGE64K::RestoreStates(Counter key, UINT64 PC, OpType optype, Flag is_conditional, Flag dir, UINT64 target) {
@@ -633,56 +617,43 @@ void TAGE64K::RestoreStates(Counter key, UINT64 PC, OpType optype, Flag is_condi
 }
 
 void TAGE64K::RestoreCheckpoint(Counter key) {
-  auto& key_index = checkpoints.get<0>();
-  auto it = key_index.find(key);
-  assert(it != key_index.end());  // Ensure the checkpoint exists
+  const Checkpoint* it = checkpoints.find(key);
+  assert(it);  // Ensure the checkpoint exists
   // Restore global history
-  Sstate.phist = it->state.phist;
-  Sstate.ptghist = it->state.ptghist;
+  Sstate.phist = it->phist;
+  Sstate.ptghist = it->ptghist;
   // Restore folded histories - std::array supports direct element-wise assignment
-  Sstate.ch_i = it->state.ch_i;
-  Sstate.ch_t = it->state.ch_t;
+  Sstate.ch_i = it->ch_i;
+  Sstate.ch_t = it->ch_t;
   if (TAGESCL64KB_SC) {
-    Sstate.GHIST = it->state.GHIST;
-    assert(it->state.gehl_undo_pos >= gehl_undo_base);
-    while (gehl_undo_base + gehl_undo.size() > it->state.gehl_undo_pos) {
+    Sstate.GHIST = it->GHIST;
+    assert(it->gehl_undo_pos >= gehl_undo_base);
+    while (gehl_undo_base + gehl_undo.size() > it->gehl_undo_pos) {
       *gehl_undo.back().ctr = gehl_undo.back().old;
       gehl_undo.pop_back();
     }
-    Sstate.WG = it->state.WG;
-    Sstate.WP = it->state.WP;
-    std::copy(it->state.IMHIST.begin(), it->state.IMHIST.end(), IMHIST.begin());
-    IMLIcount = it->state.IMLIcount;
-    std::copy(it->state.L_shist.begin(), it->state.L_shist.end(), L_shist.begin());
-    std::copy(it->state.S_slhist.begin(), it->state.S_slhist.end(), S_slhist.begin());
-    std::copy(it->state.T_slhist.begin(), it->state.T_slhist.end(), T_slhist.begin());
+    Sstate.WG = it->WG;
+    Sstate.WP = it->WP;
+    std::copy(it->IMHIST.begin(), it->IMHIST.end(), IMHIST.begin());
+    IMLIcount = it->IMLIcount;
+    std::copy(it->L_shist.begin(), it->L_shist.end(), L_shist.begin());
+    std::copy(it->S_slhist.begin(), it->S_slhist.end(), S_slhist.begin());
+    std::copy(it->T_slhist.begin(), it->T_slhist.end(), T_slhist.begin());
   }
   if (TAGESCL64KB_LOOP)
-    Sstate.ltable = it->state.ltable;
+    Sstate.ltable = it->ltable;
   // Restore predictor states
   RestorePredictorstates(key);
-  auto& key_pindex = predictor_states.get<0>();
-  auto pit = key_pindex.upper_bound(key);
-  it = key_index.upper_bound(key);
-  if (pit != key_pindex.end())
-    key_pindex.erase(pit, key_pindex.end());
-  if (it != key_index.end())
-    key_index.erase(it, key_index.end());
+  predictor_states.erase_after(key);
+  checkpoints.erase_after(key);
 }
 
 void TAGE64K::RetireCheckpoint(Counter key) {
-  auto& key_index = checkpoints.get<0>();
-  auto& key_pindex = predictor_states.get<0>();
-  auto it = key_index.find(key);
-  auto pit = key_pindex.find(key);
-  // assert(it != key_index.end()); // key can be not exist
-  assert(pit != key_pindex.end());  // Ensure the checkpoint exists
-  if (it != key_index.end())
-    key_index.erase(it);
-  if (pit != key_pindex.end())
-    key_pindex.erase(pit);
+  assert(predictor_states.find(key));  // the checkpoint may not exist
+  checkpoints.retire(key);
+  predictor_states.retire(key);
   // No live checkpoint can restore a write older than the oldest one
-  const uint64_t keep = key_index.empty() ? gehl_undo_base + gehl_undo.size() : key_index.begin()->state.gehl_undo_pos;
+  const uint64_t keep = checkpoints.empty() ? gehl_undo_base + gehl_undo.size() : checkpoints.front().gehl_undo_pos;
   for (; gehl_undo_base < keep; gehl_undo_base++)
     gehl_undo.pop_front();
 }
@@ -1314,11 +1285,9 @@ void TAGE64K::NonSpecUpdateAtCond(UINT64 PC, OpType opType, bool resolveDir, boo
   if (SPEC_LEVEL < BP_PRED_ONOFF_SPEC_UPDATE_S_ONOFF_UPDATE_N_ON)
     UpdatePredictor(PC, opType, resolveDir, predDir, branchTarget, Pstate);
   else {
-    auto& key_index = predictor_states.get<0>();
-    auto pit = key_index.find(branch_id);
-    assert(pit != key_index.end());
-    auto& mutable_state = const_cast<PredictorStates&>(pit->state);
-    UpdatePredictor(PC, opType, resolveDir, predDir, branchTarget, mutable_state);
+    PredictorStates* pit = predictor_states.find(branch_id);
+    assert(pit);
+    UpdatePredictor(PC, opType, resolveDir, predDir, branchTarget, *pit);
   }
 }
 

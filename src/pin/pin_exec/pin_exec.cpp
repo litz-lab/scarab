@@ -414,12 +414,17 @@ enum {
   PX_CF_REG,
   PX_CF_FORCE_WPNM
 };
+// a control-flow instruction's constant arg: its sp_delta (capture_blocked_cf) in the low 32 bits
+const ADDRINT PX_CF_ARG_CALL = 1ull << 32;      // pushes its next address
+const ADDRINT PX_CF_ARG_NO_CHECK = 1ull << 33;  // a far transfer: no blocked_cf
 
 // The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
 // control-flow check, then checkpoint and the scarab protocol.
 ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
-  const CONTEXT* ctxt = at_capture_site ? (const CONTEXT*)*a++ : nullptr;
+  const UINT32 cf = (flags >> PX_CF_SHIFT) & 7;
+  const CONTEXT* ctxt = (at_capture_site || cf != PX_CF_NONE) ? (const CONTEXT*)*a++ : nullptr;
+  const ADDRINT cf_arg = (cf != PX_CF_NONE) ? *a++ : PX_CF_ARG_NO_CHECK;
   if (ctxt && rightpath_exc_pending())  // its dummy jump checkpoints the live context; the handler starts a trace
     handle_rightpath_exc(ctxt);
   ASSERTM(0, !rightpath_exc_pending(), "Right-path exception pending at a non-capture site %" PRIx64 "\n",
@@ -427,8 +432,17 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
   const Dec_Vals v = pin_decoder_parse(flags, a);
   const ADDRINT* p = v.end;
   const UINT32 write_size = (flags & PX_ONE_MEM) ? (UINT32)*p++ : 0;
-  const UINT32 cf = (flags >> PX_CF_SHIFT) & 7;
   const ADDRINT reg_target = (cf == PX_CF_REG) ? *p++ : 0;
+  // blocked_cf on the target the control-flow check reads (insert_blocked_cf_capture for the separate calls)
+  if (!(cf_arg & PX_CF_ARG_NO_CHECK)) {
+    const bool in_mem = cf == PX_CF_RET || cf == PX_CF_MEM;
+    const ADDRINT target = in_mem                                     ? v.ld_ea
+                           : (cf == PX_CF_COND || cf == PX_CF_DIRECT) ? info->st.branch_target
+                           : (cf == PX_CF_REG)                        ? reg_target
+                                                                      : 0;
+    if (blocked_cf(target, in_mem, cf == PX_CF_COND ? v.taken : true))
+      capture_blocked_cf(ctxt, (INT32)cf_arg, (cf_arg & PX_CF_ARG_CALL) ? iaddr + info->st.size : 0);
+  }
   ADDRINT ea = 0;
   if (flags & PX_RESTEER) {  // resteer_ea for the one memory operand: its size, read and write bits
     const ADDRINT op = *p++;
@@ -507,8 +521,26 @@ bool insert_merged_calls(const INS& ins) {
   uns nargs = 0;
   IARGLIST args = IARGLIST_Alloc();
   const bool capture_site = is_capture_site(ins);
-  if (capture_site) {  // the right-path exception and the pending redirect run in ins_before with the live context
+  const bool is_cf = INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins);
+  // the right-path exception, the pending redirect and blocked_cf run in ins_before with the live context
+  if (capture_site || is_cf) {
     IARGLIST_AddArguments(args, IARG_CONST_CONTEXT, IARG_END);
+    nargs++;
+  }
+  if (is_cf) {
+    INT32 sp_delta = 0;
+    ADDRINT cf_arg = 0;
+    if (INS_IsFarRet(ins) || INS_IsFarCall(ins) || INS_IsFarJump(ins)) {
+      cf_arg = PX_CF_ARG_NO_CHECK;
+    } else if (INS_IsRet(ins)) {
+      const xed_decoded_inst_t* xedd = INS_XedDec(ins);
+      sp_delta = sizeof(ADDRINT) +
+                 (xed_decoded_inst_get_immediate_width(xedd) ? xed_decoded_inst_get_unsigned_immediate(xedd) : 0);
+    } else if (INS_IsCall(ins)) {
+      sp_delta = -(INT32)sizeof(ADDRINT);
+      cf_arg = PX_CF_ARG_CALL;
+    }
+    IARGLIST_AddArguments(args, IARG_ADDRINT, cf_arg | (UINT32)sp_delta, IARG_END);
     nargs++;
   }
   UINT32 flags = pin_decoder_add_before_args(ins, info, args, &nargs);
@@ -649,7 +681,8 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 
       xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
       insert_wrongpath_mem_resteer(ins);
-      insert_blocked_cf_capture(ins);
+      if (!merged_ins(ins))
+        insert_blocked_cf_capture(ins);
       if (insert_merged_calls(ins))
         return;
 

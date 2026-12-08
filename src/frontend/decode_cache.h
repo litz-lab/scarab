@@ -88,6 +88,8 @@ struct DecodedInst {
   // uop decoder: the uops of each memory shape seen so far
   Uop_Variant uops;
   std::vector<Uop_Variant>* more_uops;
+
+  struct PcEntry* pc_entry;  // its PC's entry (decode_cache.cc), so holders of the pointer need no lookup
 };
 
 // Per core (each core's trace has its own address space), one entry per {PC, instruction bytes}:
@@ -102,6 +104,10 @@ DecodedInst* decode_cache_insert(uns proc_id, uint64_t pc, const DecodedInst& de
 void decode_cache_make_current(uns proc_id, uint64_t pc, DecodedInst* decoded);
 // Wrong-path visibility: records the core fetching the PC on the path as inst inst_uid.
 void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid);
+// The same for an instruction that holds its entry (a current encoding of the PC).
+void decode_cache_note_fetch_entry(const DecodedInst* decoded, uint64_t inst_uid);
+// The PC's current encoding, for an instruction that holds an entry of that PC.
+DecodedInst* decode_cache_current(const DecodedInst* decoded);
 // The PC's current encoding if the core had fetched it on the path by inst inst_uid, else null.
 DecodedInst* decode_cache_find_fetched(uns proc_id, uint64_t pc, uint64_t inst_uid);
 #endif

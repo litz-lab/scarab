@@ -54,11 +54,16 @@ extern ADDRINT next_eip;
 extern Client* scarab;
 extern bool                      op_mailbox_full;
 
-// PIN's next batch of ops for scarab, and the op staged until the next instruction gives its next address
-// (op_mailbox_full). In PIN, both are slots of op_ring: the staged op is built in place at tail.
+// PIN's next batch of ops for scarab, the op staged until the next instruction gives its next address
+// (op_mailbox_full), and the op the decoder builds. In PIN, all are slots of op_ring: the staged op at tail and
+// the built one after it, so staging it after pushing the previous one copies nothing.
 struct Pin_Op_Buffer {
 #ifdef SCARAB_IN_PIN
   compressed_op& staged() { return op_ring.at(op_ring.tail); }
+  compressed_op& build_slot() {
+    ASSERTX(op_ring.tail + 1 - op_ring.head < Op_Ring::SIZE);
+    return op_ring.at(op_ring.tail + 1);
+  }
   void push_back(const compressed_op& op) {
     ASSERTX(op_ring.tail - op_ring.head < Op_Ring::SIZE - 1);
     compressed_op& slot = op_ring.at(op_ring.tail++);
@@ -72,8 +77,9 @@ struct Pin_Op_Buffer {
   void clear() { op_ring.tail = op_ring.published; }
 #else
   ScarabOpBuffer_type ops;
-  compressed_op mailbox;
+  compressed_op mailbox, build;
   compressed_op& staged() { return mailbox; }
+  compressed_op& build_slot() { return build; }
   void push_back(const compressed_op& op) { ops.push_back(op); }
   compressed_op& back() { return ops.back(); }
   size_t size() const { return ops.size(); }

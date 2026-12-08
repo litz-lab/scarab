@@ -43,6 +43,10 @@ void pin_decoder_init(bool translate_x87_regs, std::ostream* err_ostream);
 void            pin_decoder_insert_analysis_functions(const INS& ins);
 void            insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
 ctype_pin_inst* pin_decoder_get_latest_inst();
+// Supplied by the tool: where the decoder builds the current instruction's op, and the op that takes iaddr's
+// AFTER values (null: not needed).
+ctype_pin_inst* pin_decoder_build_slot();
+ctype_pin_inst* pin_decoder_after_slot(ADDRINT iaddr);
 
 // Merged analysis calls: a caller (pin_exec) can fold the decoder's per-instruction work into its own single
 // call. pin_decoder_add_*_args append only the ADDRINT args the instruction needs and return flags; the

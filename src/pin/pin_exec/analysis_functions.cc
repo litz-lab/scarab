@@ -113,6 +113,12 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   return reason;
 }
 
+// For instrumentation: a static target that is runnable now stays runnable (runnable is never shrunk), so the
+// instruction needs no runtime check for it.
+bool wrongpath_runnable(ADDRINT addr) {
+  return wrongpath_reason(addr) == WPNM_NOT_IN_WPNM;
+}
+
 Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
   const Wrongpath_Nop_Mode_Reason reason = wrongpath_reason(addr);
   if (reason != WPNM_NOT_IN_WPNM)

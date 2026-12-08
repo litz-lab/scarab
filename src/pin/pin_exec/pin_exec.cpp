@@ -216,17 +216,22 @@ void sync_brk_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
 }
 #endif
 
+static bool fallthrough_needs_check(const INS& ins) {
+  return INS_HasFallThrough(ins) && !wrongpath_runnable(INS_NextAddress(ins));
+}
+
+static bool direct_target_runnable(const INS& ins) {
+  return INS_IsDirectControlFlow(ins) && !INS_IsFarJump(ins) && !INS_IsFarCall(ins) &&
+         wrongpath_runnable(INS_DirectControlFlowTargetAddress(ins));
+}
+
 void insert_logging(const INS& ins) {
   if(INS_Category(ins) == XED_CATEGORY_COND_BR) {
-    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(logging), IARG_ADDRINT,
-                   INS_NextAddress(ins), IARG_ADDRINT, INS_Address(ins),
-                   IARG_BOOL, INS_HasFallThrough(ins), IARG_BRANCH_TAKEN,
-                   IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(logging), IARG_ADDRINT, INS_NextAddress(ins), IARG_ADDRINT,
+                   INS_Address(ins), IARG_BOOL, fallthrough_needs_check(ins), IARG_BRANCH_TAKEN, IARG_END);
   } else {
-    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(logging), IARG_ADDRINT,
-                   INS_NextAddress(ins), IARG_ADDRINT, INS_Address(ins),
-                   IARG_BOOL, INS_HasFallThrough(ins), IARG_BOOL, false,
-                   IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(logging), IARG_ADDRINT, INS_NextAddress(ins), IARG_ADDRINT,
+                   INS_Address(ins), IARG_BOOL, fallthrough_needs_check(ins), IARG_BOOL, false, IARG_END);
   }
 }
 
@@ -251,6 +256,8 @@ void insert_checks_for_control_flow(const INS& ins) {
                    IARG_END);
   } else if (INS_IsBranch(ins) || INS_IsCall(ins)) {
     if (INS_IsDirectControlFlow(ins)) {
+      if (direct_target_runnable(ins))
+        return;
       if(INS_Category(ins) == XED_CATEGORY_COND_BR) {
         INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_nonret_control_ins), IARG_BRANCH_TAKEN, IARG_ADDRINT,
                        INS_DirectControlFlowTargetAddress(ins), IARG_END);
@@ -313,7 +320,7 @@ void insert_branch_context_saves(const INS& ins) {
 
 void insert_blocked_cf_capture(const INS& ins) {
   if (!(INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins)) || INS_IsFarRet(ins) || INS_IsFarCall(ins) ||
-      INS_IsFarJump(ins))
+      INS_IsFarJump(ins) || direct_target_runnable(ins))
     return;
   INT32 sp_delta = 0;
   ADDRINT push = 0;
@@ -417,6 +424,7 @@ enum {
 // a control-flow instruction's constant arg: its sp_delta (capture_blocked_cf) in the low 32 bits
 const ADDRINT PX_CF_ARG_CALL = 1ull << 32;      // pushes its next address
 const ADDRINT PX_CF_ARG_NO_CHECK = 1ull << 33;  // a far transfer: no blocked_cf
+const ADDRINT PX_CF_ARG_RUNNABLE = 1ull << 34;  // a direct target runnable at instrumentation: no target checks
 
 // The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
 // control-flow check, then checkpoint and the scarab protocol.
@@ -434,7 +442,7 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
   const UINT32 write_size = (flags & PX_ONE_MEM) ? (UINT32)*p++ : 0;
   const ADDRINT reg_target = (cf == PX_CF_REG) ? *p++ : 0;
   // blocked_cf on the target the control-flow check reads (insert_blocked_cf_capture for the separate calls)
-  if (!(cf_arg & PX_CF_ARG_NO_CHECK)) {
+  if (!(cf_arg & (PX_CF_ARG_NO_CHECK | PX_CF_ARG_RUNNABLE))) {
     const bool in_mem = cf == PX_CF_RET || cf == PX_CF_MEM;
     const ADDRINT target = in_mem                                     ? v.ld_ea
                            : (cf == PX_CF_COND || cf == PX_CF_DIRECT) ? info->st.branch_target
@@ -463,10 +471,12 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
       check_ret_control_ins(v.ld_ea, v.ld_size);
       break;
     case PX_CF_COND:
-      check_nonret_control_ins(v.taken, info->st.branch_target);
+      if (!(cf_arg & PX_CF_ARG_RUNNABLE))
+        check_nonret_control_ins(v.taken, info->st.branch_target);
       break;
     case PX_CF_DIRECT:
-      check_nonret_control_ins(true, info->st.branch_target);
+      if (!(cf_arg & PX_CF_ARG_RUNNABLE))
+        check_nonret_control_ins(true, info->st.branch_target);
       break;
     case PX_CF_MEM:
       check_nonret_control_mem_target(true, v.ld_ea, v.ld_size);
@@ -538,11 +548,13 @@ bool insert_merged_calls(const INS& ins) {
       sp_delta = -(INT32)sizeof(ADDRINT);
       cf_arg = PX_CF_ARG_CALL;
     }
+    if (direct_target_runnable(ins))
+      cf_arg |= PX_CF_ARG_RUNNABLE;
     IARGLIST_AddArguments(args, IARG_ADDRINT, cf_arg | (UINT32)sp_delta, IARG_END);
     nargs++;
   }
   UINT32 flags = pin_decoder_add_before_args(ins, info, args, &nargs);
-  if (INS_HasFallThrough(ins))
+  if (fallthrough_needs_check(ins))
     flags |= PX_FALLTHROUGH;
   if (capture_site)
     flags |= PX_CAPTURE_SITE;

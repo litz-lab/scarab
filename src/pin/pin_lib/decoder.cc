@@ -97,8 +97,8 @@ static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, uint8
 static const uns DEC_REG_SLOTS = 4;
 static UINT32 add_reg_val_args(const INS& ins, IARGLIST args, uns* nargs, IPOINT ipoint, const uint8_t* regs,
                                uns num_regs, AFUNPTR per_reg_fn);
-static void decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
-static void decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
+static ADDRINT decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
+static ADDRINT decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
 void fill_register_values(ctype_pin_inst* inst, bool is_dst, const deque<Pin_Reg_Val>& global_vals, int reg_count);
 void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info);
 void create_compressed_op_after(ADDRINT iaddr);
@@ -495,12 +495,14 @@ const ADDRINT* pin_decoder_after(ADDRINT iaddr, UINT32 flags, const ADDRINT* a) 
   return a + ((flags >> 8) & 7);
 }
 
-static void decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+static ADDRINT decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_before(info, iaddr, flags, pin_decoder_parse(flags, a));
+  return 0;
 }
 
-static void decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+static ADDRINT decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_after(iaddr, flags, a);
+  return 0;
 }
 
 // Only GPR values reach the op (fill_register_values), so only GPR operands are captured.

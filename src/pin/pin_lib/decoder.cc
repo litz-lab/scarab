@@ -81,8 +81,6 @@ static void init_reg_scarab_to_pin_map() {
 }
 
 /********************* Private Functions Prototypes ***************************/
-ctype_pin_inst* get_inst_info_obj(const INS& ins);
-
 void insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
 void print_err_if_invalid(ctype_pin_inst* info, const INS& ins);
 
@@ -140,14 +138,28 @@ void pin_decoder_insert_analysis_functions(const INS& ins) {
   insert_analysis_functions(pin_decoder_prepare(ins), ins);
 }
 
+// PIN instruments an instruction again for each trace and register binding it compiles: reuse its decode
+// unless its bytes changed.
+static bool same_encoding(const ctype_pin_inst* info, const uint8_t* bytes, uint8_t size) {
+  uint64_t lsb, msb;
+  pack_inst_binary(bytes, size, &lsb, &msb);
+  return info->st.size == size && info->st.inst_binary_lsb == lsb && info->st.inst_binary_msb == msb;
+}
+
 ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
-  ctype_pin_inst*     info    = get_inst_info_obj(ins);
   xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
-  fill_in_basic_info(info, xed_ins);
   // INS_XedDec's byte pointer is PIN's reused decode buffer, not the instruction's bytes
   uint8_t bytes[XED_MAX_INSTRUCTION_BYTES];
-  const size_t copied = PIN_SafeCopy(bytes, (void*)INS_Address(ins), info->st.size);
-  assert(copied == info->st.size);
+  const uint8_t size = XED_INS_Size(xed_ins);
+  const size_t copied = PIN_SafeCopy(bytes, (void*)INS_Address(ins), size);
+  assert(copied == size);
+  ctype_pin_inst*& stored = inst_info_storage[INS_Address(ins)];
+  if (stored && same_encoding(stored, bytes, size))
+    return stored;
+  ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
+  init_ctype_pin_inst(info);
+  stored = info;
+  fill_in_basic_info(info, xed_ins);
   set_inst_binary(info, bytes);
 
   info->st.instruction_addr = INS_Address(ins);
@@ -184,19 +196,6 @@ void pin_decoder_print_unknown_opcodes() {
 }
 
 /*************************** Private Functions  *******************************/
-ctype_pin_inst* get_inst_info_obj(const INS& ins) {
-  ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
-  init_ctype_pin_inst(info);
-  inst_info_map_p lp   = inst_info_storage.find(INS_Address(ins));
-  if(lp == inst_info_storage.end()) {
-    inst_info_storage[INS_Address(ins)] = info;
-  } else {
-    // TODO_b: should we free the existing ctype_pin_inst at
-    // inst_info_storage[INS_Address(ins)]?
-  }
-  return info;
-}
-
 void insert_analysis_functions(ctype_pin_inst* info, const INS& ins) {
   uns nargs = 0;
   IARGLIST args = IARGLIST_Alloc();

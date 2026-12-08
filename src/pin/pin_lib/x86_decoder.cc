@@ -96,15 +96,22 @@ int dump_marker_type(const xed_decoded_inst_t* ins) {
   return 0;
 }
 
-// The first and last 8 of the instruction's st.size bytes
+// The first and last 8 of an instruction's size bytes, as inst_binary_lsb/msb hold them
+void pack_inst_binary(const uint8_t* bytes, uint8_t size, uint64_t* lsb, uint64_t* msb) {
+  *lsb = *msb = 0;
+  for (int ii = 0; (ii < 8) && (ii < size); ii++) {
+    *lsb = (*lsb << 8) + bytes[ii];
+  }
+  for (int ii = 0; (ii < 16) && (ii < size); ii++) {
+    *msb = (*msb << 8) + bytes[ii];
+  }
+}
+
 void set_inst_binary(ctype_pin_inst* info, const uint8_t* bytes) {
-  info->st.inst_binary_lsb = info->st.inst_binary_msb = 0;
-  for (int ii = 0; (ii < 8) && (ii < info->st.size); ii++) {
-    info->st.inst_binary_lsb = (info->st.inst_binary_lsb << 8) + bytes[ii];
-  }
-  for (int ii = 0; (ii < 16) && (ii < info->st.size); ii++) {
-    info->st.inst_binary_msb = (info->st.inst_binary_msb << 8) + bytes[ii];
-  }
+  uint64_t lsb, msb;  // st is packed: no pointers into it
+  pack_inst_binary(bytes, info->st.size, &lsb, &msb);
+  info->st.inst_binary_lsb = lsb;
+  info->st.inst_binary_msb = msb;
 }
 
 void fill_in_basic_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins) {

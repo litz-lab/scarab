@@ -534,11 +534,8 @@ bool insert_merged_calls(const INS& ins) {
 
 REG wrongpath_ea_regs[3];
 
-ADDRINT pass_ea(ADDRINT ea) {
-  return ea;
-}
-BOOL is_on_wrongpath() {
-  return on_wrongpath;
+ADDRINT resteer_ea(ADDRINT ea, UINT32 size, BOOL write) {
+  return on_wrongpath ? wrongpath_mem_ea(ea, size, write) : ea;
 }
 
 void insert_wrongpath_mem_resteer(const INS& ins) {
@@ -554,10 +551,8 @@ void insert_wrongpath_mem_resteer(const INS& ins) {
       continue;
     ASSERTM(0, n < 3, "More than 3 memory operands at %" PRIx64 "\n", (uint64_t)INS_Address(ins));
     const REG r = wrongpath_ea_regs[n++];
-    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(pass_ea), IARG_MEMORYOP_EA, i, IARG_RETURN_REGS, r, IARG_END);
-    INS_InsertIfCall(ins, IPOINT_BEFORE, AFUNPTR(is_on_wrongpath), IARG_END);
-    INS_InsertThenCall(ins, IPOINT_BEFORE, AFUNPTR(wrongpath_mem_ea), IARG_MEMORYOP_EA, i, IARG_UINT32, size, IARG_BOOL,
-                       INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS, r, IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(resteer_ea), IARG_MEMORYOP_EA, i, IARG_UINT32, size, IARG_BOOL,
+                   INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS, r, IARG_END);
     INS_RewriteMemoryOperand(ins, i, r);
   }
 }

@@ -49,18 +49,15 @@ KNOB<BOOL> Knob_translate_x87_regs(
   KNOB_MODE_WRITEONCE, "pintool", "translate_x87_regs", "1",
   "translate Pin's relative x87 regs to Scarab's absolute regs");
 
-// the most recently filled instruction
+// the most recently built instruction (a pin_decoder_build_slot)
 static ctype_pin_inst* filled_inst_info;
-static ctype_pin_inst  tmp_inst_info;
-
 
 /************************** Data Type Definitions *****************************/
 
 // Globals used for communication between analysis functions
-uint32_t       glb_opcode, glb_actually_taken;
-deque<ADDRINT> glb_ld_vaddrs, glb_st_vaddrs;
-deque<uint64_t> glb_ld_data;  // loaded value per load, captured at IPOINT_BEFORE (kept aligned with glb_ld_vaddrs)
-deque<Pin_Reg_Val> glb_src_vector_vals, glb_dst_vector_vals;
+// the BEFORE values go straight into pin_decoder_build_slot(), the AFTER ones into pin_decoder_after_slot()
+uint32_t glb_opcode, glb_actually_taken;
+static uns glb_num_lds, glb_num_sts;
 
 std::ostream*                                    glb_err_ostream;
 bool                                             glb_translate_x87_regs;
@@ -90,18 +87,16 @@ void get_ld_ea(ADDRINT addr, UINT32 size);
 void get_ld_ea2(ADDRINT addr1, ADDRINT addr2, UINT32 size);
 void get_st_ea(ADDRINT addr);
 void get_branch_dir(bool taken);
-void get_src_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size);
-void get_dst_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size);
+void get_src_vector_vals(ADDRINT val, UINT32 idx, UINT32 size);
+void get_dst_vector_vals(ADDRINT val, ADDRINT iaddr, UINT32 idx, UINT32 size);
 static inline bool is_arch_gpr(uint8_t reg_id);
-static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, uint8_t scarab_id);
+static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, const uint8_t* regs, uns idx);
 static const uns DEC_REG_SLOTS = 4;
 static UINT32 add_reg_val_args(const INS& ins, IARGLIST args, uns* nargs, IPOINT ipoint, const uint8_t* regs,
                                uns num_regs, AFUNPTR per_reg_fn);
 static ADDRINT decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
 static ADDRINT decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
-void fill_register_values(ctype_pin_inst* inst, bool is_dst, const deque<Pin_Reg_Val>& global_vals, int reg_count);
 void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info);
-void create_compressed_op_after(ADDRINT iaddr);
 
 void update_gather_scatter_num_ld_or_st(const ADDRINT                   iaddr,
                                         const gather_scatter_info::type type,
@@ -265,79 +260,51 @@ bool pin_decoder_dsts_fit_slots(ADDRINT prev_addr) {
 }
 
 UINT32 pin_decoder_add_prev_dst_args(const INS& ins, ADDRINT prev_addr, IARGLIST args, uns* nargs) {
+  ASSERTX(pin_decoder_dsts_fit_slots(prev_addr));  // no per-register calls: they would pass ins's address
   const ctype_pin_inst* info = inst_info_storage.at(prev_addr);
   return add_reg_val_args(ins, args, nargs, IPOINT_BEFORE, info->st.dst_regs, info->st.num_dst_regs,
                           (AFUNPTR)get_dst_vector_vals);
 }
 
-void create_compressed_op_after(ADDRINT iaddr) {
-  if (fast_forward_count)
-    return;
-
-  fill_register_values(filled_inst_info, true, glb_dst_vector_vals, filled_inst_info->st.num_dst_regs);
-}
-
-// int64_t heartbeat = 0;
+// Completes the op in pin_decoder_build_slot(), which already holds the BEFORE values: the per-PC info's
+// fields around them, zeros for the operands without a value, and the translated x87 registers.
 void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
   if(!fast_forward_count) {
     assert(inst_info_storage.count(iaddr) == 1);
-    filled_inst_info = info;
+    ctype_pin_inst* op = pin_decoder_build_slot();
+    memcpy(op, info, offsetof(ctype_pin_inst, srcs));
+    memcpy(&op->instruction_next_addr, &info->instruction_next_addr,
+           sizeof(ctype_pin_inst) - offsetof(ctype_pin_inst, instruction_next_addr));
+    for (uns i = 0; i < op->st.num_src_regs; ++i)
+      if (!is_arch_gpr(op->st.src_regs[i]))
+        op->srcs[i] = {};
+    memset(op->dests, 0, op->st.num_dst_regs * sizeof(Pin_Reg_Val));
+    filled_inst_info = op;
     if(glb_translate_x87_regs) {
-      // copy ctype_pin_inst to avoid clobbering it
-      memcpy(&tmp_inst_info, filled_inst_info, sizeof(ctype_pin_inst));
-      filled_inst_info = &tmp_inst_info;
-      // translate registers (no need to translate agen, since they won't be
-      // FP)
-      for (int i = 0; i < filled_inst_info->st.num_src_regs; ++i) {
-        filled_inst_info->st.src_regs[i] = absolute_reg(filled_inst_info->st.src_regs[i], glb_opcode, false);
+      // translate registers (no need to translate agen, since they won't be FP)
+      for (int i = 0; i < op->st.num_src_regs; ++i) {
+        op->st.src_regs[i] = absolute_reg(op->st.src_regs[i], glb_opcode, false);
       }
-      for (int i = 0; i < filled_inst_info->st.num_dst_regs; ++i) {
-        filled_inst_info->st.dst_regs[i] = absolute_reg(filled_inst_info->st.dst_regs[i], glb_opcode, true);
+      for (int i = 0; i < op->st.num_dst_regs; ++i) {
+        op->st.dst_regs[i] = absolute_reg(op->st.dst_regs[i], glb_opcode, true);
       }
-      fill_register_values(filled_inst_info, false, glb_src_vector_vals, filled_inst_info->st.num_src_regs);
       // update x87 state
       update_x87_stack_state(glb_opcode);
     }
 
-    uint num_lds = glb_ld_vaddrs.size();
-    assert(num_lds <= MAX_LD_NUM);
-    if (filled_inst_info->st.num_ld != num_lds) {
-      update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER,
-                                         num_lds, filled_inst_info);
+    assert(glb_num_lds <= MAX_LD_NUM);
+    if (op->st.num_ld != glb_num_lds) {
+      update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER, glb_num_lds, op);
     }
-    assert(filled_inst_info->st.num_ld == num_lds);
-    assert(glb_ld_data.size() == glb_ld_vaddrs.size());
-    for(uint ld = 0; ld < num_lds; ld++) {
-      filled_inst_info->ld_vaddr[ld] = glb_ld_vaddrs[ld];
-      filled_inst_info->ld_data[ld] = glb_ld_data[ld];
+    assert(glb_num_sts <= MAX_ST_NUM);
+    if (op->st.num_st != glb_num_sts) {
+      update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::SCATTER, glb_num_sts, op);
     }
-
-    uint num_sts = glb_st_vaddrs.size();
-    assert(num_sts <= MAX_ST_NUM);
-    if (filled_inst_info->st.num_st != num_sts) {
-      update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::SCATTER,
-                                         num_sts, filled_inst_info);
-    }
-    assert(filled_inst_info->st.num_st == num_sts);
-    for(uint st = 0; st < num_sts; st++) {
-      filled_inst_info->st_vaddr[st] = glb_st_vaddrs[st];
-    }
-
-    filled_inst_info->actually_taken = glb_actually_taken;
+    op->actually_taken = glb_actually_taken;
   }
   glb_opcode = 0;
-  glb_dst_vector_vals.clear();
-  glb_src_vector_vals.clear();
-  glb_ld_vaddrs.clear();
-  glb_ld_data.clear();
-  glb_st_vaddrs.clear();
+  glb_num_lds = glb_num_sts = 0;
   glb_actually_taken = 0;
-
-  // if (heartbeat % 100000000 == 0) {
-  //  (*glb_err_ostream) << "Heartbeat: " << heartbeat << std::endl <<
-  //  std::flush;
-  //}
-  // heartbeat += 1;
 }
 
 static uint64_t read_ld_data(ADDRINT addr, UINT32 size);
@@ -369,10 +336,9 @@ void get_gather_scatter_eas(bool is_gather, const CONTEXT* ctxt, PIN_MULTI_MEM_A
       if (is_load) {
         // Each gather element access is scalar-sized; capture it like a normal load
         // (read_ld_data zero-fills anything > 8 bytes).
-        glb_ld_vaddrs.push_back(addr);
-        glb_ld_data.push_back(read_ld_data(addr, gather_scatter_mem_access_infos[i].bytesAccessed));
+        get_ld_ea(addr, gather_scatter_mem_access_infos[i].bytesAccessed);
       } else
-        glb_st_vaddrs.push_back(addr);
+        get_st_ea(addr);
     }
   }
 }
@@ -391,19 +357,20 @@ static uint64_t read_ld_data(ADDRINT addr, UINT32 size) {
 }
 
 void get_ld_ea(ADDRINT addr, UINT32 size) {
-  glb_ld_vaddrs.push_back(addr);
-  glb_ld_data.push_back(read_ld_data(addr, size));
+  ASSERTX(glb_num_lds < MAX_LD_NUM);
+  ctype_pin_inst* op = pin_decoder_build_slot();
+  op->ld_vaddr[glb_num_lds] = addr;
+  op->ld_data[glb_num_lds++] = read_ld_data(addr, size);
 }
 
 void get_ld_ea2(ADDRINT addr1, ADDRINT addr2, UINT32 size) {
-  glb_ld_vaddrs.push_back(addr1);
-  glb_ld_vaddrs.push_back(addr2);
-  glb_ld_data.push_back(read_ld_data(addr1, size));
-  glb_ld_data.push_back(read_ld_data(addr2, size));
+  get_ld_ea(addr1, size);
+  get_ld_ea(addr2, size);
 }
 
 void get_st_ea(ADDRINT addr) {
-  glb_st_vaddrs.push_back(addr);
+  ASSERTX(glb_num_sts < MAX_ST_NUM);
+  pin_decoder_build_slot()->st_vaddr[glb_num_sts++] = addr;
 }
 
 void get_branch_dir(bool taken) {
@@ -437,19 +404,19 @@ static UINT32 add_reg_val_args(const INS& ins, IARGLIST args, uns* nargs, IPOINT
     *nargs += slot;
   } else {
     for (uns i = 0; i < num_regs; i++)
-      insert_reg_val_call(ins, ipoint, per_reg_fn, regs[i]);
+      insert_reg_val_call(ins, ipoint, per_reg_fn, regs, i);
   }
   return flags;
 }
 
-// Pushes the slot values for the GPR operands, in operand order (fill_register_values consumes them).
-static void push_reg_slots(deque<Pin_Reg_Val>& vals, const uint8_t* regs, uns num_regs, UINT32 flags,
-                           const ADDRINT* slot_vals) {
+// Stores the slot values into vals[] at their GPR operands' indices.
+static void put_reg_slots(Pin_Reg_Val* vals, const uint8_t* regs, uns num_regs, UINT32 flags,
+                          const ADDRINT* slot_vals) {
   uns n = (flags >> 8) & 7, slot = 0;
   for (uns i = 0; i < num_regs && slot < n; i++) {
     if (!is_arch_gpr(regs[i]))
       continue;
-    vals.push_back({(uint16_t)regs[i], (uint64_t)slot_vals[slot], (uint8_t)(((flags >> (16 + 4 * slot)) & 0xF) * 8)});
+    vals[i] = {(uint16_t)regs[i], (uint64_t)slot_vals[slot], (uint8_t)(((flags >> (16 + 4 * slot)) & 0xF) * 8)};
     slot++;
   }
 }
@@ -484,16 +451,15 @@ void pin_decoder_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const
       get_st_ea(v.st_ea);
     if (flags & DEC_CF)
       get_branch_dir(v.taken);
-    push_reg_slots(glb_src_vector_vals, info->st.src_regs, info->st.num_src_regs, flags, v.regs);
+    put_reg_slots(pin_decoder_build_slot()->srcs, info->st.src_regs, info->st.num_src_regs, flags, v.regs);
   }
   create_compressed_op(iaddr, info);
 }
 
 const ADDRINT* pin_decoder_after(ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
-  if (!fast_forward_count) {
-    push_reg_slots(glb_dst_vector_vals, filled_inst_info->st.dst_regs, filled_inst_info->st.num_dst_regs, flags, a);
-    create_compressed_op_after(iaddr);
-  }
+  ctype_pin_inst* op = fast_forward_count ? nullptr : pin_decoder_after_slot(iaddr);
+  if (op)
+    put_reg_slots(op->dests, op->st.dst_regs, op->st.num_dst_regs, flags, a);
   return a + ((flags >> 8) & 7);
 }
 
@@ -507,43 +473,38 @@ static ADDRINT decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 f
   return 0;
 }
 
-// Only GPR values reach the op (fill_register_values), so only GPR operands are captured.
-static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, uint8_t scarab_id) {
-  if (!is_arch_gpr(scarab_id))
+// Only GPR values reach the op, so only GPR operands are captured. idx: the operand's index in regs (and in
+// the op's srcs or dests); size packs the value's size in bits and the register id.
+static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, const uint8_t* regs, uns idx) {
+  if (!is_arch_gpr(regs[idx]))
     return;
-  auto it = reg_scarab_to_pin_map.find(scarab_id);
+  auto it = reg_scarab_to_pin_map.find(regs[idx]);
   REG pin_reg = (it != reg_scarab_to_pin_map.end()) ? it->second : REG_INVALID_;
+  const UINT32 size_id = (REG_valid(pin_reg) ? (UINT32)(REG_Size(pin_reg) * 8) : 0) | ((UINT32)regs[idx] << 8);
+  IARGLIST args = IARGLIST_Alloc();
   if (REG_valid(pin_reg))
-    INS_InsertCall(ins, ipoint, fn, IARG_REG_VALUE, pin_reg, IARG_ADDRINT, (ADDRINT)scarab_id, IARG_UINT32,
-                   (UINT32)(REG_Size(pin_reg) * 8), IARG_END);
+    IARGLIST_AddArguments(args, IARG_REG_VALUE, pin_reg, IARG_END);
   else
-    INS_InsertCall(ins, ipoint, fn, IARG_ADDRINT, (ADDRINT)0, IARG_ADDRINT, (ADDRINT)scarab_id, IARG_UINT32, 0,
-                   IARG_END);
+    IARGLIST_AddArguments(args, IARG_ADDRINT, (ADDRINT)0, IARG_END);
+  if (fn == (AFUNPTR)get_dst_vector_vals)
+    IARGLIST_AddArguments(args, IARG_INST_PTR, IARG_END);
+  INS_InsertCall(ins, ipoint, fn, IARG_IARGLIST, args, IARG_UINT32, idx, IARG_UINT32, size_id, IARG_END);
+  IARGLIST_Free(args);
 }
 
-void get_src_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size) {
-  glb_src_vector_vals.push_back({(uint16_t)scarab_id, (uint64_t)val, (uint8_t)size});
+void get_src_vector_vals(ADDRINT val, UINT32 idx, UINT32 size_id) {
+  if (!fast_forward_count)
+    pin_decoder_build_slot()->srcs[idx] = {(uint16_t)(size_id >> 8), (uint64_t)val, (uint8_t)size_id};
 }
 
-void get_dst_vector_vals(ADDRINT val, ADDRINT scarab_id, UINT32 size) {
-  glb_dst_vector_vals.push_back({(uint16_t)scarab_id, (uint64_t)val, (uint8_t)size});
+void get_dst_vector_vals(ADDRINT val, ADDRINT iaddr, UINT32 idx, UINT32 size_id) {
+  ctype_pin_inst* op = fast_forward_count ? nullptr : pin_decoder_after_slot(iaddr);
+  if (op)
+    op->dests[idx] = {(uint16_t)(size_id >> 8), (uint64_t)val, (uint8_t)size_id};
 }
 
 static inline bool is_arch_gpr(uint8_t reg_id) {
   return reg_id >= SCARAB_REG_RAX && reg_id <= SCARAB_REG_R15;
-}
-
-void fill_register_values(ctype_pin_inst* inst, bool is_dst, const deque<Pin_Reg_Val>& global_vals, int reg_count) {
-  // global_vals holds the GPR operands only, in operand order
-  uns k = 0;
-  for (int i = 0; i < reg_count; ++i) {
-    uint8_t id = is_dst ? inst->st.dst_regs[i] : inst->st.src_regs[i];
-    if (!is_arch_gpr(id))
-      continue;
-    ASSERTX(k < global_vals.size() && global_vals[k].id == id);
-    (is_dst ? inst->dests : inst->srcs)[i] = global_vals[k++];
-  }
-  ASSERTX(k == global_vals.size());
 }
 
 void update_gather_scatter_num_ld_or_st(const ADDRINT                   iaddr,

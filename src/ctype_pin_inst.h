@@ -68,7 +68,7 @@ typedef struct Pin_Reg_Val_struct {
   uint16_t id;
   uint64_t val;
   uint8_t size;
-} Pin_Reg_Val;
+} __attribute__((packed)) Pin_Reg_Val;  // 11 bytes: srcs[] and dests[] are most of ctype_pin_inst
 
 enum MemHint {
   NONE,

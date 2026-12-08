@@ -60,28 +60,41 @@ struct PcEntry {
 };
 static std::unordered_map<uint64_t, PcEntry> pcs[MAX_NUM_PROCS];
 
-DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
+// The PC's entry, null if none; the last hit per PC slot sits in front of the map (entries never move)
+static PcEntry* find_pc(uns proc_id, uint64_t pc) {
+  struct Recent {
+    uint64_t pc;
+    PcEntry* entry;
+  };
+  static Recent recent[MAX_NUM_PROCS][4096];
+  Recent& r = recent[proc_id][(pc ^ pc >> 12) & 4095];
+  if (r.entry && r.pc == pc)
+    return r.entry;
   auto it = pcs[proc_id].find(pc);
-  return it == pcs[proc_id].end() ? nullptr : it->second.current;
+  if (it == pcs[proc_id].end())
+    return nullptr;
+  r = {pc, &it->second};
+  return r.entry;
+}
+
+DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
+  const PcEntry* e = find_pc(proc_id, pc);
+  return e ? e->current : nullptr;
 }
 
 void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid) {
-  auto it = pcs[proc_id].find(pc);
-  if (it == pcs[proc_id].end() || !it->second.current)  // a PT fake or trace patch decodes nothing
+  PcEntry* e = find_pc(proc_id, pc);
+  if (!e || !e->current)  // a PT fake or trace patch decodes nothing
     return;
-  PcEntry& e = it->second;
-  if (e.fetched != e.current) {
-    e.fetched = e.current;
-    e.fetched_uid = inst_uid;
+  if (e->fetched != e->current) {
+    e->fetched = e->current;
+    e->fetched_uid = inst_uid;
   }
 }
 
 DecodedInst* decode_cache_find_fetched(uns proc_id, uint64_t pc, uint64_t inst_uid) {
-  auto it = pcs[proc_id].find(pc);
-  if (it == pcs[proc_id].end())
-    return nullptr;
-  const PcEntry& e = it->second;
-  return e.current && e.fetched == e.current && e.fetched_uid <= inst_uid ? e.current : nullptr;
+  const PcEntry* e = find_pc(proc_id, pc);
+  return e && e->current && e->fetched == e->current && e->fetched_uid <= inst_uid ? e->current : nullptr;
 }
 
 DecodedInst* decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, uint64_t msb, uint8_t size) {
@@ -103,7 +116,8 @@ DecodedInst* decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, 
 }
 
 void decode_cache_make_current(uns proc_id, uint64_t pc, DecodedInst* decoded) {
-  DecodedInst*& cur = pcs[proc_id][pc].current;
+  PcEntry* e = find_pc(proc_id, pc);
+  DecodedInst*& cur = (e ? *e : pcs[proc_id][pc]).current;
   if (cur && cur != decoded)
     STAT_EVENT(proc_id, DECODE_CACHE_REENCODE);
   cur = decoded;

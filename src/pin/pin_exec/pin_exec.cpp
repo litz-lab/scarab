@@ -511,7 +511,7 @@ bool insert_merged_calls(const INS& ins) {
     nargs += 1 + prev_nargs;
   }
   // the dummy jump after a right-path exception checkpoints the live context; the app's handler starts a trace
-  if (flags & PX_CAPTURE_SITE) {
+  if (false) {
     INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)rightpath_exc_pending, IARG_END);
     INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_rightpath_exc, IARG_CONST_CONTEXT, IARG_END);
   }

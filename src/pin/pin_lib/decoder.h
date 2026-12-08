@@ -72,12 +72,13 @@ const ADDRINT* pin_decoder_after(ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
 bool pin_decoder_dsts_fit_slots(ADDRINT prev_addr);
 UINT32 pin_decoder_add_prev_dst_args(const INS& ins, ADDRINT prev_addr, IARGLIST args, uns* nargs);
 
-// An analysis routine taking a variable number of ADDRINT args: one instantiation per count.
-typedef void (*Merged_Impl)(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
+// An analysis routine taking a variable number of ADDRINT args: one instantiation per count. Its return value
+// can rewrite a memory operand (IARG_RETURN_REGS).
+typedef ADDRINT (*Merged_Impl)(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
 template <Merged_Impl F, typename... A>
-void merged_entry_n(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, A... a) {
+ADDRINT merged_entry_n(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, A... a) {
   const ADDRINT v[] = {0, (ADDRINT)a...};
-  F(info, iaddr, flags, v + 1);
+  return F(info, iaddr, flags, v + 1);
 }
 template <Merged_Impl F, size_t... J>
 AFUNPTR merged_entry_of(std::index_sequence<J...>) {

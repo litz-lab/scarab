@@ -54,6 +54,7 @@
 #include "analysis_functions.h"
 #include "exception_handling.h"
 #include "globals.h"
+#include "main_loop.h"
 #include "read_mem_map.h"
 #include "scarab_interface.h"
 #include "utils.h"
@@ -62,6 +63,7 @@
 #include "../pin_lib/decoder.h"
 #include "../pin_lib/message_queue_interface_lib.h"
 #include "../pin_lib/pin_scarab_common_lib.h"
+#undef THREADID  // pin_api_to_xed.h maps it to uint32_t; PIN callbacks need PIN's own type (int in Pin 4)
 
 /* ===================================================================== */
 
@@ -104,8 +106,19 @@ KNOB<UINT64> KnobDebugPrintEndUid(KNOB_MODE_WRITEONCE, "pintool",
 KNOB<UINT64> KnobStartRip(KNOB_MODE_WRITEONCE, "pintool", "rip", "0",
                           "the starting rip of the program");
 
-KNOB<bool> KnobTrackAtInstrumentation(KNOB_MODE_WRITEONCE, "pintool", "track_at_instr", "true",
-                                      "Track RIP at instrumentation time instead of execution time");
+#ifdef SCARAB_IN_PIN
+#define LAZY_CTXT_DEFAULT "1"
+#else
+#define LAZY_CTXT_DEFAULT "0"  // ending batches at branches costs a socket round trip each
+#endif
+KNOB<bool> KnobLazyCtxt(KNOB_MODE_WRITEONCE, "pintool", "lazy_ctxt", LAZY_CTXT_DEFAULT,
+                        "End batches at control-flow ops and capture the context only on a redirect, instead of "
+                        "saving it after every control-flow op");
+
+KNOB<bool> KnobCheckpointMemOps(
+    KNOB_MODE_WRITEONCE, "pintool", "checkpoint_mem_ops", "false",
+    "Also checkpoint the context before memory instructions, so scarab can "
+    "recover to them (e.g. load speculation); by default only branches are recovery points");
 
 // PinPlay note: with the SDE pinkit, libsde provides pinplay_engine and the
 // -log/-replay knobs; the tool just inits through SDE (see main), so nothing is
@@ -175,6 +188,10 @@ void sync_fds() {
 }
 
 void sync_fs_base(THREADID tid, CONTEXT* ctxt, INT32, VOID*) {
+#if PIN_PRODUCT_VERSION_MAJOR >= 4
+  // Pin 4 loads the app's FS base from the CONTEXT itself.
+  return;
+#endif
   ADDRINT fsb = 0;
   PIN_GetContextRegval(ctxt, REG_SEG_FS_BASE, (UINT8*)&fsb);
   // ARCH_SET_FS, 0x1002 (ref. arch/x86/include/uapi/asm/prctl.h)
@@ -216,8 +233,7 @@ void insert_logging(const INS& ins) {
 void insert_check_for_magic_instructions(const INS& ins) {
   if(INS_IsXchg(ins) && INS_OperandReg(ins, 0) == REG_GCX &&
      INS_OperandReg(ins, 1) == REG_GCX) {
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_scarab_marker,
-                   IARG_REG_VALUE, REG_RCX, IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_scarab_marker, IARG_REG_VALUE, LEVEL_BASE::REG_RCX, IARG_END);
   }
 }
 
@@ -230,26 +246,23 @@ void insert_processing_for_syscalls(const INS& ins) {
 }
 
 void insert_checks_for_control_flow(const INS& ins) {
-  if(INS_IsRet(ins)) {
-    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_ret_control_ins),
-                   IARG_MEMORYREAD_EA, IARG_MEMORYREAD_SIZE, IARG_CONTEXT,
+  if (INS_IsRet(ins)) {
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_ret_control_ins), IARG_MEMORYREAD_EA, IARG_MEMORYREAD_SIZE,
                    IARG_END);
-  } else if(INS_IsBranchOrCall(ins)) {
-    if(INS_IsDirectBranchOrCall(ins)) {
+  } else if (INS_IsBranch(ins) || INS_IsCall(ins)) {
+    if (INS_IsDirectControlFlow(ins)) {
       if(INS_Category(ins) == XED_CATEGORY_COND_BR) {
-        INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_nonret_control_ins),
-                       IARG_BRANCH_TAKEN, IARG_ADDRINT,
-                       INS_DirectBranchOrCallTargetAddress(ins), IARG_END);
+        INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_nonret_control_ins), IARG_BRANCH_TAKEN, IARG_ADDRINT,
+                       INS_DirectControlFlowTargetAddress(ins), IARG_END);
       } else {
-        INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_nonret_control_ins),
-                       IARG_BOOL, true, IARG_ADDRINT,
-                       INS_DirectBranchOrCallTargetAddress(ins), IARG_END);
+        INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_nonret_control_ins), IARG_BOOL, true, IARG_ADDRINT,
+                       INS_DirectControlFlowTargetAddress(ins), IARG_END);
       }
-    } else if(INS_IsMemoryRead(ins)) {
+    } else if (INS_IsMemoryRead(ins)) {
       INS_InsertCall(ins, IPOINT_BEFORE,
                      AFUNPTR(check_nonret_control_mem_target), IARG_BOOL, true,
                      IARG_MEMORYREAD_EA, IARG_MEMORYREAD_SIZE, IARG_END);
-    } else if(INS_MaxNumRRegs(ins) > 0) {
+    } else if (INS_MaxNumRRegs(ins) > 0) {
       INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(check_nonret_control_ins),
                      IARG_BOOL, true, IARG_REG_VALUE, INS_RegR(ins, 0),
                      IARG_END);
@@ -262,22 +275,286 @@ void insert_checks_for_control_flow(const INS& ins) {
   }
 }
 
+ADDRINT redirect_is_pending() {
+  return redirect_pending || capture_pending;
+}
+
+// After the instruction's BEFORE calls: a deferred redirect runs with the live context.
+// PIN waits for scarab's decision right after a control-flow op: at a basic-block head (any trace entered
+// after a CF op starts a block), or for a REP iteration (CF_REP) at the REP itself or the instruction after
+// it -- PIN does not end blocks at REP instructions.
+bool is_capture_site(const INS& ins) {
+  const INS prev = INS_Prev(ins);
+  return !INS_Valid(prev) || INS_IsControlFlow(prev) || INS_HasRealRep(ins) || INS_HasRealRep(prev);
+}
+
+void set_capture_site(BOOL site) {
+  at_capture_site = site;
+}
+
+void insert_pending_redirect(const INS& ins) {
+  if (!lazy_ctxt || !is_capture_site(ins))
+    return;
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)redirect_is_pending, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)do_pending_redirect, IARG_CONST_CONTEXT, IARG_END);
+}
+
+void insert_branch_context_saves(const INS& ins) {
+  if (lazy_ctxt)  // the context is captured on redirect instead
+    return;
+  // scarab control flow: branches, calls, rets, and REP string ops (CF_REP, one uid per iteration)
+  if (INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins) || INS_HasRealRep(ins)) {
+    if (INS_IsValidForIpointAfter(ins))
+      INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
+    if (INS_IsValidForIpointTakenBranch(ins))
+      INS_InsertCall(ins, IPOINT_TAKEN_BRANCH, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
+  }
+}
+
+void insert_blocked_cf_capture(const INS& ins) {
+  if (!(INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins)) || INS_IsFarRet(ins) || INS_IsFarCall(ins) ||
+      INS_IsFarJump(ins))
+    return;
+  INT32 sp_delta = 0;
+  ADDRINT push = 0;
+  if (INS_IsRet(ins)) {
+    const xed_decoded_inst_t* xedd = INS_XedDec(ins);
+    sp_delta = sizeof(ADDRINT) +
+               (xed_decoded_inst_get_immediate_width(xedd) ? xed_decoded_inst_get_unsigned_immediate(xedd) : 0);
+  } else if (INS_IsCall(ins)) {
+    sp_delta = -(INT32)sizeof(ADDRINT);
+    push = INS_NextAddress(ins);
+  }
+  // the target as the control-flow checks see it: a wrong-path memory target may be unmapped, so it is read
+  // with PIN_SafeCopy, never by PIN (IARG_BRANCH_TARGET_ADDR)
+  IARGLIST target = IARGLIST_Alloc();
+  if (INS_IsDirectControlFlow(ins))
+    IARGLIST_AddArguments(target, IARG_ADDRINT, INS_DirectControlFlowTargetAddress(ins), IARG_BOOL, false, IARG_END);
+  else if (INS_IsMemoryRead(ins))
+    IARGLIST_AddArguments(target, IARG_MEMORYREAD_EA, IARG_BOOL, true, IARG_END);
+  else if (INS_MaxNumRRegs(ins) > 0)
+    IARGLIST_AddArguments(target, IARG_REG_VALUE, INS_RegR(ins, 0), IARG_BOOL, false, IARG_END);
+  else
+    IARGLIST_AddArguments(target, IARG_ADDRINT, 0, IARG_BOOL, false, IARG_END);
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)blocked_cf, IARG_IARGLIST, target, IARG_BRANCH_TAKEN, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)capture_blocked_cf, IARG_CONST_CONTEXT, IARG_ADDRINT,
+                     (ADDRINT)sp_delta, IARG_ADDRINT, push, IARG_END);
+  IARGLIST_Free(target);
+}
+
 void insert_processing_for_nonsyscall_instructions(const INS& ins) {
+  // the dummy jump after a right-path exception checkpoints the live context
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)rightpath_exc_pending, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_rightpath_exc, IARG_CONST_CONTEXT, IARG_END);
+
+  // Only branches are recovery points: they checkpoint the context after they execute.
+  const bool save_ctxt = KnobCheckpointMemOps.Value() && (INS_IsMemoryRead(ins) || INS_IsMemoryWrite(ins));
+  IARGLIST ctxt_arg = IARGLIST_Alloc();
+  if (save_ctxt)
+    IARGLIST_AddArguments(ctxt_arg, IARG_CONST_CONTEXT, IARG_END);
+  else
+    IARGLIST_AddArguments(ctxt_arg, IARG_PTR, nullptr, IARG_END);
+
   if(!INS_IsMemoryWrite(ins)) {
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)before_ins_no_mem, IARG_CONTEXT,
-                   IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)before_ins_no_mem, IARG_IARGLIST, ctxt_arg, IARG_END);
   } else {
     if (!INS_HasScatteredMemoryAccess(ins)) {
       // Single memory op (known size); scatter/gather -> multi-mem path below
-      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)before_ins_one_mem,
-                     IARG_CONTEXT, IARG_MEMORYWRITE_EA, IARG_MEMORYWRITE_SIZE,
-                     IARG_END);
+      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)before_ins_one_mem, IARG_IARGLIST, ctxt_arg, IARG_MEMORYWRITE_EA,
+                     IARG_MEMORYWRITE_SIZE, IARG_END);
     } else {
-      // Multiple memory ops
-      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)before_ins_multi_mem,
-                     IARG_CONTEXT, IARG_MULTI_MEMORYACCESS_EA, IARG_BOOL,
-                     INS_IsVscatter(ins), IARG_END);
+      // Multiple memory ops; the context is also needed for the scatter mask
+      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)before_ins_multi_mem, IARG_CONST_CONTEXT, IARG_MULTI_MEMORYACCESS_EA,
+                     IARG_BOOL, INS_IsVscatter(ins), IARG_BOOL, save_ctxt, IARG_END);
     }
+  }
+  IARGLIST_Free(ctxt_arg);
+
+  insert_branch_context_saves(ins);
+}
+
+// Merged per-instruction calls. Flag bits beyond the decoder's (decoder.h): logging's fall-through and
+// taken inputs, before_ins_one_mem, a lazy-capture site, the control-flow check kind, and the previous
+// instruction's folded AFTER.
+enum {
+  PX_FALLTHROUGH = 1 << 4,
+  PX_LOG_TAKEN = 1 << 5,
+  PX_ONE_MEM = 1 << 6,
+  PX_CAPTURE_SITE = 1 << 7,
+  PX_CF_SHIFT = 11,
+  PX_PREV_DST = 1 << 14
+};
+enum {
+  PX_CF_NONE,
+  PX_CF_RET,
+  PX_CF_COND,
+  PX_CF_DIRECT,
+  PX_CF_MEM,
+  PX_CF_REG,
+  PX_CF_FORCE_WPNM
+};
+
+// The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
+// control-flow check, then checkpoint and the scarab protocol.
+void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+  at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
+  const Dec_Vals v = pin_decoder_parse(flags, a);
+  const ADDRINT* p = v.end;
+  const UINT32 write_size = (flags & PX_ONE_MEM) ? (UINT32)*p++ : 0;
+  const UINT32 cf = (flags >> PX_CF_SHIFT) & 7;
+  const ADDRINT reg_target = (cf == PX_CF_REG) ? *p++ : 0;
+  if (flags & PX_PREV_DST) {  // the previous instruction's AFTER work (after_folded)
+    const ADDRINT prev = pin_decoder_get_latest_inst()->st.instruction_addr;
+    const UINT32 prev_flags = (UINT32)*p++;
+    pin_decoder_after(prev, prev_flags, p);
+    after_ins_restage_op(prev);
+  }
+
+  logging(iaddr + info->st.size, iaddr, (flags & PX_FALLTHROUGH) != 0, (flags & PX_LOG_TAKEN) && v.taken);
+  pin_decoder_before(info, iaddr, flags, v);
+  switch (cf) {
+    case PX_CF_RET:
+      check_ret_control_ins(v.ld_ea, v.ld_size);
+      break;
+    case PX_CF_COND:
+      check_nonret_control_ins(v.taken, info->st.branch_target);
+      break;
+    case PX_CF_DIRECT:
+      check_nonret_control_ins(true, info->st.branch_target);
+      break;
+    case PX_CF_MEM:
+      check_nonret_control_mem_target(true, v.ld_ea, v.ld_size);
+      break;
+    case PX_CF_REG:
+      check_nonret_control_ins(true, reg_target);
+      break;
+    case PX_CF_FORCE_WPNM:
+      check_nonret_control_mem_target(true, 0, 0);
+      break;
+  }
+  if (flags & PX_ONE_MEM)
+    before_ins_one_mem(nullptr, v.st_ea, write_size);
+  else
+    before_ins_no_mem(nullptr);
+}
+
+void ins_after(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+  pin_decoder_after(iaddr, flags, a);
+  after_ins_restage_op(iaddr);
+}
+
+// Instruments ins with the merged calls (insert_merged_calls) rather than the separate ones.
+bool merged_ins(const INS& ins) {
+  const bool magic = INS_IsXchg(ins) && INS_OperandReg(ins, 0) == REG_GCX && INS_OperandReg(ins, 1) == REG_GCX;
+  const bool mem = INS_IsMemoryRead(ins) || INS_IsMemoryWrite(ins);
+  return !INS_IsSyscall(ins) && !is_ifetch_barrier(INS_XedDec(ins)) && !magic && !INS_IsVgather(ins) &&
+         !INS_IsVscatter(ins) && !INS_HasScatteredMemoryAccess(ins) && !(KnobCheckpointMemOps.Value() && mem);
+}
+
+// ins's AFTER work (destination values, re-staging its op) runs in the next instruction's BEFORE call: within
+// straight-line code the next instruction runs right after ins, with ins's destinations written.
+bool after_folded(const INS& ins) {
+  const INS next = INS_Next(ins);
+  return INS_Valid(next) && merged_ins(ins) && merged_ins(next) && INS_HasFallThrough(ins) && !INS_IsControlFlow(ins) &&
+         !INS_HasRealRep(ins) && INS_IsValidForIpointAfter(ins) && pin_decoder_dsts_fit_slots(INS_Address(ins));
+}
+
+// One BEFORE and one AFTER call for an ordinary instruction (PIN's JIT cost grows with the number of
+// analysis calls); no AFTER call when after_folded. Returns false, inserting nothing, for instructions
+// that keep the separate calls.
+bool insert_merged_calls(const INS& ins) {
+  if (!merged_ins(ins))
+    return false;
+
+  ctype_pin_inst* info = pin_decoder_prepare(ins);
+  uns nargs = 0;
+  IARGLIST args = IARGLIST_Alloc();
+  UINT32 flags = pin_decoder_add_before_args(ins, info, args, &nargs);
+  if (INS_HasFallThrough(ins))
+    flags |= PX_FALLTHROUGH;
+  if (is_capture_site(ins))
+    flags |= PX_CAPTURE_SITE;
+  if (INS_Category(ins) == XED_CATEGORY_COND_BR)
+    flags |= PX_LOG_TAKEN;
+  if (INS_IsMemoryWrite(ins)) {
+    flags |= PX_ONE_MEM;
+    IARGLIST_AddArguments(args, IARG_MEMORYWRITE_SIZE, IARG_END);
+    nargs++;
+  }
+  UINT32 cf = PX_CF_NONE;
+  if (INS_IsRet(ins)) {
+    cf = PX_CF_RET;
+  } else if (INS_IsBranch(ins) || INS_IsCall(ins)) {
+    if (INS_IsDirectControlFlow(ins)) {
+      cf = INS_Category(ins) == XED_CATEGORY_COND_BR ? PX_CF_COND : PX_CF_DIRECT;
+    } else if (INS_IsMemoryRead(ins)) {
+      cf = PX_CF_MEM;
+    } else if (INS_MaxNumRRegs(ins) > 0) {
+      cf = PX_CF_REG;
+      IARGLIST_AddArguments(args, IARG_REG_VALUE, INS_RegR(ins, 0), IARG_END);
+      nargs++;
+    } else {
+      cf = PX_CF_FORCE_WPNM;
+    }
+  }
+  flags |= cf << PX_CF_SHIFT;
+  const INS prev = INS_Prev(ins);
+  if (INS_Valid(prev) && after_folded(prev)) {
+    flags |= PX_PREV_DST;
+    IARGLIST prev_args = IARGLIST_Alloc();
+    uns prev_nargs = 0;
+    const UINT32 prev_flags = pin_decoder_add_prev_dst_args(ins, INS_Address(prev), prev_args, &prev_nargs);
+    IARGLIST_AddArguments(args, IARG_UINT32, prev_flags, IARG_IARGLIST, prev_args, IARG_END);
+    IARGLIST_Free(prev_args);
+    nargs += 1 + prev_nargs;
+  }
+  // the dummy jump after a right-path exception checkpoints the live context
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)rightpath_exc_pending, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)handle_rightpath_exc, IARG_CONST_CONTEXT, IARG_END);
+  INS_InsertCall(ins, IPOINT_BEFORE, merged_entry<ins_before>(nargs), IARG_PTR, info, IARG_INST_PTR, IARG_UINT32, flags,
+                 IARG_IARGLIST, args, IARG_END);
+  IARGLIST_Free(args);
+  insert_pending_redirect(ins);
+
+  if (INS_IsValidForIpointAfter(ins) && !after_folded(ins)) {
+    nargs = 0;
+    args = IARGLIST_Alloc();
+    flags = pin_decoder_add_after_args(ins, info, args, &nargs);
+    INS_InsertCall(ins, IPOINT_AFTER, merged_entry<ins_after>(nargs), IARG_PTR, info, IARG_INST_PTR, IARG_UINT32, flags,
+                   IARG_IARGLIST, args, IARG_END);
+    IARGLIST_Free(args);
+  }
+  insert_branch_context_saves(ins);
+  return true;
+}
+
+REG wrongpath_ea_regs[3];
+
+ADDRINT pass_ea(ADDRINT ea) {
+  return ea;
+}
+BOOL is_on_wrongpath() {
+  return on_wrongpath;
+}
+
+void insert_wrongpath_mem_resteer(const INS& ins) {
+  // PIN aborts rewriting a nested ENTER or a PUSH/POP of memory
+  const OPCODE op = INS_Opcode(ins);
+  if (INS_HasScatteredMemoryAccess(ins) || op == XED_ICLASS_ENTER ||
+      ((op == XED_ICLASS_PUSH || op == XED_ICLASS_POP) && INS_MemoryOperandCount(ins) > 1))
+    return;
+  UINT32 n = 0;
+  for (UINT32 i = 0; i < INS_MemoryOperandCount(ins); i++) {
+    const USIZE size = INS_MemoryOperandSize(ins, i);
+    if ((!INS_MemoryOperandIsRead(ins, i) && !INS_MemoryOperandIsWritten(ins, i)) || size > 4096)
+      continue;
+    ASSERTM(0, n < 3, "More than 3 memory operands at %" PRIx64 "\n", (uint64_t)INS_Address(ins));
+    const REG r = wrongpath_ea_regs[n++];
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(pass_ea), IARG_MEMORYOP_EA, i, IARG_RETURN_REGS, r, IARG_END);
+    INS_InsertIfCall(ins, IPOINT_BEFORE, AFUNPTR(is_on_wrongpath), IARG_END);
+    INS_InsertThenCall(ins, IPOINT_BEFORE, AFUNPTR(wrongpath_mem_ea), IARG_MEMORYOP_EA, i, IARG_UINT32, size, IARG_BOOL,
+                       INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS, r, IARG_END);
+    INS_RewriteMemoryOperand(ins, i, r);
   }
 }
 
@@ -316,27 +593,24 @@ void instrumentation_func_per_trace(TRACE trace, void* v) {
   }
 }
 
-void track_rip_at_execution(ADDRINT ip) {
-  if (!on_wrongpath) {
-    instrumented_rip_tracker.insert(ip);
-  }
-}
-
 void instrumentation_func_per_instruction(INS ins, void* v) {
   if(!started) {
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)redirect, IARG_CONTEXT,
                    IARG_END);
   } else {
-    if(!hyper_ff) {
-      if (track_at_instr)
-        instrumented_rip_tracker.insert(INS_Address(ins));
-      else
-        INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)track_rip_at_execution, IARG_INST_PTR, IARG_END);
-
+    if (!hyper_ff) {
       DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
                 "Instrument from Instruction() eip=%" PRIx64 "\n",
                 (uint64_t)INS_Address(ins));
 
+      xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
+      insert_wrongpath_mem_resteer(ins);
+      insert_blocked_cf_capture(ins);
+      if (insert_merged_calls(ins))
+        return;
+
+      if (lazy_ctxt)
+        INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)set_capture_site, IARG_BOOL, is_capture_site(ins), IARG_END);
       insert_logging(ins);
       insert_check_for_magic_instructions(ins);
 
@@ -348,18 +622,18 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
       if (INS_IsValidForIpointAfter(ins))
         INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)after_ins_restage_op, IARG_INST_PTR, IARG_END);
 
-      xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
       if(INS_IsSyscall(ins) || is_ifetch_barrier(xed_ins)) {
         insert_processing_for_syscalls(ins);
       } else {
         insert_checks_for_control_flow(ins);
         insert_processing_for_nonsyscall_instructions(ins);
       }
+      insert_pending_redirect(ins);
 
 #ifdef DEBUG_PRINT
       stringstream ss;
-      if(INS_IsDirectBranchOrCall(ins)) {
-        ss << "0x" << hex << INS_DirectBranchOrCallTargetAddress(ins);
+      if (INS_IsDirectControlFlow(ins)) {
+        ss << "0x" << hex << INS_DirectControlFlowTargetAddress(ins);
       } else {
         ss << "(not a direct branch or call)";
       }
@@ -379,6 +653,9 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 void Fini(INT32 code, void* v) {
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "Fini reached, app exit code=%d\n.", code);
+  *out << "WRONGPATH_BLOCKS unmapped " << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNMAPPED] << " undecodable "
+       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNDECODABLE] << " unsupported "
+       << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNSUPPORTED] << " resteered accesses " << wrongpath_resteers << endl;
   *out << "End of program reached, disconnect from Scarab.\n" << endl;
   scarab->disconnect();
   *out << "Pintool Fini Reached.\n" << endl;
@@ -399,7 +676,14 @@ int main(int argc, char* argv[]) {
   (void)&Usage;  // unused on the SDE init path
   PIN_InitSymbols();
   sde_pin_init(argc, argv);
+#if PIN_PRODUCT_VERSION_MAJOR >= 4
+  // Pin 4 (SDE 10): sde_init() no longer turns on -replay, so activate it here
+  sde_tracing_flags(argc, argv);
+#endif
   sde_init();
+#if PIN_PRODUCT_VERSION_MAJOR >= 4
+  sde_tracing_activate(argc, argv);
+#endif
   sync_fds();
 #else
   if(PIN_Init(argc, argv)) {
@@ -412,10 +696,9 @@ int main(int argc, char* argv[]) {
   started   = (0 == KnobStartRip.Value());
   start_rip = KnobStartRip.Value();
 
-  track_at_instr = KnobTrackAtInstrumentation.Value();
-
   heartbeat_enabled = KnobHeartbeatEnabled.Value();
   max_buffer_size   = KnobMaxBufferSize.Value();
+  lazy_ctxt = KnobLazyCtxt.Value();
 
   fast_forward_count = KnobFastForwardCount.Value();
   fast_forward_to_pin_start =
@@ -456,6 +739,10 @@ int main(int argc, char* argv[]) {
   // Register function to be called to instrument traces
   TRACE_AddInstrumentFunction(instrumentation_func_per_trace, 0);
   INS_AddInstrumentFunction(instrumentation_func_per_instruction, 0);
+  IMG_AddInstrumentFunction(app_image_load, 0);
+  IMG_AddUnloadFunction(app_image_unload, 0);
+  for (REG& r : wrongpath_ea_regs)
+    r = PIN_ClaimToolRegister();
 
   // Register function to be called when the application exits
   PIN_AddFiniFunction(Fini, 0);

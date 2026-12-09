@@ -120,7 +120,8 @@ struct FT {
 
   // Change return type to FT_BuildResult
   FT_Event build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
-                 bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn);
+                 bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn,
+                 bool collect_stats = true);
   void remove_op_after_exec_recover();
 
   FT_PredictResult predict_ft();
@@ -152,6 +153,7 @@ struct FT {
   uint64_t op_pos = 0;
   FT_Info ft_info = {};
   bool is_prebuilt = false;
+  uns rep_iters = 0;  // iterations of the REP the last added instruction belongs to (1 if not a repeat)
   std::vector<Op*> ops = {};
   Dynamic_Inst* building_dyn_inst = nullptr;  // macro instance currently being grouped in add_op
   FT* pool_next = nullptr;                    // pool free-list link (valid only while recycled)

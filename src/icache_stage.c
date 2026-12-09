@@ -401,6 +401,17 @@ void* lookup_icache() {
 
   void* line = NULL;
   line = cache_access(&ic->icache, ic->fetch_addr, &ic->line_addr, TRUE);
+
+  // Test the icache's own hit or miss here, before a miss can be made non-NULL
+  if (WP_COLLECT_STATS) {  // CMP remove?
+    Addr dummy_addr;
+    Icache_Data* line_info = (Icache_Data*)cache_access(&ic->icache_line_info, ic->fetch_addr, &dummy_addr, TRUE);
+    if (line) {
+      ASSERT(ic->proc_id, line_info);
+      wp_process_icache_hit(line_info, ic->fetch_addr);
+    }
+  }
+
   if (PERFECT_ICACHE && !line)
     line = (void*)INIT_CACHE_DATA_VALUE;
 
@@ -421,15 +432,6 @@ void* lookup_icache() {
 
   if (IC_PREF_CACHE_ENABLE && (!line)) {
     line = ic_pref_cache_access();
-  }
-
-  if (WP_COLLECT_STATS) {  // CMP remove?
-    Addr dummy_addr;
-    Icache_Data* line_info = (Icache_Data*)cache_access(&ic->icache_line_info, ic->fetch_addr, &dummy_addr, TRUE);
-    if (line && (line != (void*)INIT_CACHE_DATA_VALUE)) {
-      ASSERT(ic->proc_id, line_info);
-      wp_process_icache_hit(line_info, ic->fetch_addr);
-    }
   }
 
   return line;
@@ -1078,15 +1080,15 @@ static inline void icache_process_ops(Stage_Data* cur_data, Flag fetched_from_uo
 
 /**************************************************************************************/
 /* icache_demote_victim: */
-/* Exclusive hierarchy: the line this fill is about to evict moves down a level, as a
-   writeback, instead of vanishing. Without this, instruction lines -- which skip the MLC and
-   LLC on fill (see mlc_fill_line/l1_fill_line) -- have no backing store at all. */
+/* MLC exclusive of the icache: the line this fill is about to evict moves down a level, as
+   a writeback, instead of vanishing. Without this, instruction lines -- which skip such an
+   MLC on fill (see mlc_fill_line) -- have no backing store below the icache. */
 
 static inline Flag icache_demote_victim(Addr fill_addr) {
   Addr repl_line_addr;
   Flag repl_line_valid;
 
-  if (!EXCLUSIVE_CACHES)
+  if (!mem_exclusive_mlc_icache())
     return TRUE;
 
   /* Each line is filled once. */

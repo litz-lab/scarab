@@ -125,6 +125,26 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
   const Wrongpath_Nop_Mode_Reason reason = wrongpath_reason(addr);
   if (reason != WPNM_NOT_IN_WPNM)
     wrongpath_blocks[reason]++;
+  static int meas_logged = 0;  // measurement: where unmapped wrong-path targets point
+  if (reason == WPNM_REASON_WRONG_PATH_UNMAPPED && meas_logged++ < 300) {
+    const ADDRINT a = ADDR_MASK(addr);
+    const pageTableEntryStruct* below = nullptr;
+    const pageTableEntryStruct* in = nullptr;
+    for (const auto& e : page_table->entries) {
+      if (e.addr_begin <= a && a < e.addr_end)
+        in = &e;
+      else if (e.addr_end <= a)
+        below = &e;
+    }
+    *out << "WPNM_UNMAPPED addr=" << hex << a << " app_image=" << in_app_image(a);
+    if (in)
+      *out << " in=[" << in->addr_begin << "," << in->addr_end << ") perm=" << dec << (int)in->permissions << " "
+           << in->path;
+    else if (below)
+      *out << " below=[" << below->addr_begin << "," << below->addr_end << ") +" << (a - below->addr_end) << " "
+           << below->path;
+    *out << dec << endl;
+  }
 #ifdef SCARAB_IN_PIN
   // code scarab already decoded is mapped and decodable
   ASSERTM(0,

@@ -58,6 +58,7 @@ DecodedInst* decode_cache_static(uns proc_id, const ctype_pin_inst_static* st);
 const ctype_pin_inst_static* decode_cache_entry_static(const DecodedInst* decoded);
 // The entry's uop variant for {mem_shape, cf_type}, added empty (num_uop == 0) on first use.
 Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf_type);
+Flag decode_cache_has_pc(uns proc_id, uint64_t pc);  // measurement: an instruction was decoded at pc
 #ifdef __cplusplus
 }
 

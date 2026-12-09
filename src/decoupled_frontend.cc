@@ -1033,6 +1033,8 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
   ASSERT(proc_id, bp_id == MAIN_BP);
   ASSERT(proc_id, result.event == FT_EVENT_MISPREDICT);
   // Misprediction: Switch to off-path execution
+  if (FRONTEND == FE_PIN_EXEC_DRIVEN)
+    meas_note_prev(result.op);  // measurement: the mispredicted branch precedes the first off-path op
   const Off_Path_Reason reason = eval_off_path_reason(result.op);
   ASSERT(proc_id, reason != REASON_NOT_IDENTIFIED);
   if (CONFIDENCE_ENABLE)

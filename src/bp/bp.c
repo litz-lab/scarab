@@ -49,6 +49,7 @@
 #include "bp/gshare.h"
 #include "bp/hybridgp.h"
 #include "bp/tagescl.h"
+#include "frontend/decode_cache.h"
 #include "frontend/pin_trace_fe.h"
 #include "isa/isa_macros.h"
 #include "libs/cache_lib.h"
@@ -56,6 +57,7 @@
 #include "prefetcher/fdip.h"
 
 #include "decoupled_frontend.h"
+#include "ft.h"
 #include "icache_stage.h"
 #include "model.h"
 #include "sim.h"
@@ -1075,6 +1077,12 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   // ADDR_INVALID, which decode_inst turns into a cmp address. Writing that would send later fetches past the
   // top of the address space, so it is written only once it resolves taken (bp_resolve_op).
   Cf_Type cf = op->uop->cf_type;
+  if (op->off_path && op->oracle_info.dir == TAKEN && cf != CF_SYS && cf != CF_REP && !op_target_unknown(op)) {
+    const Addr t = op->oracle_info.target;
+    const uns grp = cf == CF_RET ? 2 : cf >= CF_IBR ? 1 : 0;
+    const uns cls = t < 0x1000 ? 0 : decode_cache_has_pc(op->proc_id, t) ? 1 : 2;
+    STAT_EVENT(op->proc_id, OFFT_DIRECT_ZERO + 3 * grp + cls);
+  }
   const Flag cbr = cf == CF_CBR;
   const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
   // A jump into the zero page faults and never commits, so no real BTB holds such a target; only the wrong path
@@ -1083,6 +1091,8 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
     ASSERT(op->proc_id, op->off_path);
     return;
   }
+  if (op->oracle_info.dir == TAKEN && cf != CF_SYS)
+    meas_note_target_write(op->inst->instruction_addr, op->oracle_info.target, op->off_path);
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,
                                  cbr ? op->bp_pred_info->pred_orig && cbr_target_known : op->oracle_info.dir);

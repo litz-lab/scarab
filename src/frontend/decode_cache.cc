@@ -84,6 +84,10 @@ DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
   return it == pcs[proc_id].end() ? nullptr : it->second.current;
 }
 
+Flag decode_cache_has_pc(uns proc_id, uint64_t pc) {
+  return decode_cache_find(proc_id, pc) != nullptr;
+}
+
 static void note_fetch(PcEntry& e, uint64_t inst_uid) {
   if (e.fetched != e.current) {
     e.fetched = e.current;

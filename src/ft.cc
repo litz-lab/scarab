@@ -239,6 +239,8 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
     if (op->inst->fake_inst == 1) {
       ft_info.dynamic_info.contains_fake_nop = TRUE;
     }
+    if (off_path && FRONTEND == FE_PIN_EXEC_DRIVEN)
+      meas_nop_run(op);
     if ((event == FT_EVENT_MISPREDICT || event == FT_EVENT_FETCH_BARRIER) && off_path) {
       generate_ft_info();
       return event;
@@ -703,4 +705,57 @@ std::set<Addr> FT::get_pcs() {
     }
   }
   return pc_set;
+}
+
+// measurement: what precedes each exec NOP run into unmapped code
+#include <unordered_map>
+static std::unordered_map<Addr, std::pair<Addr, bool>> meas_last_write;  // branch pc -> {target, off-path write}
+static struct {
+  bool fake, on_path, btb_hit, ibp_hit;
+  uns8 cf;
+  Addr pc, pred_npc, npc;
+} meas_prev = {};
+static uns meas_logged = 0;
+
+void meas_note_target_write(Addr pc, Addr target, Flag off_path) {
+  meas_last_write[pc] = {target, (bool)off_path};
+}
+
+void meas_note_prev(Op* op) {
+  meas_prev.fake = op->inst->fake_inst;
+  meas_prev.on_path = !op->off_path;
+  meas_prev.cf = op->uop->cf_type;
+  meas_prev.pc = op->inst->instruction_addr;
+  meas_prev.npc = op->oracle_info.npc;
+  meas_prev.pred_npc = op->uop->cf_type ? op->bp_pred_info->pred_npc : 0;
+  meas_prev.btb_hit = op->uop->cf_type && !btb_pred_miss(op->btb_pred_info);
+  meas_prev.ibp_hit = op->uop->cf_type && !op->btb_pred_info->ibp_miss;
+}
+
+void meas_nop_run(Op* op) {
+  if (op->inst->fake_inst && op->inst->fake_inst_reason == WPNM_REASON_WRONG_PATH_UNMAPPED && !meas_prev.fake) {
+    STAT_EVENT(op->proc_id, NOPRUN_START);
+    if (op->inst->instruction_addr == 0x100)
+      STAT_EVENT(op->proc_id, NOPRUN_START_DUMMY_BASE);
+    STAT_EVENT(op->proc_id, NOPRUN_PREV_NOT_CF + meas_prev.cf);
+    if (meas_prev.cf && meas_prev.pred_npc == meas_prev.npc)
+      STAT_EVENT(op->proc_id, NOPRUN_PREV_PRED_AGREES);
+    if (meas_prev.btb_hit)
+      STAT_EVENT(op->proc_id, NOPRUN_PREV_BTB_HIT);
+    if (meas_prev.on_path)
+      STAT_EVENT(op->proc_id, NOPRUN_PREV_ON_PATH);
+    auto it = meas_last_write.find(meas_prev.pc);
+    const bool known = it != meas_last_write.end();
+    if (known && it->second.second && it->second.first == meas_prev.pred_npc)
+      STAT_EVENT(op->proc_id, NOPRUN_PRED_FROM_OFFPATH_WRITE);
+    if (meas_logged++ < 300)
+      fprintf(stderr,
+              "NOPRUN start=%llx prev_pc=%llx cf=%u on_path=%d pred_npc=%llx pin_npc=%llx btb_hit=%d ibp_hit=%d "
+              "last_write=%llx last_write_off=%d\n",
+              (unsigned long long)op->inst->instruction_addr, (unsigned long long)meas_prev.pc, meas_prev.cf,
+              meas_prev.on_path, (unsigned long long)meas_prev.pred_npc, (unsigned long long)meas_prev.npc,
+              meas_prev.btb_hit, meas_prev.ibp_hit, (unsigned long long)(known ? it->second.first : 0),
+              known && it->second.second);
+  }
+  meas_note_prev(op);
 }

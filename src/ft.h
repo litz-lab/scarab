@@ -68,12 +68,15 @@ bool ft_is_off_path(FT* ft);
 bool ft_recovery_addr_is_consecutive(FT* ft, Addr next_start);
 void assert_ft_after_recovery(uns8 proc_id, Op* op, Addr recovery_fetch_addr);
 void ft_free_op(Op* op);
+void meas_note_target_write(Addr pc, Addr target, Flag off_path);  // measurement
 
 #ifdef __cplusplus
 }  // extern "C"
 #endif
 
 #ifdef __cplusplus
+void meas_note_prev(Op* op);  // measurement
+void meas_nop_run(Op* op);    // measurement
 
 // C++-only includes
 #include <functional>

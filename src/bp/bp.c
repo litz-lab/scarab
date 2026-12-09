@@ -1077,6 +1077,12 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   Cf_Type cf = op->uop->cf_type;
   const Flag cbr = cf == CF_CBR;
   const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
+  // A jump into the zero page faults and never commits, so no real BTB holds such a target; only the wrong path
+  // computes one (exec's PIN reports a blocked target 0 as its dummy NOP base, 0x100)
+  if (op->oracle_info.dir == TAKEN && op->oracle_info.target - convert_to_cmp_addr(op->proc_id, 0) < 0x1000) {
+    ASSERT(op->proc_id, op->off_path);
+    return;
+  }
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,
                                  cbr ? op->bp_pred_info->pred_orig && cbr_target_known : op->oracle_info.dir);

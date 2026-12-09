@@ -236,6 +236,13 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
         next_onpath_pi[proc_id].st.instruction_addr, next_offpath_pi_->st.instruction_addr);
 }
 
+// next_offpath_pi is generated one instruction ahead: at an instruction boundary it is the next one
+Flag ext_trace_off_path_unknown(uns proc_id, uns bp_id) {
+  const ctype_pin_inst* pi = &next_offpath_pi[proc_id][bp_id];
+  return off_path_mode[proc_id][bp_id] && uop_generator_get_bom(proc_id) && !pi->decoded &&
+         pi->st.fake_inst_reason == WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED;
+}
+
 void ext_trace_consume(uns proc_id, uns64 inst_uid) {
 }
 

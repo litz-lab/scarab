@@ -107,6 +107,10 @@ Flag frontend_can_fetch_op(uns proc_id, uns bp_id) {
   return frontend->can_fetch_op(proc_id, bp_id);
 }
 
+Flag frontend_off_path_unknown(uns proc_id, uns bp_id) {
+  return (FRONTEND == FE_MEMTRACE || FRONTEND == FE_PT) && ext_trace_off_path_unknown(proc_id, bp_id);
+}
+
 void frontend_fetch_op(uns proc_id, uns bp_id, Op* op) {
   frontend->fetch_op(proc_id, bp_id, op);
 }

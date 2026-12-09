@@ -46,7 +46,8 @@ enum FT_Event {
   FT_EVENT_MISPREDICT,
   FT_EVENT_FETCH_BARRIER,
   FT_EVENT_OFFPATH_TAKEN_REDIRECT,
-  FT_EVENT_BUILD_FAIL
+  FT_EVENT_BUILD_FAIL,
+  FT_EVENT_OFF_PATH_UNKNOWN  // build stopped before code the core never fetched (stop_at_unknown_code)
   // ... add more as needed
 };
 
@@ -65,6 +66,8 @@ Op* ft_fetch_op(FT* ft);
 FT_Info ft_get_ft_info(FT* ft);
 /* An FT is an on-path prefix and an optional off-path suffix: is any of its ops off-path? */
 bool ft_is_off_path(FT* ft);
+bool ft_is_prefetch_only(FT* ft);
+void ft_drop(FT* ft);  // free an FT that leaves the FTQ unfetched (prefetch_only)
 bool ft_recovery_addr_is_consecutive(FT* ft, Addr next_start);
 void assert_ft_after_recovery(uns8 proc_id, Op* op, Addr recovery_fetch_addr);
 void ft_free_op(Op* op);
@@ -146,6 +149,9 @@ struct FT {
 
   FT_Ended_By get_end_reason() const;
   void clear_recovery_info();
+  void set_stop_at_unknown_code(bool val) { stop_at_unknown_code = val; }
+  void set_prefetch_only(bool val) { prefetch_only = val; }
+  bool is_prefetch_only() const { return prefetch_only; }
 
  private:
   uns proc_id = 0;
@@ -153,7 +159,10 @@ struct FT {
   uint64_t op_pos = 0;
   FT_Info ft_info = {};
   bool is_prebuilt = false;
-  uns rep_iters = 0;  // iterations of the REP the last added instruction belongs to (1 if not a repeat)
+  bool stop_at_unknown_code = false;  // off-path build: end before code the core never fetched
+  bool prefetch_only = false;         // FDIP prefetches its lines; the icache pops and drops it
+  bool ended_unknown = false;         // build stopped at stop_at_unknown_code
+  uns rep_iters = 0;                  // iterations of the REP the last added instruction belongs to (1 if not a repeat)
   std::vector<Op*> ops = {};
   Dynamic_Inst* building_dyn_inst = nullptr;  // macro instance currently being grouped in add_op
   FT* pool_next = nullptr;                    // pool free-list link (valid only while recycled)

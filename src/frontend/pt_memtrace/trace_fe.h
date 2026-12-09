@@ -53,6 +53,7 @@ Flag buf_map_find(uns proc_id, Addr line_addr);
 /* Implementing the frontend interface */
 Addr ext_trace_next_fetch_addr(uns proc_id);
 Flag ext_trace_can_fetch_op(uns proc_id, uns bp_id);
+Flag ext_trace_off_path_unknown(uns proc_id, uns bp_id);
 void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op);
 void ext_trace_consume(uns proc_id, uns64 inst_uid);
 void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr);

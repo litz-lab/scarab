@@ -173,6 +173,7 @@ void FT::add_op(Op* op) {
 
 void FT::trim_unread_tail(const std::function<bool(Op*)>& should_remove) {
   ASSERT(proc_id, op_pos <= ops.size());
+  ended_unknown = false;  // the off-path tail is gone, so the remaining last op defines the end
   while (ops.size() > op_pos) {
     Op* op = ops.back();
     if (!should_remove(op))
@@ -212,6 +213,12 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
       std::cout << "Warning could not fetch inst from frontend" << std::endl;
       free_ft(this);
       return FT_EVENT_BUILD_FAIL;
+    }
+    if (stop_at_unknown_code && frontend_off_path_unknown(proc_id, bp_id)) {
+      ASSERT(proc_id, !ops.empty());
+      ended_unknown = true;
+      generate_ft_info();
+      return FT_EVENT_OFF_PATH_UNKNOWN;
     }
     Op* op = alloc_op(proc_id);
     fetch_op_fn(proc_id, bp_id, op);
@@ -544,6 +551,8 @@ FT_Ended_By FT::get_end_reason() const {
   if (ops.empty()) {
     return FT_NOT_ENDED;
   }
+  if (ended_unknown)
+    return FT_OFF_PATH_UNKNOWN;
 
   Op* op = ops.back();  // Get the last op
   ASSERT(proc_id, op);
@@ -620,6 +629,14 @@ Op* ft_fetch_op(FT* ft) {
 
 FT_Info ft_get_ft_info(FT* ft) {
   return ft->get_ft_info();
+}
+
+bool ft_is_prefetch_only(FT* ft) {
+  return ft->is_prefetch_only();
+}
+
+void ft_drop(FT* ft) {
+  free_ft(ft);
 }
 
 bool ft_is_off_path(FT* ft) {

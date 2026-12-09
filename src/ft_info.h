@@ -39,7 +39,8 @@ typedef enum FT_Ended_By_enum {
   FT_TAKEN_BRANCH,
   FT_BAR_FETCH,
   FT_APP_EXIT,
-  FT_REP_LIMIT  // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
+  FT_REP_LIMIT,        // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
+  FT_OFF_PATH_UNKNOWN  // the wrong path continues into code the core never fetched (OFF_PATH_UNKNOWN_CODE)
 } FT_Ended_By;
 
 typedef struct FT_Info_Static_struct {

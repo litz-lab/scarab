@@ -437,7 +437,13 @@ void Decoupled_FE::dfe_recover_op() {
   redirect_cycle = 0;
 }
 
+void Decoupled_FE::enter_off_path_unknown() {
+  off_path_unknown = true;
+  STAT_EVENT(proc_id, DFE_OFF_PATH_UNKNOWN_ENTERED);
+}
+
 void Decoupled_FE::recover(Cf_Type cf_type, Recovery_Info* info) {
+  off_path_unknown = false;
   // Snapshot main's last-fetched op before main's FTQ is recovered/cleaned up.
   // For CONTINUE_ON_RECOVERY, alt continues the off-path stream main was on by
   // resuming from this address (rather than restarting at the misprediction).
@@ -560,6 +566,10 @@ void Decoupled_FE::update() {
       STAT_EVENT(proc_id, FTQ_BREAK_BAR_FETCH_ONPATH + is_off_path_state());
       break;
     }
+    if (off_path_unknown && OFF_PATH_UNKNOWN_CODE == 1) {
+      STAT_EVENT(proc_id, FTQ_BREAK_OFF_PATH_UNKNOWN);
+      break;
+    }
 
     if (bp_id == MAIN_BP)
       fwd_progress = 0;
@@ -644,8 +654,14 @@ void Decoupled_FE::update() {
         // cf processed while building
         if (exit_on_off_path)
           return;
+        if (OFF_PATH_UNKNOWN_CODE && !off_path_unknown && frontend_off_path_unknown(proc_id, bp_id)) {
+          enter_off_path_unknown();  // the next FT would start in unknown code
+          continue;
+        }
         current_ft_to_push = alloc_ft(proc_id, bp_id);
         ASSERT(proc_id, !current_ft_to_push->has_unread_ops());
+        current_ft_to_push->set_stop_at_unknown_code(OFF_PATH_UNKNOWN_CODE && !off_path_unknown);
+        current_ft_to_push->set_prefetch_only(off_path_unknown);
         while (current_ft_to_push->get_end_reason() == FT_NOT_ENDED) {
           auto build_event =
               current_ft_to_push->build([](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
@@ -655,6 +671,10 @@ void Decoupled_FE::update() {
                                         },
                                         true, conf_off_path, []() { return decoupled_fe_get_next_off_path_op_num(); });
           ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
+          if (build_event == FT_EVENT_OFF_PATH_UNKNOWN) {
+            enter_off_path_unknown();
+            break;
+          }
           if (current_ft_to_push->ended_by_exit()) {
             // Ensure that the very last simulated FT does not cause a recovery
             current_ft_to_push->clear_recovery_info();
@@ -1035,6 +1055,7 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
   // Misprediction: Switch to off-path execution
   const Off_Path_Reason reason = eval_off_path_reason(result.op);
   ASSERT(proc_id, reason != REASON_NOT_IDENTIFIED);
+  off_path_unknown = false;
   if (CONFIDENCE_ENABLE)
     conf->set_off_path_reason(reason);
   auto [off_path_FT, trailing_ft] = current_ft_to_push->extract_off_path_ft(result.index);
@@ -1083,6 +1104,7 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
   // set the current op number as the beginning op count of this off-path divergence
   set_off_path_op_num(current_ft_to_push->get_last_op()->op_num + 1);
   // patching/modify the current FT with off-path op if current FT not ended
+  current_ft_to_push->set_stop_at_unknown_code(OFF_PATH_UNKNOWN_CODE);
   while (current_ft_to_push->get_end_reason() == FT_NOT_ENDED) {
     auto build_event =
         current_ft_to_push->build([](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
@@ -1092,6 +1114,10 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
                                   },
                                   true, conf_off_path, []() { return decoupled_fe_get_next_off_path_op_num(); });
     ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
+    if (build_event == FT_EVENT_OFF_PATH_UNKNOWN) {
+      enter_off_path_unknown();
+      break;
+    }
     if (build_event == FT_EVENT_MISPREDICT || build_event == FT_EVENT_OFFPATH_TAKEN_REDIRECT) {
       frontend_redirect(proc_id, bp_id, current_ft_to_push->get_last_op()->inst_uid,
                         current_ft_to_push->get_last_op()->bp_pred_info->pred_npc);

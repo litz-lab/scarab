@@ -46,6 +46,10 @@ Addr ext_trace_next_fetch_addr(uns proc_id) {
   NO_TRACE();
   return 0;
 }
+Flag ext_trace_off_path_unknown(uns proc_id, uns bp_id) {
+  NO_TRACE();
+  return FALSE;
+}
 Flag ext_trace_can_fetch_op(uns proc_id, uns bp_id) {
   NO_TRACE();
   return FALSE;

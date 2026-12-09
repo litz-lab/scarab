@@ -566,11 +566,10 @@ void TAGE64K::RestorePredictorstates(Counter key) {
 void TAGE64K::TakeCheckpoint(Counter key) {
   // Guard against checkpoint leaks: there should never be more checkpoints than ROB entries
   ASSERTM(0, checkpoints.size() < NODE_TABLE_SIZE, "TAGE Checkpoint leak\n");
-  auto& key_index = checkpoints.get<0>();  // Get the key index
-  auto it = key_index.find(key);
-  assert(it == key_index.end());
-  long unsigned int org_size = checkpoints.size();
-  Checkpoint state;
+  auto [entry, inserted] = checkpoints.emplace(key);
+  assert(inserted);
+  // Filled in place: the entry is ~7 KB, so building it outside cost two more copies per checkpoint
+  Checkpoint& state = entry->state;
   // Copy scalar values
   state.ptghist = Sstate.ptghist;
   state.phist = Sstate.phist;
@@ -579,14 +578,7 @@ void TAGE64K::TakeCheckpoint(Counter key) {
   state.ch_t = Sstate.ch_t;
   if (TAGESCL64KB_SC) {
     state.GHIST = Sstate.GHIST;
-    // GEHL storage in the speculative state is an array of pointers into the
-    // owning 2D tables, so we still have to copy the underlying rows.
-    for (int i = 0; i < GNB; ++i) {
-      std::copy(Sstate.GGEHL[i], Sstate.GGEHL[i] + (1 << LOGGNB), state.GGEHL[i].begin());
-    }
-    for (int i = 0; i < PNB; ++i) {
-      std::copy(Sstate.PGEHL[i], Sstate.PGEHL[i] + (1 << LOGPNB), state.PGEHL[i].begin());
-    }
+    state.gehl_undo_pos = gehl_undo_base + gehl_undo.size();
     state.WG = Sstate.WG;
     state.WP = Sstate.WP;
     state.IMHIST.assign(IMHIST.begin(), IMHIST.end());
@@ -597,8 +589,6 @@ void TAGE64K::TakeCheckpoint(Counter key) {
   }
   if (TAGESCL64KB_LOOP)
     state.ltable = Sstate.ltable;
-  checkpoints.insert(CheckpointEntry(key, state));
-  assert(checkpoints.size() == (org_size + 1));
 }
 
 void TAGE64K::VerifyCheckpoint(Counter key) {
@@ -654,13 +644,10 @@ void TAGE64K::RestoreCheckpoint(Counter key) {
   Sstate.ch_t = it->state.ch_t;
   if (TAGESCL64KB_SC) {
     Sstate.GHIST = it->state.GHIST;
-    // GEHL storage in the speculative state is an array of pointers into the
-    // owning 2D tables, so we still have to copy the underlying rows.
-    for (int i = 0; i < GNB; ++i) {
-      std::copy(it->state.GGEHL[i].begin(), it->state.GGEHL[i].end(), Sstate.GGEHL[i]);
-    }
-    for (int i = 0; i < PNB; ++i) {
-      std::copy(it->state.PGEHL[i].begin(), it->state.PGEHL[i].end(), Sstate.PGEHL[i]);
+    assert(it->state.gehl_undo_pos >= gehl_undo_base);
+    while (gehl_undo_base + gehl_undo.size() > it->state.gehl_undo_pos) {
+      *gehl_undo.back().ctr = gehl_undo.back().old;
+      gehl_undo.pop_back();
     }
     Sstate.WG = it->state.WG;
     Sstate.WP = it->state.WP;
@@ -694,6 +681,10 @@ void TAGE64K::RetireCheckpoint(Counter key) {
     key_index.erase(it);
   if (pit != key_pindex.end())
     key_pindex.erase(pit);
+  // No live checkpoint can restore a write older than the oldest one
+  const uint64_t keep = key_index.empty() ? gehl_undo_base + gehl_undo.size() : key_index.begin()->state.gehl_undo_pos;
+  for (; gehl_undo_base < keep; gehl_undo_base++)
+    gehl_undo.pop_front();
 }
 
 void TAGE64K::UpdateAddr(UINT64 PC, long long path_history, cbp64_folded_history* index, cbp64_folded_history* tag0,
@@ -999,17 +990,19 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
   if (TAGESCL64KB_SC) {
     Pstate.LSUM = 0;
 
-    // integrate BIAS prediction
-    int8_t ctr = Bias[INDBIAS(Pstate)];
+    if (TAGESCL64KB_SC_BIAS) {
+      // integrate BIAS prediction
+      int8_t ctr = Bias[INDBIAS(Pstate)];
 
-    Pstate.LSUM += (2 * ctr + 1);
-    ctr = BiasSK[INDBIASSK(Pstate)];
-    Pstate.LSUM += (2 * ctr + 1);
-    ctr = BiasBank[INDBIASBANK(Pstate)];
-    Pstate.LSUM += (2 * ctr + 1);
+      Pstate.LSUM += (2 * ctr + 1);
+      ctr = BiasSK[INDBIASSK(Pstate)];
+      Pstate.LSUM += (2 * ctr + 1);
+      ctr = BiasBank[INDBIASBANK(Pstate)];
+      Pstate.LSUM += (2 * ctr + 1);
 #ifdef VARTHRES
-    Pstate.LSUM = (1 + (WB[INDUPDS] >= 0)) * Pstate.LSUM;
+      Pstate.LSUM = (1 + (WB[INDUPDS] >= 0)) * Pstate.LSUM;
 #endif
+    }
     // integrate the GEHL predictions
     Pstate.LSUM += Gpredict((PC << 1) + Pstate.pred_inter, Sstate.GHIST, Gm.data(), Sstate.GGEHL.data(), GNB, LOGGNB,
                             Sstate.WG.data());
@@ -1091,6 +1084,59 @@ bool TAGE64K::GetPredictionImpl(UINT64 PC, int* bp_confidence, Op* op, bool stat
   }
 
   if (stat_on) {
+    if (tage_component == TAGE_SC) {
+      int bias_sum = 0;
+      if (TAGESCL64KB_SC_BIAS) {
+        bias_sum = (2 * Bias[INDBIAS(Pstate)] + 1) + (2 * BiasSK[INDBIASSK(Pstate)] + 1) +
+                   (2 * BiasBank[INDBIASBANK(Pstate)] + 1);
+#ifdef VARTHRES
+        bias_sum = (1 + (WB[INDUPDS] >= 0)) * bias_sum;
+#endif
+      }
+      int gehl_sum = Pstate.LSUM - bias_sum;
+
+      bool tage_pred = Pstate.pred_inter;
+      bool bias_wants_flip = TAGESCL64KB_SC_BIAS && ((bias_sum >= 0) != tage_pred);
+      bool gehl_wants_flip = ((gehl_sum >= 0) != tage_pred);
+
+      // 0: bias only, 1: gehl only, 2: both
+      int flip_cause = (bias_wants_flip && gehl_wants_flip) ? 2 : gehl_wants_flip ? 1 : 0;
+      bool mispred = (Pstate.pred_taken != op->oracle_info.dir);
+
+      if (flip_cause == 2) {
+        // smallest |sum| that still overrides (must match the SC chooser above)
+        int need = 0;  // low confidence: SC always overrides
+        if (Pstate.HighConf) {
+          if (SecondH < 0)
+            need = Pstate.THRES / 4;  // SC was more often right in the THRES/4..THRES/2 range
+          else
+            need = Pstate.THRES / 2;
+        } else if (Pstate.MedConf) {
+          if (FirstH >= 0)
+            need = Pstate.THRES / 4;  // else SC was more often right below THRES/4: always overrides
+        }
+
+        bool bias_enough = abs(bias_sum) >= need;
+        bool gehl_enough = abs(gehl_sum) >= need;
+
+        // 0: bias enough, 1: gehl enough, 2: either, 3: needs both
+        int both_kind = 3;
+        if (bias_enough && gehl_enough)
+          both_kind = 2;
+        else if (gehl_enough)
+          both_kind = 1;
+        else if (bias_enough)
+          both_kind = 0;
+
+        STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_BOTH_BIAS_ENOUGH_CORRECT + both_kind * 2 + mispred);
+        if (is_h2p(PC))
+          STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_H2P_BOTH_BIAS_ENOUGH_CORRECT + both_kind * 2 + mispred);
+      }
+
+      STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_BIAS_ONLY_CORRECT + flip_cause * 2 + mispred);
+      if (is_h2p(PC))
+        STAT_EVENT(op->proc_id, TAGESCL_SC_OVR_H2P_BIAS_ONLY_CORRECT + flip_cause * 2 + mispred);
+    }
     STAT_EVENT(op->proc_id,
                TAGESCL_COMP_TAGE_BASE_CORRECT + (Pstate.pred_taken != op->oracle_info.dir) + tage_component * 2);
 
@@ -1205,9 +1251,11 @@ void TAGE64K::SpecUpdateAtCond(UINT64 PC, bool dir, bool off_path) {
   if (TAGESCL64KB_SC) {
     bool SCPRED = (Pstate.LSUM >= 0);
     if ((SCPRED != dir) || ((abs(Pstate.LSUM) < Pstate.THRES))) {
+      // With no live checkpoint nothing can restore these writes
+      std::deque<GehlUndo>* undo = checkpoints.empty() ? nullptr : &gehl_undo;
       Gupdate((PC << 1) + Pstate.pred_inter, dir, Sstate.GHIST, Gm.data(), Sstate.GGEHL.data(), GNB, LOGGNB,
-              Sstate.WG.data(), Pstate.LSUM);
-      Gupdate(PC, dir, Sstate.phist, Pm.data(), Sstate.PGEHL.data(), PNB, LOGPNB, Sstate.WP.data(), Pstate.LSUM);
+              Sstate.WG.data(), Pstate.LSUM, undo);
+      Gupdate(PC, dir, Sstate.phist, Pm.data(), Sstate.PGEHL.data(), PNB, LOGPNB, Sstate.WP.data(), Pstate.LSUM, undo);
     }
   }
 }
@@ -1250,7 +1298,8 @@ void TAGE64K::GlobalStateUpdate(UINT64 PC, UINT64 br_target, int brtype, bool pr
     Sstate.ghist[Sstate.ptghist & (HISTBUFFERLENGTH - 1)] = DIR;
     Sstate.phist = (Sstate.phist << 1) ^ PATHBIT;
 
-    for (int i = 1; i <= NHIST; i++) {
+    // Only the odd banks' folded histories are read (UpdateAddr derives each even bank from the odd one before it)
+    for (int i = 1; i <= NHIST; i += 2) {
       Sstate.ch_i[i].update(Sstate.ghist.data(), Sstate.ptghist);
       Sstate.ch_t[0][i].update(Sstate.ghist.data(), Sstate.ptghist);
       Sstate.ch_t[1][i].update(Sstate.ghist.data(), Sstate.ptghist);
@@ -1329,7 +1378,7 @@ void TAGE64K::UpdatePredictor(UINT64 PC, OpType opType, bool resolveDir, bool pr
           updatethreshold = -(1 << (WIDTHRES - 1));
       }
 #ifdef VARTHRES
-      {
+      if (TAGESCL64KB_SC_BIAS) {
         int XSUM =
             pstate.LSUM - ((WB[INDUPDS] >= 0) * ((2 * Bias[INDBIAS(pstate)] + 1) + (2 * BiasSK[INDBIASSK(pstate)] + 1) +
                                                  (2 * BiasBank[INDBIASBANK(pstate)] + 1)));
@@ -1576,7 +1625,7 @@ int TAGE64K::Gpredict(UINT64 PC, long long BHIST, int* length, int8_t** tab, int
   return ((PERCSUM));
 }
 void TAGE64K::Gupdate(UINT64 PC, bool taken, long long BHIST, int* length, int8_t** tab, int NBR, int logs, int8_t* W,
-                      int LSUM) {
+                      int LSUM, std::deque<GehlUndo>* undo) {
   int PERCSUM = 0;
 
   for (int i = 0; i < NBR; i++) {
@@ -1584,6 +1633,8 @@ void TAGE64K::Gupdate(UINT64 PC, bool taken, long long BHIST, int* length, int8_
     long long index = GINDEX;
 
     PERCSUM += (2 * tab[i][index] + 1);
+    if (undo)
+      undo->push_back({&tab[i][index], tab[i][index]});
     ctrupdate(tab[i][index], taken, PERCWIDTH);
   }
 #ifdef VARTHRES
@@ -1804,19 +1855,11 @@ void TAGE64K::CompareCheckpoint(const Checkpoint& state) {
 
   if (TAGESCL64KB_SC) {
     ASSERTM(0, Sstate.GHIST == state.GHIST, "GHIST mismatch: %lld vs %lld", Sstate.GHIST, state.GHIST);
-    for (int i = 0; i < GNB; i++) {
-      for (int j = 0; j < (1 << LOGGNB); j++) {
-        ASSERTM(0, Sstate.GGEHL[i][j] == state.GGEHL[i][j], "GGEHL[%d][%d] mismatch: %d vs %d", i, j,
-                Sstate.GGEHL[i][j], state.GGEHL[i][j]);
-      }
-    }
-
-    for (int i = 0; i < PNB; i++) {
-      for (int j = 0; j < (1 << LOGPNB); j++) {
-        ASSERTM(0, Sstate.PGEHL[i][j] == state.PGEHL[i][j], "PGEHL[%d][%d] mismatch: %d vs %d", i, j,
-                Sstate.PGEHL[i][j], state.PGEHL[i][j]);
-      }
-    }
+    // GGEHL/PGEHL: each counter written since the checkpoint holds its value from the first write after it
+    std::set<int8_t*> seen;
+    for (auto e = gehl_undo.begin() + (state.gehl_undo_pos - gehl_undo_base); e != gehl_undo.end(); ++e)
+      if (seen.insert(e->ctr).second)
+        ASSERTM(0, *e->ctr == e->old, "GEHL counter mismatch: %d vs %d", *e->ctr, e->old);
 
     // Compare weight tables
     for (int i = 0; i < (1 << LOGSIZEUPS); i++) {

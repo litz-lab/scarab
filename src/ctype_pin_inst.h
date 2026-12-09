@@ -89,6 +89,9 @@ typedef enum Wrongpath_Nop_Mode_Reason_enum {
   WPNM_REASON_NONRET_CF_TO_NOT_INSTRUMENTED,
   WPNM_REASON_NOT_TAKEN_TO_NOT_INSTRUMENTED,
   WPNM_REASON_WRONG_PATH_STORE_TO_NEW_REGION,
+  WPNM_REASON_WRONG_PATH_UNMAPPED,     // target not on a mapped executable page
+  WPNM_REASON_WRONG_PATH_UNDECODABLE,  // target bytes do not decode (for the host's ISA)
+  WPNM_REASON_WRONG_PATH_UNSUPPORTED,  // far transfer, IRET, system/interrupt/IO, or no scarab op type
   WPNM_FAKE_NOP,
   WPNM_FAKE_JMP,
   WPNM_NUM_REASONS
@@ -144,7 +147,6 @@ typedef struct ctype_pin_inst_static_struct {
   uint8_t is_gather_scatter : 1;
   uint8_t is_sentinel : 1;
   uint8_t fake_inst : 1;
-  uint8_t encoding_is_new : 1;
   // used to flag scarab marker roi begin
   uint8_t scarab_marker_roi_begin : 1;
   // used to flag scarab marker roi begin

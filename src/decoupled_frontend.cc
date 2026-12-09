@@ -232,9 +232,7 @@ Decoupled_FE::~Decoupled_FE() {
 }
 
 void Decoupled_FE::init(uns _proc_id, uns _bp_id, Bp_Data* _bp_data, uns _dfe_trigger_policy, uns _dfe_stop_policy) {
-#ifdef ENABLE_PT_MEMTRACE
   trace_mode |= (FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE);
-#endif
   proc_id = _proc_id;
   bp_id = _bp_id;
   bp_data = _bp_data;
@@ -465,14 +463,15 @@ void Decoupled_FE::recover(Cf_Type cf_type, Recovery_Info* info) {
         // In Pin-driven frontend, we need to adjust the on-path op num and remove ops from saved recovery FT
         if (FRONTEND == FE_PIN_EXEC_DRIVEN) {
           set_on_path_op_num(bp_recovery_info->recovery_op->op_num + 1);
+          // the rebuilt ops were counted when first built; do not count them again
           saved_recovery_ft->remove_op_after_exec_recover();
-          auto build_event =
-              saved_recovery_ft->build([](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
-                                       [](uns8 pid, uns8 bid, Op* op) -> bool {
-                                         frontend_fetch_op(pid, bid, op);
-                                         return true;
-                                       },
-                                       false, conf_off_path, []() { return decoupled_fe_get_next_on_path_op_num(); });
+          auto build_event = saved_recovery_ft->build(
+              [](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
+              [](uns8 pid, uns8 bid, Op* op) -> bool {
+                frontend_fetch_op(pid, bid, op);
+                return true;
+              },
+              false, conf_off_path, []() { return decoupled_fe_get_next_on_path_op_num(); }, false);
           ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
         }
         next_state = RECOVERING;
@@ -675,6 +674,8 @@ void Decoupled_FE::update() {
       }
     }
     STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT + is_off_path_state());
+    if (current_ft_to_push->get_end_reason() == FT_REP_LIMIT)
+      STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT_REP_LIMIT + is_off_path_state());
     check_consecutivity_and_push_to_ftq();
     cfs_taken_this_cycle += (current_ft_to_push->get_end_reason() == FT_TAKEN_BRANCH) ||
                             (current_ft_to_push->get_end_reason() == FT_BAR_FETCH);

@@ -26,6 +26,7 @@
 #include <cassert>
 #include <fstream>
 #include <inttypes.h>
+#include <sstream>
 #include <stdint.h>
 #include <stdio.h>
 #include <vector>
@@ -136,7 +137,13 @@ struct pageTableStruct {
 
 inline void update_page_table(pageTableStruct* ptable) {
   ptable->clear();
-  ifstream* ptable_file = new ifstream("/proc/self/maps");
+  static string buf(BUFSIZ, '\0');
+  streamsize len;
+  // read all before parsing (parsing allocates, which can change the maps); grow and retry if it did not fit
+  while ((len = ifstream("/proc/self/maps").read(&buf[0], buf.size()).gcount()) == (streamsize)buf.size())
+    buf.resize(buf.size() * 2);
+  istringstream maps_copy(buf.substr(0, len));
+  istringstream* ptable_file = &maps_copy;
   string    line;
   string    delimiter;
   while(getline(*ptable_file, line)) {

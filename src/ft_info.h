@@ -38,7 +38,8 @@ typedef enum FT_Ended_By_enum {
   FT_ICACHE_LINE_BOUNDARY,
   FT_TAKEN_BRANCH,
   FT_BAR_FETCH,
-  FT_APP_EXIT
+  FT_APP_EXIT,
+  FT_REP_LIMIT  // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
 } FT_Ended_By;
 
 typedef struct FT_Info_Static_struct {
@@ -60,6 +61,9 @@ typedef struct FT_Info_Dynamic_struct {
   uint64_t FT_id;
 
   Flag contains_fake_nop;
+  // repeated REP iterations: sequenced by microcode on hardware, so neither looked up in nor inserted into the uop
+  // cache
+  Flag contains_rep_repeat;
 } FT_Info_Dynamic;
 
 struct FT_Info_struct {

@@ -22,7 +22,9 @@
 #include <boost/multi_index/ordered_index.hpp>
 #include <boost/multi_index/sequenced_index.hpp>
 #include <boost/multi_index_container.hpp>
+#include <deque>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -383,8 +385,7 @@ struct SpeculativeStates : public SpeculativeStatesBase {
 };
 
 struct Checkpoint : public SpeculativeStatesBase {
-  std::array<std::array<int8_t, 1 << LOGGNB>, GNB> GGEHL = {};  // GEHL component which exploits 'GHIST'
-  std::array<std::array<int8_t, 1 << LOGPNB>, PNB> PGEHL = {};  // GEHL component which exploits 'phist'
+  uint64_t gehl_undo_pos = 0;  // GGEHL/PGEHL: position in TAGE64K::gehl_undo when taken
   // local / IMLI histories (sized by TAGE64K's arrays)
   std::vector<long long> IMHIST, L_shist, S_slhist, T_slhist;
   long long IMLIcount = 0;
@@ -400,9 +401,9 @@ struct PredictorEntry {
 
 struct CheckpointEntry {
   Counter counter;
-  Checkpoint state;
+  mutable Checkpoint state;  // not part of the key, so TakeCheckpoint fills it in the container
 
-  CheckpointEntry(const Counter& c, const Checkpoint& cp) : counter(c), state(cp) {}
+  explicit CheckpointEntry(const Counter& c) : counter(c) {}
 };
 
 typedef boost::multi_index_container<
@@ -604,8 +605,12 @@ class TAGE64K {
   void NonSpecUpdateAtCond(UINT64 PC, OpType opType, bool resolveDir, bool predDir, UINT64 branchTarget,
                            Counter branch_id);
   int Gpredict(UINT64 PC, long long BHIST, int* length, int8_t** tab, int NBR, int logs, int8_t* W);
+  struct GehlUndo {
+    int8_t* ctr;
+    int8_t old;
+  };
   void Gupdate(UINT64 PC, bool taken, long long BHIST, int* length, int8_t** tab, int NBR, int logs, int8_t* W,
-               int LSUM);
+               int LSUM, std::deque<GehlUndo>* undo = nullptr);
   void TrackOtherInst(UINT64 PC, OpType opType, bool taken, UINT64 branchTarget);
   int lindex(UINT64 PC);
   bool getloop(UINT64 PC);
@@ -668,6 +673,10 @@ class TAGE64K {
   int Seed = 0;  // for the pseudo-random number generator
   // snapshot containers
   CheckpointContainer checkpoints = {};
+  // Old value of each speculative GGEHL/PGEHL write made while a checkpoint is live, oldest first: restoring a
+  // checkpoint undoes the writes after its position instead of copying the tables
+  std::deque<GehlUndo> gehl_undo = {};
+  uint64_t gehl_undo_base = 0;  // position of gehl_undo.front()
   PredictorContainer predictor_states = {};
 
   int8_t tage_component = 0;

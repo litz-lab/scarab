@@ -1086,7 +1086,7 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   Cf_Type cf = op->uop->cf_type;
   const Flag cbr = cf == CF_CBR;
   const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
-  if (target_faults(op))
+  if (0 && target_faults(op))  // TEST ONLY: let zero-page targets into the BTB to exercise the fetch stall
     return;
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,

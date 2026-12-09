@@ -74,6 +74,7 @@ namespace in_pin {
 void send_ops();     // PIN side: publishes [published, tail)
 void receive_ops();  // scarab side: waits until PIN published ops
 DecodedInst* decoded(const ctype_pin_inst_static* st);  // null until scarab is initialized
+bool decoded_pc(uint64_t pc);                           // scarab decoded an instruction at pc
 }  // namespace in_pin
 #endif
 

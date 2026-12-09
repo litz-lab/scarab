@@ -96,18 +96,26 @@ void buf_map_remove(uns proc_id) {
 
 // A wrong-path instruction at the PC, built from the PC's decode-cache entry if the core had fetched
 // it on the path by inst_uid: branches keep their static target, and memory addresses are poisoned.
+// inst is next_offpath_pi, whose value fields (srcs, dests, ld_data) only ever hold zero, so only the
+// rest is written.
 void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_addr, ctype_pin_inst* inst) {
+  static const ctype_pin_inst_static nop_st =
+      create_dummy_nop(0, WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED, DUMMY_NOP_SIZE).st;
   const uint64_t pc = *off_path_addr;
   DecodedInst* d = decode_cache_find_fetched(proc_id, inst->decoded, pc, inst_uid);  // inst: the previous one
+  inst->st = d ? d->inst : nop_st;
+  inst->st.instruction_addr = pc;
+  inst->inst_uid = 0;
+  inst->decoded = d;
+  inst->exit = 0;
+  inst->last_inst_from_trace = 0;
+  inst->fetched_instruction = 1;
   if (!d) {
-    *inst = create_dummy_nop(pc, WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED, DUMMY_NOP_SIZE);
+    inst->actually_taken = 0;
+    inst->instruction_next_addr = pc + DUMMY_NOP_SIZE;
     (*off_path_addr) += DUMMY_NOP_SIZE;
     return;
   }
-  init_ctype_pin_inst(inst);
-  inst->st = d->inst;
-  inst->decoded = d;
-  inst->st.instruction_addr = pc;
   // unconditional direct branches are always taken; everything else falls through
   const bool jumps = (d->inst.cf_type == CF_BR || d->inst.cf_type == CF_CALL) && d->inst.branch_target;
   inst->actually_taken = jumps;

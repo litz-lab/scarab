@@ -515,6 +515,13 @@ FT_Arbitration_Result ft_arbitration() {
   if (lookup && cycle_count < lookup->done)
     return FT_IC_PIPE_FILLING;
   FT* ft = lookup ? decoupled_fe_pop_ft() : NULL;
+  if (ft && ft_is_prefetch_only(ft)) {  // FDIP prefetched its lines: popped and dropped, nothing is fetched
+    ASSERT(ic->proc_id, ft_get_ft_info(ft).dynamic_info.FT_id == lookup->ft_id);
+    dl_list_remove_head(&ic->lookups);
+    STAT_EVENT(ic->proc_id, FT_PREFETCH_ONLY_DROPPED);
+    ft_drop(ft);
+    return ft_arbitration();
+  }
   if (!ft) {
     return FT_UNAVAILABLE;
   } else {
@@ -952,9 +959,10 @@ void update_icache_stage() {
   FT* ft;
   while (list_get_count(&ic->lookups) < (int)ICACHE_LATENCY && (ft = decoupled_fe_ftq_iter_ft(ic->dfe, ic->ftq_iter))) {
     FT_Info ft_info = ft_get_ft_info(ft);
-    Flag uop_hit = UOP_CACHE_ENABLE && uop_cache_lookup_line(ft_info.static_info.start, ft_info, FALSE);
+    Flag no_lookup = ft_is_prefetch_only(ft) ||
+                     (UOP_CACHE_ENABLE && uop_cache_lookup_line(ft_info.static_info.start, ft_info, FALSE));
     *(Icache_Lookup*)dl_list_add_tail(&ic->lookups) = (Icache_Lookup){
-        ft_info.dynamic_info.FT_id, cycle_count + (uop_hit ? 0 : ICACHE_LATENCY - 1), ft_is_off_path(ft)};
+        ft_info.dynamic_info.FT_id, cycle_count + (no_lookup ? 0 : ICACHE_LATENCY - 1), ft_is_off_path(ft)};
     decoupled_fe_ftq_iter_next_ft(ic->dfe, ic->ftq_iter);
   }
   ic->lookups_per_cycle_count = 0;

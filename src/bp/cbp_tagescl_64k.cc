@@ -1,5 +1,9 @@
 #include "cbp_tagescl_64k.h"
 
+extern "C" {
+#include "statistics.h"
+}
+
 TAGE64K::TAGE64K(void) {
   // All scalar members have default member initializers in the header and all
   // fixed-size tables are std::array members that default-initialize to zero,
@@ -1296,6 +1300,8 @@ void TAGE64K::GlobalStateUpdate(UINT64 PC, UINT64 br_target, int brtype, bool pr
     // update  history
     Sstate.ptghist--;  // pointer of global history
     Sstate.ghist[Sstate.ptghist & (HISTBUFFERLENGTH - 1)] = DIR;
+    if (!checkpoints.empty() && checkpoints.begin()->state.ptghist - Sstate.ptghist > HISTBUFFERLENGTH - MAXHIST)
+      STAT_EVENT(0, TAGE64K_GHIST_OVERRUN);
     Sstate.phist = (Sstate.phist << 1) ^ PATHBIT;
 
     // Only the odd banks' folded histories are read (UpdateAddr derives each even bank from the odd one before it)

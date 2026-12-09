@@ -53,6 +53,7 @@ void op_pool_init_op(Op*);
 void op_pool_setup_op(uns proc_id, Op* op);
 // Gives the op its prediction/recovery state once its uop is set: pooled if it can resteer, else the zero one.
 void op_pred_attach(Op* op);
+void op_reg_ids_attach(Op* op);
 void op_pool_hold(uns num_ops);
 void op_pool_release(uns num_ops);
 

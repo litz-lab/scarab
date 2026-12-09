@@ -72,6 +72,15 @@ typedef struct Op_Cycles_struct {
 
 /* Register id slots on Op; must match REG_TABLE_REG_ID_INVALID in map_rename.h (0xFFFF). */
 #define OP_REG_ID_INVALID ((uns16)0xFFFF)
+#define OP_INLINE_SRCS 8  // register ids an Op holds inline; a uop with more uses an Op_Reg_Ids
+#define OP_INLINE_DESTS 4
+
+typedef struct Op_Reg_Ids_struct {
+  uns16 src[MAX_SRCS][REG_TABLE_TYPE_NUM];
+  uns16 dst[MAX_DESTS][REG_TABLE_TYPE_NUM];
+  uns16 prev_dst[MAX_DESTS][REG_TABLE_TYPE_NUM];
+  struct Op_Reg_Ids_struct* free_list_next;
+} Op_Reg_Ids;
 
 /**************************************************************************************/
 // Macro Defines
@@ -265,10 +274,14 @@ struct Op_struct {
   uint64_t dst_val[MAX_UOP_GPR_DSTS];  // the GPR destinations' values in operand order; a load's loaded value in [0]
   // }}}
 
-  // {{{ register renaming
-  uns16 src_reg_id[MAX_SRCS][REG_TABLE_TYPE_NUM];        // the reg id of the source reg file entries
-  uns16 dst_reg_id[MAX_DESTS][REG_TABLE_TYPE_NUM];       // the reg id of allocated reg file entries
-  uns16 prev_dst_reg_id[MAX_DESTS][REG_TABLE_TYPE_NUM];  // the previous dst reg id with the same parent register id
+  // {{{ register renaming: the arrays point at the inline storage, or at a pooled Op_Reg_Ids for a uop with
+  // more registers (op_reg_ids_attach)
+  uns16 (*src_reg_id)[REG_TABLE_TYPE_NUM];       // the reg id of the source reg file entries
+  uns16 (*dst_reg_id)[REG_TABLE_TYPE_NUM];       // the reg id of allocated reg file entries
+  uns16 (*prev_dst_reg_id)[REG_TABLE_TYPE_NUM];  // the previous dst reg id with the same parent register id
+  uns16 src_reg_id_inline[OP_INLINE_SRCS][REG_TABLE_TYPE_NUM];
+  uns16 dst_reg_id_inline[OP_INLINE_DESTS][REG_TABLE_TYPE_NUM];
+  uns16 prev_dst_reg_id_inline[OP_INLINE_DESTS][REG_TABLE_TYPE_NUM];
   // }}}
   FT* parent_FT;
   FT* parent_FT_off_path;

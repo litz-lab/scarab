@@ -288,22 +288,24 @@ void op_pool_setup_op(uns proc_id, Op* op) {
   op->state = OS_FETCHED;
   op->fu_num = -1;
   /* reset the per-op cycle counters to their sentinels (op_set_<name>_cycle
-   * asserts against MAX_CTR; rdy_cycle is the accumulator and starts at 1). */
-  op->cycles.fetch_cycle = MAX_CTR;
-  op->cycles.bp_cycle = MAX_CTR;
-  op->cycles.dispatch_cycle = MAX_CTR;
-  op->cycles.map_cycle = MAX_CTR;
-  op->cycles.rdy_cycle = 1;
-  op->cycles.sched_cycle = MAX_CTR;
-  op->cycles.exec_cycle = MAX_CTR;
-  op->cycles.dcache_cycle = MAX_CTR;
-  op->cycles.done_cycle = MAX_CTR;
-  op->cycles.retire_cycle = MAX_CTR;
-  op->cycles.replay_cycle = MAX_CTR;
-  op->cycles.pred_cycle = MAX_CTR;
-  op->cycles.precommit_cycle = MAX_CTR;
-  op->cycles.decode_cycle = MAX_CTR;
-  op->cycles.wake_cycle = MAX_CTR;
+   * asserts against OP_CYCLE_UNSET; rdy_cycle is the accumulator and starts at base: every
+   * reader compares it with a cycle no earlier than base, so base acts like the old 1). */
+  op->cycles.base = cycle_count;
+  op->cycles.fetch_cycle = OP_CYCLE_UNSET;
+  op->cycles.bp_cycle = OP_CYCLE_UNSET;
+  op->cycles.dispatch_cycle = OP_CYCLE_UNSET;
+  op->cycles.map_cycle = OP_CYCLE_UNSET;
+  op->cycles.rdy_cycle = 0;
+  op->cycles.sched_cycle = OP_CYCLE_UNSET;
+  op->cycles.exec_cycle = OP_CYCLE_UNSET;
+  op->cycles.dcache_cycle = OP_CYCLE_UNSET;
+  op->cycles.done_cycle = OP_CYCLE_UNSET;
+  op->cycles.retire_cycle = OP_CYCLE_UNSET;
+  op->cycles.replay_cycle = OP_CYCLE_UNSET;
+  op->cycles.pred_cycle = OP_CYCLE_UNSET;
+  op->cycles.precommit_cycle = OP_CYCLE_UNSET;
+  op->cycles.decode_cycle = OP_CYCLE_UNSET;
+  op->cycles.wake_cycle = OP_CYCLE_UNSET;
 
   /* pipelined scheduler fields */
   op->chkpt_num = MAX_CTR;

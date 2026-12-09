@@ -556,6 +556,7 @@ class TAGE64K {
   TAGE64K(TAGE64K&&) = delete;
   TAGE64K(const TAGE64K&) = delete;
   uns8 IsFull(void);
+  int BitsSinceOldestCheckpoint() const;
   void reinit();
   int F(long long A, int size, int bank);
   int gindex(unsigned int PC, int bank, long long hist, cbp64_folded_history* ch_i);

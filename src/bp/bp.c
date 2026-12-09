@@ -1063,6 +1063,15 @@ Addr bp_predict_op(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, Addr fetch_a
 /* bp_target_known_op: called on cf ops when the real target is known
    (either decode time or execute time) */
 
+// A taken target whose fetch faults (unmapped, not executable, or the reserved zero page) never commits, so no real
+// BTB holds it; only the wrong path has one
+static Flag target_faults(Op* op) {
+  const Flag faults =
+      op->oracle_info.target_faults || (op->oracle_info.dir == TAKEN && addr_in_zero_page(op->oracle_info.target));
+  ASSERT(op->proc_id, !faults || op->off_path);
+  return faults;
+}
+
 void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   ASSERT(bp_data->proc_id, bp_data->proc_id == op->proc_id);
   ASSERT(bp_data->proc_id, op->uop->cf_type);
@@ -1077,12 +1086,8 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   Cf_Type cf = op->uop->cf_type;
   const Flag cbr = cf == CF_CBR;
   const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
-  // A taken target whose fetch takes an access fault never commits, so no real BTB holds it; only the wrong path has
-  // one
-  if (op->oracle_info.target_faults) {
-    ASSERT(op->proc_id, op->off_path);
+  if (target_faults(op))
     return;
-  }
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,
                                  cbr ? op->bp_pred_info->pred_orig && cbr_target_known : op->oracle_info.dir);
@@ -1115,7 +1120,7 @@ void bp_resolve_op(Bp_Data* bp_data, Op* op) {
   if (op->uop->cf_type == CF_REP)  // not predicted (bp_predict_op_impl): nothing to train
     return;
   if (op->uop->cf_type == CF_CBR && op->oracle_info.dir == TAKEN && op->bp_pred_info->pred_orig == NOT_TAKEN &&
-      !op->oracle_info.target_faults)
+      !target_faults(op))
     bp_data->bp_btb->update_func(bp_data, op, TAKEN);
   // Always train both predictors regardless of which one made the active prediction.
   op->pred->recovery_info.branch_id = op->pred->bp_pred_main.pred_branch_id;

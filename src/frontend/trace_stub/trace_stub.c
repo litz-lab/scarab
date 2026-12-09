@@ -50,6 +50,10 @@ Flag ext_trace_off_path_unknown(uns proc_id, uns bp_id) {
   NO_TRACE();
   return FALSE;
 }
+Flag ext_trace_off_path_zero_page(uns proc_id, uns bp_id) {
+  NO_TRACE();
+  return FALSE;
+}
 Flag ext_trace_can_fetch_op(uns proc_id, uns bp_id) {
   NO_TRACE();
   return FALSE;

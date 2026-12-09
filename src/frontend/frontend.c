@@ -36,6 +36,7 @@
 #include "general.param.h"
 
 #include "bp/bp.h"
+#include "frontend/pin_exec_driven_fe.h"
 #include "frontend/pt_memtrace/trace_fe.h"
 
 #include "frontend_intf.h"
@@ -109,6 +110,14 @@ Flag frontend_can_fetch_op(uns proc_id, uns bp_id) {
 
 Flag frontend_off_path_unknown(uns proc_id, uns bp_id) {
   return (FRONTEND == FE_MEMTRACE || FRONTEND == FE_PT) && ext_trace_off_path_unknown(proc_id, bp_id);
+}
+
+// The next wrong-path fetch is not executable text, so a real fetch faults at the ITLB and stops: exec knows the page
+// permissions, the trace frontends only that the reserved zero page is never mapped
+Flag frontend_off_path_fault(uns proc_id, uns bp_id) {
+  if (FRONTEND == FE_PIN_EXEC_DRIVEN)
+    return pin_exec_driven_off_path_fault(proc_id);
+  return (FRONTEND == FE_MEMTRACE || FRONTEND == FE_PT) && ext_trace_off_path_zero_page(proc_id, bp_id);
 }
 
 void frontend_fetch_op(uns proc_id, uns bp_id, Op* op) {

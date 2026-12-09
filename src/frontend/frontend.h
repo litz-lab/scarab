@@ -48,6 +48,7 @@ Addr frontend_next_fetch_addr(uns proc_id);
 Flag frontend_can_fetch_op(uns proc_id, uns bp_id);
 // The next wrong-path instruction is a dummy NOP for code the core never fetched (trace frontends only).
 Flag frontend_off_path_unknown(uns proc_id, uns bp_id);
+Flag frontend_off_path_fault(uns proc_id, uns bp_id);
 
 /* Get an op from the frontend */
 void frontend_fetch_op(uns proc_id, uns bp_id, struct Op_struct* op);

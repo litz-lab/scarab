@@ -386,6 +386,8 @@ struct Decoupled_FE {
   bool exit_on_off_path;
   bool off_path_unknown = false;  // the wrong path reached code the core never fetched (OFF_PATH_UNKNOWN_CODE)
   void enter_off_path_unknown();
+  void enter_off_path_fault();
+  bool off_path_fault = false;  // the wrong path reached the zero page: fetch faults and stalls until recovery
   uint64_t op_num;
   uint64_t current_off_path_op_num;
   std::vector<std::unique_ptr<decoupled_fe_iter>> ftq_iterators = {};

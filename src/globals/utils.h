@@ -327,6 +327,7 @@ uns factorial(uns);
 Flag similar(float, float, float);
 Flag is_power_of_2(uns64);
 Addr convert_to_cmp_addr(uns8 proc_id, Addr addr);
+Flag addr_in_zero_page(Addr addr);  // the reserved page 0, never mapped
 uns get_proc_id_from_cmp_addr(Addr addr);
 Addr check_and_remove_addr_sign_extended_bits(Addr virt_addr, uns num_non_sign_extended_bits,
                                               Flag verify_bits_masked_out);

@@ -442,8 +442,14 @@ void Decoupled_FE::enter_off_path_unknown() {
   STAT_EVENT(proc_id, DFE_OFF_PATH_UNKNOWN_ENTERED);
 }
 
+void Decoupled_FE::enter_off_path_fault() {
+  off_path_fault = true;
+  STAT_EVENT(proc_id, DFE_OFF_PATH_FAULT_ENTERED);
+}
+
 void Decoupled_FE::recover(Cf_Type cf_type, Recovery_Info* info) {
   off_path_unknown = false;
+  off_path_fault = false;
   // Snapshot main's last-fetched op before main's FTQ is recovered/cleaned up.
   // For CONTINUE_ON_RECOVERY, alt continues the off-path stream main was on by
   // resuming from this address (rather than restarting at the misprediction).
@@ -566,6 +572,10 @@ void Decoupled_FE::update() {
       STAT_EVENT(proc_id, FTQ_BREAK_BAR_FETCH_ONPATH + is_off_path_state());
       break;
     }
+    if (off_path_fault) {
+      STAT_EVENT(proc_id, FTQ_BREAK_OFF_PATH_FAULT);
+      break;
+    }
     if (off_path_unknown && OFF_PATH_UNKNOWN_CODE == 1) {
       STAT_EVENT(proc_id, FTQ_BREAK_OFF_PATH_UNKNOWN);
       break;
@@ -654,6 +664,10 @@ void Decoupled_FE::update() {
         // cf processed while building
         if (exit_on_off_path)
           return;
+        if (frontend_off_path_zero_page(proc_id, bp_id)) {
+          enter_off_path_fault();  // the next FT would start in the zero page
+          continue;
+        }
         if (OFF_PATH_UNKNOWN_CODE && !off_path_unknown && frontend_off_path_unknown(proc_id, bp_id)) {
           enter_off_path_unknown();  // the next FT would start in unknown code
           continue;
@@ -671,6 +685,10 @@ void Decoupled_FE::update() {
                                         },
                                         true, conf_off_path, []() { return decoupled_fe_get_next_off_path_op_num(); });
           ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
+          if (build_event == FT_EVENT_OFF_PATH_FAULT) {
+            enter_off_path_fault();
+            break;
+          }
           if (build_event == FT_EVENT_OFF_PATH_UNKNOWN) {
             enter_off_path_unknown();
             break;
@@ -1056,6 +1074,7 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
   const Off_Path_Reason reason = eval_off_path_reason(result.op);
   ASSERT(proc_id, reason != REASON_NOT_IDENTIFIED);
   off_path_unknown = false;
+  off_path_fault = false;
   if (CONFIDENCE_ENABLE)
     conf->set_off_path_reason(reason);
   auto [off_path_FT, trailing_ft] = current_ft_to_push->extract_off_path_ft(result.index);
@@ -1114,6 +1133,10 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
                                   },
                                   true, conf_off_path, []() { return decoupled_fe_get_next_off_path_op_num(); });
     ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
+    if (build_event == FT_EVENT_OFF_PATH_FAULT) {
+      enter_off_path_fault();
+      break;
+    }
     if (build_event == FT_EVENT_OFF_PATH_UNKNOWN) {
       enter_off_path_unknown();
       break;

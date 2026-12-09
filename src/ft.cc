@@ -214,6 +214,12 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
       free_ft(this);
       return FT_EVENT_BUILD_FAIL;
     }
+    if (off_path && frontend_off_path_zero_page(proc_id, bp_id)) {
+      ASSERT(proc_id, !ops.empty());
+      ended_unknown = true;
+      generate_ft_info();
+      return FT_EVENT_OFF_PATH_FAULT;
+    }
     if (stop_at_unknown_code && frontend_off_path_unknown(proc_id, bp_id)) {
       ASSERT(proc_id, !ops.empty());
       ended_unknown = true;

@@ -111,6 +111,13 @@ Flag frontend_off_path_unknown(uns proc_id, uns bp_id) {
   return (FRONTEND == FE_MEMTRACE || FRONTEND == FE_PT) && ext_trace_off_path_unknown(proc_id, bp_id);
 }
 
+// The next wrong-path fetch is in the reserved zero page: real fetch takes an ITLB fault there and stops
+Flag frontend_off_path_zero_page(uns proc_id, uns bp_id) {
+  if (FRONTEND == FE_MEMTRACE || FRONTEND == FE_PT)
+    return ext_trace_off_path_zero_page(proc_id, bp_id);
+  return frontend->can_fetch_op(proc_id, bp_id) && addr_in_zero_page(frontend->next_fetch_addr(proc_id));
+}
+
 void frontend_fetch_op(uns proc_id, uns bp_id, Op* op) {
   frontend->fetch_op(proc_id, bp_id, op);
 }

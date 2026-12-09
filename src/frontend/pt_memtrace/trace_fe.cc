@@ -243,6 +243,11 @@ Flag ext_trace_off_path_unknown(uns proc_id, uns bp_id) {
          pi->st.fake_inst_reason == WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED;
 }
 
+Flag ext_trace_off_path_zero_page(uns proc_id, uns bp_id) {
+  return off_path_mode[proc_id][bp_id] && uop_generator_get_bom(proc_id) &&
+         addr_in_zero_page(next_offpath_pi[proc_id][bp_id].st.instruction_addr);
+}
+
 void ext_trace_consume(uns proc_id, uns64 inst_uid) {
 }
 

@@ -678,6 +678,10 @@ Addr convert_to_cmp_addr(uns8 proc_id, Addr addr) {
   return addr | (((Addr)proc_id) << 58);
 }
 
+Flag addr_in_zero_page(Addr addr) {
+  return (addr & ~CMP_ADDR_MASK) < 0x1000;
+}
+
 /**************************************************************************************/
 /* get_proc_id_from_cmp_addr */
 

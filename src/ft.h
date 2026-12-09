@@ -47,7 +47,8 @@ enum FT_Event {
   FT_EVENT_FETCH_BARRIER,
   FT_EVENT_OFFPATH_TAKEN_REDIRECT,
   FT_EVENT_BUILD_FAIL,
-  FT_EVENT_OFF_PATH_UNKNOWN  // build stopped before code the core never fetched (stop_at_unknown_code)
+  FT_EVENT_OFF_PATH_UNKNOWN,  // build stopped before code the core never fetched (stop_at_unknown_code)
+  FT_EVENT_OFF_PATH_FAULT     // build stopped before a wrong-path fetch in the zero page
   // ... add more as needed
 };
 

@@ -23,8 +23,6 @@
 
 std::ostream* out = &cerr;
 
-Address_Tracker instrumented_rip_tracker;
-
 CirBuf<ProcState, checkpoints_init_capacity> checkpoints =
   CirBuf<ProcState, checkpoints_init_capacity>();
 
@@ -62,6 +60,12 @@ ADDRINT           saved_excp_eip          = 0;
 ADDRINT           saved_excp_next_eip     = 0;
 Scarab_To_Pin_Msg saved_cmd;
 bool              excp_rewind_msg = false;
+bool lazy_ctxt = false;
+bool redirect_pending = false;
+Scarab_To_Pin_Msg pending_redirect = {};
+bool capture_pending = false;
+UINT64 capture_uid = 0;
+bool at_capture_site = false;
 bool              found_syscall   = false;
 bool              excp_ff         = false;
 
@@ -77,6 +81,5 @@ int64_t  orig_hyper_fast_forward_count;
 bool     heartbeat_enabled;
 uint32_t max_buffer_size;
 uint64_t start_rip;
-bool track_at_instr = true;
 
 ADDRINT prior_rep_eip = 0;

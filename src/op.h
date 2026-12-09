@@ -309,6 +309,11 @@ static inline Flag op_target_unknown(const Op* op) {
   return cf_is_indirect(op->uop->cf_type) && op->oracle_info.target == ADDR_INVALID;
 }
 
+// op starts another iteration of the REP instruction prev ended
+static inline Flag op_rep_repeats(const Op* prev, const Op* op) {
+  return prev->uop->cf_type == CF_REP && op->bom && prev->inst->instruction_addr == op->inst->instruction_addr;
+}
+
 static inline Flag op_oracle_known(const Op* op) {
   return op->oracle_info.dir != DIR_INVALID && !op_target_unknown(op);
 }

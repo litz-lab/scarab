@@ -455,6 +455,18 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
   op->recovery_info.branchTarget = op->oracle_info.target;
   op->recovery_info.predict_cycle = cycle_count;
 
+  // REP iterations are sequenced by the RCX count, not predicted: no predictor, history, or recovery
+  if (op->uop->cf_type == CF_REP) {
+    bp_pred_info->pred_global_hist = bp_data->global_hist;
+    bp_pred_info->pred = bp_pred_info->pred_orig = op_dir_or_pred(op, NOT_TAKEN);
+    bp_pred_info->pred_npc = op->oracle_info.dir == DIR_INVALID ? pc_plus_offset : op->oracle_info.npc;
+    bp_pred_info->recovery_point = RECOVER_AT_NONE;
+    bp_pred_info->bp_ready_cycle = cycle_count + (pred_level == BP_PRED_L0 ? BP_L0_LATENCY : BP_MAIN_LATENCY);
+    if (pred_level == BP_PRED_MAIN)
+      op_set_bp_cycle(op, cycle_count);
+    return bp_pred_info->pred_npc;
+  }
+
   pred_bp->timestamp_func(op);
   bp_pred_info->pred_branch_id = op->recovery_info.branch_id;
   bp_pred_info->bp_ready_cycle = cycle_count + (pred_level == BP_PRED_L0 ? BP_L0_LATENCY : BP_MAIN_LATENCY);
@@ -536,9 +548,9 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
       bp_pred_info->pred_global_hist = bp_data->global_hist;
 
       if (PERFECT_BP) {
-        ASSERT(op->proc_id, op->oracle_info.dir != DIR_INVALID);
-        bp_pred_info->pred = op->oracle_info.dir;
-        bp_pred_info->pred_orig = op->oracle_info.dir;
+        // A wrong-path branch has no outcome in the trace, so predict not taken
+        ASSERT(op->proc_id, op->oracle_info.dir != DIR_INVALID || op->off_path);
+        bp_pred_info->pred_orig = bp_pred_info->pred = op_dir_or_pred(op, NOT_TAKEN);
       } else {
         ASSERT(op->proc_id, !PERFECT_NT_BTB);  // currently not supported
         bp_pred_info->pred = pred_bp->pred_func(op, pred_level);
@@ -605,11 +617,18 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
       // however, the branch will flush again at exec when it is determined that the prediction was wrong
       // Scarab does not support flushing twice per op. Flushing at exec should not introduce inaccuracy.
       else if (!btb_hit && bp_pred_info->pred == TAKEN && op->oracle_info.dir == NOT_TAKEN) {
-        bp_pred_info->recovery_point = RECOVER_AT_EXEC;
+        // If this is L0, the prediction fetches the fall-through, which is correct, and L0 does not trigger recovery.
+        // The only exception is a BTB entry that arrives before main's direction (e.g. L1 BTB), causing early recovery.
+        const Flag l0_pred_correct =
+            pred_level == BP_PRED_L0 && !btb_pred_hit_by(op->btb_pred_info, BP_MAIN_LATENCY - 1);
+        bp_pred_info->recovery_point = l0_pred_correct ? RECOVER_AT_NONE : RECOVER_AT_EXEC;
         bp_pred_info->pred = NOT_TAKEN;
         bp_pred_info->pred_npc = pred_target;  // Not accurate. At fetch it would execute pc_plus_offset, at decode
                                                // would resteer frontend to pred_taken
-        STAT_EVENT_BP_SPLIT_PATH(op, CBR_RECOVER_BTB_MISS_T_NT);
+        if (l0_pred_correct)
+          STAT_EVENT_BP_SPLIT_PATH(op, CBR_CORRECT_BTB_MISS_T_NT);
+        else
+          STAT_EVENT_BP_SPLIT_PATH(op, CBR_RECOVER_BTB_MISS_T_NT);
       }
       // 3. Branch is predicted not-taken causing branch to continue to exec where the flush is triggered
       else if (!btb_hit && bp_pred_info->pred == NOT_TAKEN && op->oracle_info.dir == TAKEN) {
@@ -1046,13 +1065,20 @@ Addr bp_predict_op(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, Addr fetch_a
 void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   ASSERT(bp_data->proc_id, bp_data->proc_id == op->proc_id);
   ASSERT(bp_data->proc_id, op->uop->cf_type);
+  if (op->uop->cf_type == CF_REP)  // not predicted (bp_predict_op_impl): no BTB entry
+    return;
 
   // Decode writes a conditional branch it predicts taken (it resteers there on a BTB miss), on either path;
   // one predicted not-taken that resolves taken is written in bp_resolve_op.
+  // A memtrace REGDEPS branch the trace has not yet shown taken has no known target: memtrace_fe marks it
+  // ADDR_INVALID, which decode_inst turns into a cmp address. Writing that would send later fetches past the
+  // top of the address space, so it is written only once it resolves taken (bp_resolve_op).
   Cf_Type cf = op->uop->cf_type;
+  const Flag cbr = cf == CF_CBR;
+  const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,
-                                 cf == CF_CBR || cf == CF_REP ? op->bp_pred_info->pred_orig : op->oracle_info.dir);
+                                 cbr ? op->bp_pred_info->pred_orig && cbr_target_known : op->oracle_info.dir);
 
   // special case updates
   switch (op->uop->cf_type) {
@@ -1079,8 +1105,9 @@ void bp_resolve_op(Bp_Data* bp_data, Op* op) {
     return;
   }
   ASSERT(op->proc_id, op_oracle_known(op));
-  if ((op->uop->cf_type == CF_CBR || op->uop->cf_type == CF_REP) && op->oracle_info.dir == TAKEN &&
-      op->bp_pred_info->pred_orig != TAKEN)
+  if (op->uop->cf_type == CF_REP)  // not predicted (bp_predict_op_impl): nothing to train
+    return;
+  if (op->uop->cf_type == CF_CBR && op->oracle_info.dir == TAKEN && op->bp_pred_info->pred_orig == NOT_TAKEN)
     bp_data->bp_btb->update_func(bp_data, op, TAKEN);
   // Always train both predictors regardless of which one made the active prediction.
   op->recovery_info.branch_id = op->bp_pred_main.pred_branch_id;
@@ -1102,6 +1129,8 @@ void bp_resolve_op(Bp_Data* bp_data, Op* op) {
 
 void bp_retire_op(Bp_Data* bp_data, Op* op) {
   ASSERT(op->proc_id, op_oracle_known(op));
+  if (op->uop->cf_type == CF_REP)  // not predicted (bp_predict_op_impl): no checkpoint to retire
+    return;
   // Always retire both predictors regardless of which one made the active prediction.
   op->recovery_info.branch_id = op->bp_pred_main.pred_branch_id;
   bp_data->bp->retire_func(op);
@@ -1117,6 +1146,7 @@ void bp_retire_op(Bp_Data* bp_data, Op* op) {
  */
 
 void bp_recover_op(Bp_Data* bp_data, Cf_Type cf_type, Recovery_Info* info) {
+  ASSERT(bp_data->proc_id, cf_type != CF_REP);  // REP iterations never mispredict (bp_predict_op_impl)
   STAT_EVENT(0, PERFORMED_RECOVERIES);
   INC_STAT_EVENT(0, PERFORMED_RECOVERY_LAT, cycle_count - info->predict_cycle);
   /* always recover the global history */

@@ -136,6 +136,10 @@ struct Cache_struct {
 
   /* A dynamically allocated array of all of the cache entries. The array is two-dimensional, sets are row major. */
   Cache_Entry** entries;
+  /* Each entry's valid bit and tag, [set * assoc + way], so a lookup scans a set without reading its entries.
+     Kept in step with entries by cache_line_changed; NULL for the ideal policies, which scan entries. */
+  Flag* way_valid;
+  Addr* way_tag;
 
   /* A linked list for each set in the cache that is used when simulating ideal replacement policies */
   List* unsure_lists;
@@ -155,9 +159,13 @@ struct Cache_struct {
 
   Flag tag_incl_offset; /* The uop cache is byte-addressable, so the tag includes offset bits as well */
 
-  /* For DRRIP repl */
-  uns* dedicated_policy_set; /* For dedicated set map */
-  Counter* miss_count;       /* For sampling */
+  /* Who tells the replacement policy that a lookup missed (update_miss). FALSE: every insert
+     counts as one miss, which holds for a cache that inserts on its own misses. TRUE: the owner
+     calls cache_report_miss() once per miss instead -- needed where inserts are not misses, as at
+     a level of an exclusive hierarchy, which is filled by demotions from the level above. */
+  Flag repl_miss_by_report;
+
+  /* For BRRIP repl */
   Counter bimodal_count;
 
   /* For repl with predictor */
@@ -175,6 +183,7 @@ struct repl_policy_func {
   void (*update_hit)(Cache*, uns, uns, void*);
   void (*update_insert)(Cache*, uns8, uns, uns, void*);
   Cache_Entry* (*update_evict)(Cache*, uns8, uns, uns*, void*, Flag);
+  void (*update_miss)(Cache*, uns8, uns, void*); /* a lookup missed in this set; NULL: not used */
 };
 
 /* Driven Table */
@@ -185,6 +194,16 @@ void init_cache_strategy(Cache*, const char*, uns, uns, uns, uns, Repl_Policy);
 void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_addr, Addr* repl_line_addr);
 void* cache_access_strategy(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_aliasing, Flag update_repl);
 Cache_Entry* cache_evict_strategy(Cache* cache, uns8 proc_id, uns set, uns* way);
+
+/* Call after changing a line's valid bit or tag (line must be in cache->entries[set]) */
+static inline void cache_line_changed(Cache* cache, uns set, const Cache_Entry* line) {
+  if (!cache->way_tag)
+    return;
+  uns idx = set * cache->assoc + (uns)(line - cache->entries[set]);
+  cache->way_valid[idx] = line->valid;
+  cache->way_tag[idx] = line->tag;
+}
+void cache_report_miss(Cache* cache, uns8 proc_id, Addr addr);
 
 const static Flag CACHE_DEBUG_ENABLE = FALSE;  // To be Changed into DEBUG_PARA
 

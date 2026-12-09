@@ -119,6 +119,8 @@ Counter period_ID = 0;
 Flag* warmup_dump_done;
 
 time_t sim_start_time; /* the time that the simulator was started */
+Flag roi_dump_began = FALSE; /* inside a scarab ROI-marker dump (ROI_MARKER_DUMP) */
+Counter roi_dump_ID = 0;
 
 struct timespec sim_wall_mono_start;
 Flag sim_wall_mono_valid = FALSE;
@@ -357,11 +359,22 @@ static inline double sim_progress(void) {
 }
 
 /**************************************************************************************/
+/* open_output_stream: open --stdout/--stderr under OUTPUT_DIR with the name as given */
+static FILE* open_output_stream(const char* name) {
+  char path[MAX_STR_LENGTH + 1];
+  if (name[0] == '/')
+    snprintf(path, sizeof(path), "%s", name);
+  else
+    snprintf(path, sizeof(path), "%s/%s", OUTPUT_DIR, name);
+  return fopen(path, "w");
+}
+
+/**************************************************************************************/
 /* init_output_streams: */
 ///////////////////////// FIXME for cmp support: proc_id??
 static void init_output_streams() {
   if (STDERR_FILE) {
-    mystderr = file_tag_fopen(OUTPUT_DIR, STDERR_FILE, "w");
+    mystderr = open_output_stream(STDERR_FILE);
 
     // can't use assert since my* hasn't been set up yet
     if (!mystderr) {
@@ -375,7 +388,7 @@ static void init_output_streams() {
   }
 
   if (STDOUT_FILE) {
-    mystdout = file_tag_fopen(OUTPUT_DIR, STDOUT_FILE, "w");
+    mystdout = open_output_stream(STDOUT_FILE);
 
     // can't use assert since my* hasn't been set up yet
     if (!mystdout) {
@@ -830,9 +843,7 @@ void full_sim() {
 }
 
 /**************************************************************************************/
-#ifdef ENABLE_PT_MEMTRACE
 /* trace_bbv: This is the main loop for extracting basic block vectors from the trace.*/
 void extract_basic_block_vectors() {
   frontend_extract_basic_block_vectors();
 }
-#endif

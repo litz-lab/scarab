@@ -37,8 +37,10 @@ UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 
 // Images the app loaded (low -> high). PIN never reports its own or the tool's, so no wrong path runs them.
 static std::map<ADDRINT, ADDRINT> app_images;
+static void refresh_page_table();
 void app_image_load(IMG img, void*) {
   app_images[IMG_LowAddress(img)] = IMG_HighAddress(img);
+  refresh_page_table();  // its pages were mapped after the last snapshot
 }
 void app_image_unload(IMG img, void*) {
   app_images.erase(IMG_LowAddress(img));
@@ -283,6 +285,35 @@ void handle_rightpath_exc(const CONTEXT* ctxt) {
   saved_excp_eip = 0;
 }
 
+// Re-read /proc/self/maps, keeping each region's writtenToOnRightPath
+static void refresh_page_table() {
+  pageTableStruct* new_page_table = new pageTableStruct();
+  update_page_table(new_page_table);
+
+  // check if each new entry has overlapping entries in the old page_table
+  for (auto new_entry = new_page_table->entries.begin(); new_entry != new_page_table->entries.end(); ++new_entry) {
+    bool foundOverlapping = false;
+    bool allWrittenTo = true;
+    bool allPathsMatch = true;
+
+    auto overlapping_old_entries = equal_range(page_table->entries.begin(), page_table->entries.end(), *new_entry);
+
+    for (auto old_entry = overlapping_old_entries.first; old_entry != overlapping_old_entries.second; ++old_entry) {
+      foundOverlapping = true;
+
+      allWrittenTo &= old_entry->writtenToOnRightPath;
+      allPathsMatch &= (new_entry->path == old_entry->path);
+    }
+
+    if (foundOverlapping && allWrittenTo && allPathsMatch) {
+      new_entry->writtenToOnRightPath = true;
+    }
+  }
+
+  delete page_table;
+  page_table = new_page_table;
+}
+
 void check_if_region_written_to(ADDRINT write_addr) {
   pageTableEntryStruct* p_entry = NULL;
   if(on_wrongpath) {
@@ -306,38 +337,10 @@ void check_if_region_written_to(ADDRINT write_addr) {
   } else {
     bool hitInPageTable = page_table->get_entry(write_addr, &p_entry);
     if(!hitInPageTable) {
-      pageTableStruct* new_page_table = new pageTableStruct();
-      update_page_table(new_page_table);
-
-      hitInPageTable = new_page_table->get_entry(write_addr, &p_entry);
+      refresh_page_table();
       // some applications like gcc will store to an unmapped address on the
       // right path, so we will not hit
-
-      // check if each new entry has overlapping entries in the old page_table
-      for(auto new_entry = new_page_table->entries.begin();
-          new_entry != new_page_table->entries.end(); ++new_entry) {
-        bool foundOverlapping = false;
-        bool allWrittenTo     = true;
-        bool allPathsMatch    = true;
-
-        auto overlapping_old_entries = equal_range(
-          page_table->entries.begin(), page_table->entries.end(), *new_entry);
-
-        for(auto old_entry = overlapping_old_entries.first;
-            old_entry != overlapping_old_entries.second; ++old_entry) {
-          foundOverlapping = true;
-
-          allWrittenTo &= old_entry->writtenToOnRightPath;
-          allPathsMatch &= (new_entry->path == old_entry->path);
-        }
-
-        if(foundOverlapping && allWrittenTo && allPathsMatch) {
-          new_entry->writtenToOnRightPath = true;
-        }
-      }
-
-      delete page_table;
-      page_table = new_page_table;
+      hitInPageTable = page_table->get_entry(write_addr, &p_entry);
     }
 
     if(hitInPageTable) {

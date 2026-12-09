@@ -89,6 +89,7 @@ struct Op_Info_struct {
   Addr target;  // decoded target of branch, set by oracle; ADDR_INVALID if unknown (see op_oracle_known)
   Flag dir;     // true direction of branch, set by oracle; DIR_INVALID if unknown
   Flag dcmiss;  // dcache miss has occurred
+  Flag target_faults;  // exec wrong path: fetching the taken target takes an access fault
 };
 
 // The engine's view of the op: only these flags (Op::engine_info)

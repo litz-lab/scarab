@@ -1077,6 +1077,12 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   Cf_Type cf = op->uop->cf_type;
   const Flag cbr = cf == CF_CBR;
   const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
+  // A taken target whose fetch takes an access fault never commits, so no real BTB holds it; only the wrong path has
+  // one
+  if (op->oracle_info.target_faults) {
+    ASSERT(op->proc_id, op->off_path);
+    return;
+  }
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,
                                  cbr ? op->bp_pred_info->pred_orig && cbr_target_known : op->oracle_info.dir);
@@ -1108,7 +1114,8 @@ void bp_resolve_op(Bp_Data* bp_data, Op* op) {
   ASSERT(op->proc_id, op_oracle_known(op));
   if (op->uop->cf_type == CF_REP)  // not predicted (bp_predict_op_impl): nothing to train
     return;
-  if (op->uop->cf_type == CF_CBR && op->oracle_info.dir == TAKEN && op->bp_pred_info->pred_orig == NOT_TAKEN)
+  if (op->uop->cf_type == CF_CBR && op->oracle_info.dir == TAKEN && op->bp_pred_info->pred_orig == NOT_TAKEN &&
+      !op->oracle_info.target_faults)
     bp_data->bp_btb->update_func(bp_data, op, TAKEN);
   // Always train both predictors regardless of which one made the active prediction.
   op->pred->recovery_info.branch_id = op->pred->bp_pred_main.pred_branch_id;

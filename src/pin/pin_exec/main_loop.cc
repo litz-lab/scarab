@@ -458,6 +458,8 @@ void do_fe_null(bool& have_consumed_op) {
       staged.instruction_next_addr = cop->st.instruction_addr;
       if (staged.st.cf_type && staged.actually_taken) {
         staged.st.branch_target = cop->st.instruction_addr;
+        staged.target_faults =
+            cop->st.fake_inst && cop->st.fake_inst_reason == WPNM_REASON_WRONG_PATH_UNMAPPED && !staged.st.fake_inst;
       }
       op_mailbox_full = false;
       insert_scarab_op_in_buffer(staged);

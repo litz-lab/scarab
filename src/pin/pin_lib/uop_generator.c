@@ -407,6 +407,7 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   op->oracle_info.target = convert_to_cmp_addr(0, target) ? target : npc;
   op->oracle_info.va = va;
   op->oracle_info.npc = npc;
+  op->oracle_info.target_faults = pi->target_faults;
   if (op->proc_id)
     ASSERT(op->proc_id, op->oracle_info.npc);
   if (op->uop->cf_type == CF_BR || op->uop->cf_type == CF_CALL)

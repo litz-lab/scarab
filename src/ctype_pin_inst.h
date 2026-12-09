@@ -176,6 +176,7 @@ typedef struct ctype_pin_inst_struct {
 
   uint64_t instruction_next_addr;  // the original trace does not have this information
   uint8_t actually_taken : 1;
+  uint8_t target_faults : 1;  // exec wrong path: fetching the taken target takes an access fault (unmapped)
   uint8_t exit : 1;
   // for pin executable, these are zero initialized (calloc);
   // for MEMTRACE, the values are set by InstInfo in fill_in_dynamic_info,

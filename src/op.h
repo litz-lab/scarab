@@ -126,33 +126,29 @@ typedef struct Wake_Up_Entry_struct {
 } Wake_Up_Entry;
 
 // this information is used when the op mispredicts
-typedef struct Recovery_Info_struct {  // QUESTION no proc_id?
-  uns proc_id;
-  uns bp_id;
-  uns32 pred_global_hist;                  // the global history used for the prediction
+typedef struct Recovery_Info_struct {      // QUESTION no proc_id?
   uns64 conf_perceptron_global_hist;       // Only for confidnece perceptron, a copy of the correct global history
   uns64 conf_perceptron_global_misp_hist;  // Only for confidnece perceptron, a copy of the correct global history
-  uns32 targ_hist;                         // a copy of the correct indirect branch pattern history
-  Ittage_Ckpt ittage_ckpt;                 // ITTAGE history before this op (ittage IBP only)
   Addr npc;
-
-  // next three are used to recover the realistic CRS
-  uns crs_tos;
-  uns crs_next;
-  uns crs_depth;
-
   Counter op_num;
   Addr tos_addr;  // address on the top of CRS when this op was fetched
-
-  Flag oracle_dir;  // filled by oracle
-  Flag new_dir;     // used to repair predictor state (equals oracle_dir by default).
-
-  Cf_Type cf_type;
   Addr PC;
   Op* op;
   Addr branchTarget;
   int64 branch_id;  // set by the branch predictor timestamp_func().
   uns64 predict_cycle;
+  uns proc_id;
+  uns bp_id;
+  uns32 pred_global_hist;  // the global history used for the prediction
+  uns32 targ_hist;         // a copy of the correct indirect branch pattern history
+  // next three are used to recover the realistic CRS
+  uns crs_tos;
+  uns crs_next;
+  uns crs_depth;
+  Cf_Type cf_type;
+  Ittage_Ckpt ittage_ckpt;  // ITTAGE history before this op (ittage IBP only)
+  Flag oracle_dir;          // filled by oracle
+  Flag new_dir;             // used to repair predictor state (equals oracle_dir by default).
 } Recovery_Info;
 
 typedef struct Dp_Info_struct {

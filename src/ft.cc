@@ -216,6 +216,7 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
     Op* op = alloc_op(proc_id);
     fetch_op_fn(proc_id, bp_id, op);
     op_pred_attach(op);
+    op_reg_ids_attach(op);
     op->off_path = off_path;
     op->conf_off_path = conf_off_path;
     if (collect_stats)

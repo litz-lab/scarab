@@ -102,6 +102,31 @@ void op_pred_attach(Op* op) {
   op->pred = st;
 }
 
+/* Register ids of a uop with more registers than an Op holds inline: a pooled instance, all OP_REG_ID_INVALID. */
+static Op_Reg_Ids* op_reg_ids_free_list = NULL;
+
+void op_reg_ids_attach(Op* op) {
+  if (op->uop->num_src_regs <= OP_INLINE_SRCS && op->uop->num_dest_regs <= OP_INLINE_DESTS)
+    return;
+  Op_Reg_Ids* ids = op_reg_ids_free_list;
+  if (ids)
+    op_reg_ids_free_list = ids->free_list_next;
+  else
+    ids = (Op_Reg_Ids*)malloc(sizeof(*ids));
+  memset(ids, 0xFF, offsetof(Op_Reg_Ids, free_list_next));
+  op->src_reg_id = ids->src;
+  op->dst_reg_id = ids->dst;
+  op->prev_dst_reg_id = ids->prev_dst;
+}
+
+static void op_reg_ids_release(Op* op) {
+  if (op->src_reg_id == op->src_reg_id_inline)
+    return;
+  Op_Reg_Ids* ids = (Op_Reg_Ids*)((char*)op->src_reg_id - offsetof(Op_Reg_Ids, src));
+  ids->free_list_next = op_reg_ids_free_list;
+  op_reg_ids_free_list = ids;
+}
+
 static void op_pred_release(Op* op) {
   if (op->pred == &op_pred_zero)
     return;
@@ -257,6 +282,7 @@ void free_op(Op* op) {
 
   op_sources_free(op);
   op_pred_release(op);
+  op_reg_ids_release(op);
 
   op->op_pool_next = op_pool_free_head;
   op_pool_free_head = op;
@@ -276,7 +302,6 @@ void op_pool_init_op(Op* op) {
    taken from the pool to be used */
 
 void op_pool_setup_op(uns proc_id, Op* op) {
-  uns ii, jj;
   /* only initialize here what is independent of the engine (the
      rest should be in the fetch stage) */
   size_t clear_off = offsetof(Op, proc_id);
@@ -315,18 +340,12 @@ void op_pool_setup_op(uns proc_id, Op* op) {
   op->pred = &op_pred_zero;  // until op_pred_attach, once the op's uop is known
   op->btb_pred_info = NULL;
 
-  for (ii = 0; ii < MAX_SRCS; ++ii) {
-    for (jj = 0; jj < REG_TABLE_TYPE_NUM; ++jj) {
-      op->src_reg_id[ii][jj] = OP_REG_ID_INVALID;
-    }
-  }
-
-  for (ii = 0; ii < MAX_DESTS; ++ii) {
-    for (jj = 0; jj < REG_TABLE_TYPE_NUM; ++jj) {
-      op->dst_reg_id[ii][jj] = OP_REG_ID_INVALID;
-      op->prev_dst_reg_id[ii][jj] = OP_REG_ID_INVALID;
-    }
-  }
+  op->src_reg_id = op->src_reg_id_inline;
+  op->dst_reg_id = op->dst_reg_id_inline;
+  op->prev_dst_reg_id = op->prev_dst_reg_id_inline;
+  memset(op->src_reg_id_inline, 0xFF, sizeof(op->src_reg_id_inline));
+  memset(op->dst_reg_id_inline, 0xFF, sizeof(op->dst_reg_id_inline));
+  memset(op->prev_dst_reg_id_inline, 0xFF, sizeof(op->prev_dst_reg_id_inline));
 }
 
 /**************************************************************************************/

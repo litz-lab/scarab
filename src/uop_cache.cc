@@ -175,6 +175,10 @@ Flag uop_cache_lookup_ft_and_fill_lookup_buffer(FT_Info ft_info, Flag offpath) {
   if (!UOP_CACHE_ENABLE) {
     return FALSE;
   }
+  if (ft_info.dynamic_info.contains_rep_repeat) {
+    STAT_EVENT(uc->proc_id, UOP_CACHE_FT_REP_BYPASS_ONPATH + offpath);
+    return FALSE;
+  }
 
   Uop_Cache_Stage_Cpp* uc_cpp = &per_core_uc_stage[uc->proc_id];
   ASSERT(uc->proc_id, uc_cpp->lookup_buffer.empty());
@@ -562,7 +566,7 @@ void uop_cache_insert_FT(FT* ft) {
   UNUSED(last);
 
   // the entire buffer is inserted into the uop cache when the FT has ended
-  Flag if_insertable = uop_cache_FT_if_insertable(buffer, ft_info);
+  Flag if_insertable = !ft_info.dynamic_info.contains_rep_repeat && uop_cache_FT_if_insertable(buffer, ft_info);
   if (if_insertable) {
     // inserting an FT entirely avoids corner cases, but is not the most accurate
     uop_cache_insert_FT(buffer, ft_info);

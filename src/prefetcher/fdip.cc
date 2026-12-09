@@ -475,6 +475,8 @@ void assert_fdip_break_reason(Addr line_addr) {
 }
 
 void inc_icache_hit(Addr line_addr) {
+  if (!FDIP_ENABLE)
+    return;
   g_fdip->inc_icache_hit(line_addr);
 }
 

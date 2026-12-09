@@ -125,6 +125,13 @@ Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
   const Wrongpath_Nop_Mode_Reason reason = wrongpath_reason(addr);
   if (reason != WPNM_NOT_IN_WPNM)
     wrongpath_blocks[reason]++;
+#ifdef SCARAB_IN_PIN
+  // code scarab already decoded is mapped and decodable
+  ASSERTM(0,
+          !((reason == WPNM_REASON_WRONG_PATH_UNMAPPED || reason == WPNM_REASON_WRONG_PATH_UNDECODABLE) &&
+            in_pin::decoded_pc(ADDR_MASK(addr))),
+          "Wrong path blocked at decoded address %" PRIx64 " (reason %d)\n", (uint64_t)ADDR_MASK(addr), (int)reason);
+#endif
   return reason;
 }
 

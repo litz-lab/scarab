@@ -44,6 +44,7 @@
 
 extern "C" int scarab_main(int argc, char* argv[], char* envp[]);
 extern "C" struct DecodedInst* decode_cache_static(unsigned proc_id, const ctype_pin_inst_static* st);
+struct DecodedInst* decode_cache_find(unsigned proc_id, uint64_t pc);  // C++ linkage, as in decode_cache.h
 extern "C" const char* scarab_params_file;  // param_parser.c
 
 KNOB<std::string> KnobScarabArgs(KNOB_MODE_WRITEONCE, "pintool", "scarab_args", "",
@@ -157,6 +158,10 @@ void send_ops() {
 // scarab initializes before its first command, which PIN waits for once it started scarab
 DecodedInst* decoded(const ctype_pin_inst_static* st) {
   return scarab_started ? decode_cache_static(0, st) : nullptr;
+}
+
+bool decoded_pc(uint64_t pc) {
+  return scarab_started && decode_cache_find(0, pc);
 }
 
 void receive_ops() {

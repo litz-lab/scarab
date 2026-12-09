@@ -118,8 +118,14 @@ TAGE64K& TAGE64K::operator=(const TAGE64K& other) {
   return *this;
 }
 
+// Pushed history bits since the oldest live checkpoint: beyond HISTBUFFERLENGTH - MAXHIST a push overwrites a bit
+// its restore reads (only the pointer is checkpointed), so stop predicting one FT's worth of bits before that
+int TAGE64K::BitsSinceOldestCheckpoint() const {
+  return checkpoints.empty() ? 0 : checkpoints.begin()->state.ptghist - Sstate.ptghist;
+}
+
 uns8 TAGE64K::IsFull(void) {
-  return 0;
+  return BitsSinceOldestCheckpoint() > HISTBUFFERLENGTH - MAXHIST - 256;
 }
 
 void TAGE64K::reinit() {
@@ -1295,6 +1301,7 @@ void TAGE64K::GlobalStateUpdate(UINT64 PC, UINT64 br_target, int brtype, bool pr
     PATH >>= 1;
     // update  history
     Sstate.ptghist--;  // pointer of global history
+    ASSERT(0, BitsSinceOldestCheckpoint() <= HISTBUFFERLENGTH - MAXHIST);
     Sstate.ghist[Sstate.ptghist & (HISTBUFFERLENGTH - 1)] = DIR;
     Sstate.phist = (Sstate.phist << 1) ^ PATHBIT;
 

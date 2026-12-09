@@ -50,6 +50,7 @@ Flag pin_exec_driven_can_fetch_op(uns proc_id, uns bp_id);
 
 /* Next instruction fetch address */
 Addr pin_exec_driven_next_fetch_addr(uns proc_id);
+Flag pin_exec_driven_off_path_fault(uns proc_id);
 
 /* Get an op from pin_exec_driven */
 void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, struct Op_struct* op);

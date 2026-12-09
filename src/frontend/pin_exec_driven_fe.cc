@@ -137,6 +137,15 @@ Flag pin_exec_driven_can_fetch_op(uns proc_id, uns bp_id) {
   return !cached_cop_buffers[proc_id].empty() && !is_sentinal_op(&cached_cop_buffers[proc_id].front());
 }
 
+// PIN found the next wrong-path target unmapped or not executable and started dummy NOPs there
+Flag pin_exec_driven_off_path_fault(uns proc_id) {
+  update_op_buffer_if_empty(proc_id);
+  if (cached_cop_buffers[proc_id].empty())
+    return FALSE;
+  const ctype_pin_inst* cop = &cached_cop_buffers[proc_id].front();
+  return cop->st.fake_inst && cop->st.fake_inst_reason == WPNM_REASON_WRONG_PATH_UNMAPPED;
+}
+
 Addr pin_exec_driven_next_fetch_addr(uns proc_id) {
   DEBUG(proc_id, "Next Fetch Addr begin:\n");
   update_op_buffer_if_empty(proc_id);

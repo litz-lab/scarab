@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <unordered_set>
 
 #include "bp/bp.param.h"
 
@@ -98,11 +99,42 @@ void buf_map_remove(uns proc_id) {
 // it on the path by inst_uid: branches keep their static target, and memory addresses are poisoned.
 // inst is next_offpath_pi, whose value fields (srcs, dests, ld_data) only ever hold zero, so only the
 // rest is written.
+// measurement: where the wrong path enters code the trace never decoded, relative to the executed code
+static std::unordered_set<uint64_t> meas_exec_pages[MAX_NUM_PROCS];
+static uint64_t meas_min_pc[MAX_NUM_PROCS] = {}, meas_max_pc[MAX_NUM_PROCS] = {};
+static bool meas_in_nops[MAX_NUM_PROCS] = {};
+static void meas_note_onpath(uns proc_id, uint64_t pc) {
+  pc &= ~(((uint64_t)-1) << 58);
+  meas_exec_pages[proc_id].insert(pc >> 12);
+  if (!meas_min_pc[proc_id] || pc < meas_min_pc[proc_id])
+    meas_min_pc[proc_id] = pc;
+  if (pc > meas_max_pc[proc_id])
+    meas_max_pc[proc_id] = pc;
+}
+static void meas_note_offpath(uns proc_id, uint64_t pc, bool known) {
+  if (!known && !meas_in_nops[proc_id]) {
+    pc &= ~(((uint64_t)-1) << 58);
+    STAT_EVENT(proc_id, MT_UNK_ENTRY);
+    if (addr_in_zero_page(pc))
+      STAT_EVENT(proc_id, MT_UNK_ENTRY_ZERO_PAGE);
+    else if (meas_exec_pages[proc_id].count(pc >> 12))
+      STAT_EVENT(proc_id, MT_UNK_ENTRY_EXEC_PAGE);
+    else if (pc >= meas_min_pc[proc_id] && pc <= meas_max_pc[proc_id])
+      STAT_EVENT(proc_id, MT_UNK_ENTRY_IN_SPAN);
+    else
+      STAT_EVENT(proc_id, MT_UNK_ENTRY_OUTSIDE_SPAN);
+    if (pc + (1ull << 20) >= meas_min_pc[proc_id] && pc <= meas_max_pc[proc_id] + (1ull << 20))
+      STAT_EVENT(proc_id, MT_UNK_ENTRY_WITHIN_1MB_OF_SPAN);
+  }
+  meas_in_nops[proc_id] = !known;
+}
+
 void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_addr, ctype_pin_inst* inst) {
   static const ctype_pin_inst_static nop_st =
       create_dummy_nop(0, WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED, DUMMY_NOP_SIZE).st;
   const uint64_t pc = *off_path_addr;
   DecodedInst* d = decode_cache_find_fetched(proc_id, inst->decoded, pc, inst_uid);  // inst: the previous one
+  meas_note_offpath(proc_id, pc, d != nullptr);
   inst->st = d ? d->inst : nop_st;
   inst->st.instruction_addr = pc;
   inst->inst_uid = 0;
@@ -201,6 +233,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
   if (uop_generator_get_bom(proc_id)) {
     if (!off_path_mode_) {
       const uint64_t pc = next_onpath_pi[proc_id].st.instruction_addr;  // the trace PC, before decode converts it
+      meas_note_onpath(proc_id, pc);
       DecodedInst* decoded = next_onpath_pi[proc_id].decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
       if (decoded)
@@ -266,6 +299,7 @@ void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr)
   // (fetch_addr == 0) "stop the secondary stream" path is no longer reached.
   ASSERT(proc_id, fetch_addr);
   // a redirect within the wrong path (its ops have no inst_uid) keeps where it diverged
+  meas_in_nops[proc_id] = false;
   if (!off_path_mode[proc_id][bp_id])
     off_path_uid[proc_id][bp_id] = inst_uid;
   else  // next_offpath_pi is about to change: uop_generator must not be in the middle of it

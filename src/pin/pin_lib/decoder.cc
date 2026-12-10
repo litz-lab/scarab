@@ -19,6 +19,7 @@
  * SOFTWARE.
  */
 
+#include <cstring>
 #include <iostream>
 #include <set>
 #include <string>
@@ -151,11 +152,30 @@ static bool same_encoding(const ctype_pin_inst* info, const xed_decoded_inst_t* 
   return info->st.size == size && info->st.inst_binary_lsb == lsb && info->st.inst_binary_msb == msb;
 }
 
+static uint64_t m_calls, m_repeats, m_repeats_same, m_allocated;
+void pin_decoder_print_reuse_stats(std::ostream& o) {
+  o << "DECODE_REUSE calls " << m_calls << " unique_pcs " << inst_info_storage.size() << " repeats " << m_repeats
+    << " repeats_same_bytes " << m_repeats_same << " allocated " << m_allocated << " bytes_allocated "
+    << m_allocated * sizeof(ctype_pin_inst) << " sizeof " << sizeof(ctype_pin_inst) << std::endl;
+  FILE* f = fopen("/proc/self/status", "r");
+  char line[256];
+  while (f && fgets(line, sizeof(line), f))
+    if (!strncmp(line, "VmHWM", 5) || !strncmp(line, "VmRSS", 5))
+      o << "DECODE_REUSE " << line;
+  if (f)
+    fclose(f);
+}
+
 ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
   xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
   ctype_pin_inst*& stored = inst_info_storage[INS_Address(ins)];
-  if (stored && same_encoding(stored, xed_ins))
+  m_calls++;
+  m_repeats += stored != nullptr;
+  if (stored && same_encoding(stored, xed_ins)) {
+    m_repeats_same++;
     return stored;
+  }
+  m_allocated++;
   ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
   init_ctype_pin_inst(info);
   stored = info;

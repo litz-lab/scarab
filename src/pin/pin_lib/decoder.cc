@@ -19,6 +19,7 @@
  * SOFTWARE.
  */
 
+#include <cstring>
 #include <iostream>
 #include <set>
 #include <string>
@@ -179,13 +180,41 @@ void pin_decoder_print_unknown_opcodes() {
 }
 
 /*************************** Private Functions  *******************************/
+static uint64_t m_calls, m_repeats, m_repeats_same;
+static bool m_same_encoding(const ctype_pin_inst* info, const xed_decoded_inst_t* xed_ins) {
+  const uint8_t size = XED_INS_Size(xed_ins);
+  uint64_t lsb = 0, msb = 0;
+  for (int ii = 0; ii < size; ii++) {
+    if (ii < 8)
+      lsb = (lsb << 8) + XED_INS_Byte(xed_ins, ii);
+    msb = (msb << 8) + XED_INS_Byte(xed_ins, ii);
+  }
+  return info->st.size == size && info->st.inst_binary_lsb == lsb && info->st.inst_binary_msb == msb;
+}
+
+void pin_decoder_print_reuse_stats(std::ostream& o) {
+  o << "DECODE_REUSE calls " << m_calls << " unique_pcs " << inst_info_storage.size() << " repeats " << m_repeats
+    << " repeats_same_bytes " << m_repeats_same << " allocated " << m_calls << " bytes_allocated "
+    << m_calls * sizeof(ctype_pin_inst) << " sizeof " << sizeof(ctype_pin_inst) << std::endl;
+  FILE* f = fopen("/proc/self/status", "r");
+  char line[256];
+  while (f && fgets(line, sizeof(line), f))
+    if (!strncmp(line, "VmHWM", 5) || !strncmp(line, "VmRSS", 5))
+      o << "DECODE_REUSE " << line;
+  if (f)
+    fclose(f);
+}
+
 ctype_pin_inst* get_inst_info_obj(const INS& ins) {
   ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
   init_ctype_pin_inst(info);
   inst_info_map_p lp   = inst_info_storage.find(INS_Address(ins));
+  m_calls++;
   if(lp == inst_info_storage.end()) {
     inst_info_storage[INS_Address(ins)] = info;
   } else {
+    m_repeats++;
+    m_repeats_same += m_same_encoding(lp->second, INS_XedDec(ins));
     // TODO_b: should we free the existing ctype_pin_inst at
     // inst_info_storage[INS_Address(ins)]?
   }

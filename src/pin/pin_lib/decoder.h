@@ -95,6 +95,7 @@ AFUNPTR merged_entry(size_t nargs) {
 }
 
 void pin_decoder_print_unknown_opcodes();
+void pin_decoder_print_reuse_stats(std::ostream& o);
 
 vector<PIN_MEM_ACCESS_INFO>
   get_gather_scatter_mem_access_infos_from_gather_scatter_info(

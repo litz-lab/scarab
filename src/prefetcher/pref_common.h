@@ -36,6 +36,7 @@
 
 // typedef in globals/global_types.h
 struct Pref_Mem_Req_struct {
+  Addr virtual_line; /* instruction-predictor feedback address */
   uns8 proc_id;
   Addr line_addr;
   Addr line_index;
@@ -241,6 +242,8 @@ void pref_flush_icache(uns8 proc_id);  /* icache, on a recovery */
 Flag pref_addto_dl0req_queue(uns8 proc_id, Addr line_index, uns8 prefetcher_id);
 Flag pref_addto_icache_queue(uns8 proc_id, Addr line_addr, uns8 bp_id, Mem_Req_Type type, Flag off_path,
                              Flag conf_off_path, uns32 ghist);
+Flag pref_addto_icache_queue_asid(uns8 proc_id, uns asid, Addr line_addr, uns8 bp_id, Mem_Req_Type type, Flag off_path,
+                                  Flag conf_off_path, uns32 ghist);
 Flag pref_addto_umlc_req_queue(uns8 proc_id, Addr line_index, uns8 prefetcher_id);
 Flag pref_addto_ul1req_queue(uns8 proc_id, Addr line_index, uns8 prefetcher_id);
 Flag pref_addto_ul1req_queue_set(uns8 proc_id, Addr line_index, uns8 prefetcher_id, uns distance, Addr loadAddr,

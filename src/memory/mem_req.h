@@ -76,6 +76,7 @@ typedef enum Mem_Req_State_enum {
       elem(FDIPPRFOFF)   /* FDIP off-path instruction prefetch */ \
       elem(FDIPPRFALT)   /* FDIP alt-path instruction prefetch */ \
       elem(DPRF)         /* data prefetch */                      \
+      elem(PTW)          /* physical page-table read */           \
       elem(WB)           /* writeback of dirty data */            \
       elem(WB_NODIRTY)   /* writeback of clean data */            \
       elem(MIN_PRIORITY) /* request of minimal priority */

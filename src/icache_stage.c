@@ -214,6 +214,9 @@ void reset_icache_stage() {
     cur_data->ops[ii] = NULL;
   cur_data->op_count = 0;
 
+  if (tlb_enabled)
+    for (List_Entry* e = ic->lookups.head; e; e = e->next)
+      tlb_cancel(ic->proc_id, &((Icache_Lookup*)&e->data)->translation);
   clear_list(&ic->lookups);
   ic->off_path = FALSE;
   ic->back_on_path = FALSE;
@@ -234,6 +237,9 @@ void reset_all_ops_icache_stage() {
     cur_data->ops[ii] = NULL;
   cur_data->op_count = 0;
 
+  if (tlb_enabled)
+    for (List_Entry* e = ic->lookups.head; e; e = e->next)
+      tlb_cancel(ic->proc_id, &((Icache_Lookup*)&e->data)->translation);
   clear_list(&ic->lookups);
   ic->off_path = FALSE;
   ic->back_on_path = FALSE;
@@ -261,6 +267,8 @@ void recover_icache_stage() {
   while (list_get_count(&ic->lookups) > (int)decoupled_fe_ftq_iter_ft_offset(ic->dfe, ic->ftq_iter)) {
     /* A recovery flushes only off-path FTs. */
     ASSERT(ic->proc_id, ((Icache_Lookup*)list_get_tail(&ic->lookups))->off_path);
+    if (tlb_enabled)
+      tlb_cancel(ic->proc_id, &((Icache_Lookup*)list_get_tail(&ic->lookups))->translation);
     dl_list_remove_tail(&ic->lookups);
   }
 
@@ -395,17 +403,26 @@ Flag in_icache(Addr addr) {
 /**************************************************************************************/
 /* lookup_icache: returns instr if found in icache or other structures when enabled
  */
+static inline Addr icache_physical_fetch(void) {
+  return tlb_enabled ? ic->fetch_pa : ic->fetch_addr;
+}
+
 void* lookup_icache() {
+  if (tlb_enabled && ic->fetch_excluded) {
+    ic->line_addr = ic->fetch_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
+    return (void*)INIT_CACHE_DATA_VALUE;
+  }
   STAT_EVENT(ic->proc_id, POWER_ICACHE_ACCESS);
   STAT_EVENT(ic->proc_id, POWER_ITLB_ACCESS);
 
   void* line = NULL;
-  line = cache_access(&ic->icache, ic->fetch_addr, &ic->line_addr, TRUE);
+  line = cache_access(&ic->icache, icache_physical_fetch(), &ic->line_addr, TRUE);
 
   // Test the icache's own hit or miss here, before a miss can be made non-NULL
   if (WP_COLLECT_STATS) {  // CMP remove?
     Addr dummy_addr;
-    Icache_Data* line_info = (Icache_Data*)cache_access(&ic->icache_line_info, ic->fetch_addr, &dummy_addr, TRUE);
+    Icache_Data* line_info =
+        (Icache_Data*)cache_access(&ic->icache_line_info, icache_physical_fetch(), &dummy_addr, TRUE);
     if (line) {
       ASSERT(ic->proc_id, line_info);
       wp_process_icache_hit(line_info, ic->fetch_addr);
@@ -420,12 +437,12 @@ void* lookup_icache() {
     Addr dummy_line_addr;
     L1_Data* data;
     Cache* l1_cache = model->mem == MODEL_MEM ? &mem->uncores[ic->proc_id].l1->cache : NULL;
-    data = l1_cache ? (L1_Data*)cache_access(l1_cache, ic->fetch_addr, &dummy_line_addr, TRUE) : NULL;
+    data = l1_cache ? (L1_Data*)cache_access(l1_cache, icache_physical_fetch(), &dummy_line_addr, TRUE) : NULL;
     if (data) {  // second level cache hit
       STAT_EVENT(ic->proc_id, L2_IDEAL_FILL_ICACHE);
       // actually bring it into the L1 icache; a refused victim writeback leaves it a miss this cycle
       Addr dummy_repl_line_addr;
-      line = icache_insert_line(ic->fetch_addr, &dummy_line_addr, &dummy_repl_line_addr);
+      line = icache_insert_line(icache_physical_fetch(), &dummy_line_addr, &dummy_repl_line_addr);
     } else
       STAT_EVENT(ic->proc_id, L2_IDEAL_MISS_ICACHE);
   }
@@ -438,6 +455,8 @@ void* lookup_icache() {
 }
 
 void prefetcher_update_on_icache_access(Flag icache_hit) {
+  if (tlb_enabled && ic->fetch_excluded)
+    return;
   if (EIP_ENABLE)
     eip_prefetch(ic->proc_id, ic->fetch_addr, icache_hit, 0, ic->off_path, op_count[ic->proc_id]);
   if (DJOLT_ENABLE)
@@ -512,6 +531,14 @@ FT_Arbitration_Result ft_arbitration() {
 
   /* Only an FT at the end of the icache pipeline leaves the FTQ; before that the pipeline is filling. */
   Icache_Lookup* lookup = (Icache_Lookup*)list_get_head(&ic->lookups);
+  if (lookup && tlb_enabled &&
+      !tlb_fetch(ic->proc_id, lookup->asid, lookup->start, lookup->length, lookup->demand_bytes, cycle_count,
+                 &lookup->translation)) {
+    STAT_EVENT(ic->proc_id, TLB_IFETCH_BLOCKED);
+    if (lookup->uop_hit)
+      STAT_EVENT(ic->proc_id, TLB_UOP_HIT_BLOCKED);
+    return FT_IC_PIPE_FILLING;
+  }
   if (lookup && cycle_count < lookup->done)
     return FT_IC_PIPE_FILLING;
   FT* ft = lookup ? decoupled_fe_pop_ft() : NULL;
@@ -520,6 +547,11 @@ FT_Arbitration_Result ft_arbitration() {
   } else {
     FT_Info ft_info = ft_get_ft_info(ft);
     ASSERT(ic->proc_id, ft_info.dynamic_info.FT_id == lookup->ft_id);
+    ic->fetch_pa = lookup->translation.first_pa;
+    ic->fetch_asid = lookup->asid;
+    if (tlb_enabled)
+      tlb_set_fetch_asid(ic->proc_id, ic->fetch_asid);
+    ic->fetch_excluded = lookup->translation.excluded;
     dl_list_remove_head(&ic->lookups);
     // set the current fetch address
     ic->fetch_addr = ft_info.static_info.start;
@@ -953,8 +985,19 @@ void update_icache_stage() {
   while (list_get_count(&ic->lookups) < (int)ICACHE_LATENCY && (ft = decoupled_fe_ftq_iter_ft(ic->dfe, ic->ftq_iter))) {
     FT_Info ft_info = ft_get_ft_info(ft);
     Flag uop_hit = UOP_CACHE_ENABLE && uop_cache_lookup_line(ft_info.static_info.start, ft_info, FALSE);
-    *(Icache_Lookup*)dl_list_add_tail(&ic->lookups) = (Icache_Lookup){
-        ft_info.dynamic_info.FT_id, cycle_count + (uop_hit ? 0 : ICACHE_LATENCY - 1), ft_is_off_path(ft)};
+    Icache_Lookup* lookup = (Icache_Lookup*)dl_list_add_tail(&ic->lookups);
+    *lookup = (Icache_Lookup){.ft_id = ft_info.dynamic_info.FT_id,
+                              .done = cycle_count + (uop_hit ? 0 : ICACHE_LATENCY - 1),
+                              .off_path = ft_is_off_path(ft)};
+    if (tlb_enabled) {
+      lookup->uop_hit = uop_hit;
+      lookup->asid = ft_tlb_asid(ft);
+      lookup->start = ft_info.static_info.start;
+      lookup->length = ft_info.static_info.length;
+      lookup->demand_bytes = ft_demand_bytes(ft);
+      tlb_fetch(ic->proc_id, lookup->asid, lookup->start, lookup->length, lookup->demand_bytes, cycle_count,
+                &lookup->translation);
+    }
     decoupled_fe_ftq_iter_next_ft(ic->dfe, ic->ftq_iter);
   }
   ic->lookups_per_cycle_count = 0;
@@ -1153,7 +1196,7 @@ Flag icache_fill_line(Mem_Req* req)  // cmp FIXME maybe needed to be optimized
     Flag to_pref_cache = IC_PREF_CACHE_ENABLE &&  // cmp FIXME prefetchers
                          (USE_CONFIRMED_OFF ? req->off_path_confirmed : req->off_path);
     if (!to_pref_cache) {
-      line = icache_insert_line(ic->fetch_addr, &ic->line_addr, &repl_line_addr);
+      line = icache_insert_line(icache_physical_fetch(), &ic->line_addr, &repl_line_addr);
       if (!line)  // a refused victim writeback: the fill retries
         return FALSE;
     }
@@ -1161,7 +1204,7 @@ Flag icache_fill_line(Mem_Req* req)  // cmp FIXME maybe needed to be optimized
     if (to_pref_cache) {
       Addr pref_line_addr;
 
-      line = cache_insert(&ic->pref_icache, ic->proc_id, ic->fetch_addr, &pref_line_addr, &repl_line_addr);
+      line = cache_insert(&ic->pref_icache, ic->proc_id, icache_physical_fetch(), &pref_line_addr, &repl_line_addr);
       DEBUG(ic->proc_id, "Insert PREF_ICACHE fetch_addr0x:%s line_addr:%s addr:0x%s\n", hexstr64(ic->fetch_addr),
             hexstr64(pref_line_addr), hexstr64s(req->addr));
       STAT_EVENT(ic->proc_id, IC_PREF_CACHE_FILL);
@@ -1174,7 +1217,7 @@ Flag icache_fill_line(Mem_Req* req)  // cmp FIXME maybe needed to be optimized
     STAT_EVENT(ic->proc_id, ICACHE_FILL);
 
     if (WP_COLLECT_STATS) {  // cmp IGNORE
-      line_info = (Icache_Data*)cache_insert(&ic->icache_line_info, ic->proc_id, ic->fetch_addr, &dummy_addr2,
+      line_info = (Icache_Data*)cache_insert(&ic->icache_line_info, ic->proc_id, icache_physical_fetch(), &dummy_addr2,
                                              &repl_line_addr2);
       if (line_info) {
         wp_process_icache_evicted(line_info, req, &repl_line_addr2);
@@ -1310,7 +1353,7 @@ void* ic_pref_cache_access(void) {
   void* inserted_line = NULL;
 
   ASSERT_PROC_ID_IN_ADDR(ic->proc_id, ic->fetch_addr)
-  void* line = cache_access(&ic->pref_icache, ic->fetch_addr, &ic->line_addr, FALSE);
+  void* line = cache_access(&ic->pref_icache, icache_physical_fetch(), &ic->line_addr, FALSE);
 
   if (ic->off_path && !PREFCACHE_MOVE_OFFPATH) {
     if (line) {
@@ -1322,7 +1365,7 @@ void* ic_pref_cache_access(void) {
   }
 
   if (line) {
-    inserted_line = icache_insert_line(ic->fetch_addr, &ic->line_addr, &repl_line_addr);
+    inserted_line = icache_insert_line(icache_physical_fetch(), &ic->line_addr, &repl_line_addr);
     if (!inserted_line)  // a refused victim writeback leaves the line in the prefetch cache, served from there
       return line;
     DEBUG(ic->proc_id, "ic_pref cache hit:fetch_addr:0x%s \n", hexstr64(ic->fetch_addr));
@@ -1332,13 +1375,13 @@ void* ic_pref_cache_access(void) {
 
     STAT_EVENT(ic->proc_id, IC_PREF_CACHE_HIT_PER + MIN2(ic->off_path, 1));
     STAT_EVENT(ic->proc_id, IC_PREF_CACHE_HIT + MIN2(ic->off_path, 1));
-    cache_invalidate(&ic->pref_icache, ic->fetch_addr, &inval_line_addr);
+    cache_invalidate(&ic->pref_icache, icache_physical_fetch(), &inval_line_addr);
 
     if (PREF_ICACHE_HIT_FILL_L1) {
       if (model->mem == MODEL_MEM) {
         Addr line_addr;
         Cache* l1_cache = &mem->uncores[ic->proc_id].l1->cache;
-        L1_Data* l1_data = (L1_Data*)cache_access(l1_cache, ic->fetch_addr, &line_addr, TRUE);
+        L1_Data* l1_data = (L1_Data*)cache_access(l1_cache, icache_physical_fetch(), &line_addr, TRUE);
         if (!l1_data) {
           Mem_Req tmp_req;
           tmp_req.addr = ic->fetch_addr;

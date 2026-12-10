@@ -413,7 +413,7 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
     ASSERT(op->proc_id, op->oracle_info.target == op->oracle_info.npc);
   op->oracle_info.mem_size = mem_size;
 
-  if (op->uop->mem_type && !(op->oracle_info.va)) {
+  if (!tlb_enabled && op->uop->mem_type && !(op->oracle_info.va)) {
     // QUESTION why? //TODO: Really why?
     op->oracle_info.va = last_ga_va[proc_id];
   } else if (op->oracle_info.va)

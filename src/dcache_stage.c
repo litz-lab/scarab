@@ -120,6 +120,11 @@ void set_dcache_stage(Dcache_Stage* new_dc) {
   dc = new_dc;
 }
 
+typedef struct {
+  Op* op;
+  Counter op_num, unique_num;
+} Translation_Waiter;
+
 void init_dcache_stage(uns8 proc_id, const char* name) {
   DEBUG(proc_id, "Initializing %s stage\n", name);
 
@@ -131,10 +136,17 @@ void init_dcache_stage(uns8 proc_id, const char* name) {
   dc->sd.name = (char*)name;
   dc->sd.max_op_count = STAGE_MAX_OP_COUNT;
   dc->sd.ops = (Op**)malloc(sizeof(Op*) * STAGE_MAX_OP_COUNT);
+  init_list(&dc->translation_wait, "DTLB WAIT", sizeof(Translation_Waiter), TRUE);
   init_list(&dc->miss_queue, "DC MISS", sizeof(Dcache_Miss), TRUE);
 
   /* initialize the cache structure */
   init_cache(&dc->dcache, "DCACHE", DCACHE_SIZE, DCACHE_ASSOC, DCACHE_LINE_SIZE, sizeof(Dcache_Data), DCACHE_REPL);
+  if (tlb_enabled && TLB_SHADOW_L1D) {
+    ASSERTM(proc_id, DCACHE_REPL == REPL_TRUE_LRU || DCACHE_REPL == REPL_LRU_REF,
+            "L1D shadow supports the reference LRU policies");
+    init_cache(&dc->translation_shadow, "L1D_WITHOUT_PTES", DCACHE_SIZE, DCACHE_ASSOC, DCACHE_LINE_SIZE, sizeof(Flag),
+               DCACHE_REPL);
+  }
   reset_dcache_stage();
 
   dc->ports = (Ports*)malloc(sizeof(Ports) * DCACHE_BANKS);
@@ -158,6 +170,7 @@ void reset_dcache_stage(void) {
   for (ii = 0; ii < STAGE_MAX_OP_COUNT; ii++)
     dc->sd.ops[ii] = NULL;
   dc->sd.op_count = 0;
+  clear_list(&dc->translation_wait);
   dc->idle_cycle = 0;
 }
 
@@ -184,12 +197,99 @@ void recover_dcache_stage() {
       dl_list_remove_current(&dc->miss_queue);
     }
   }
+  for (List_Entry *e = dc->translation_wait.head, *next; e; e = next) {
+    next = e->next;
+    Translation_Waiter* w = (Translation_Waiter*)&e->data;
+    if (w->op_num > bp_recovery_info->recovery_op_num) {
+      dc->translation_wait.current = e;
+      dl_list_remove_current(&dc->translation_wait);
+    }
+  }
   dc->idle_cycle = cycle_count + 1;
 }
 
 void debug_dcache_stage() {
   DPRINTF("# %-10s  op_count:%d  busy: %d\n", dc->sd.name, dc->sd.op_count, dc->idle_cycle > cycle_count);
   print_op_array(GLOBAL_DEBUG_STREAM, dc->sd.ops, STAGE_MAX_OP_COUNT, STAGE_MAX_OP_COUNT);
+}
+
+static Counter data_cache_latency(Op* op) {
+  /* A hot single-page translation and the VIPT data lookup overlap. A port
+     retry or page walk loses that overlap. */
+  Counter start = op_get_dcache_cycle(op);
+  if (tlb_enabled && op->dtlb_access.l1_hit_done && op->dtlb_access.l1_hit_done == start)
+    return DCACHE_CYCLES > DTLB_CYCLES - 1 ? DCACHE_CYCLES - (DTLB_CYCLES - 1) : 1;
+  return DCACHE_CYCLES;
+}
+
+static Addr data_cache_addr(Op* op) {
+  if (tlb_enabled && op->dtlb_access.complete)
+    return op->dtlb_access.first_pa;
+  return tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va);
+}
+
+/* A page-spanning operand can map to discontiguous frames. Complete the extra
+   fragments before the ordinary first-line access wakes the instruction. */
+static Flag translation_ready(Op* op) {
+  Addr va = op->oracle_info.va;
+  uns bytes = op->oracle_info.mem_size;
+  Tlb_Kind kind = op->uop->mem_type == MEM_ST ? TLB_STORE : TLB_LOAD;
+  if (!tlb_access(dc->proc_id, op->tlb_asid, kind, va, bytes, op->inst->instruction_addr, op->off_path, cycle_count,
+                  &op->dtlb_access))
+    return FALSE;
+  Addr last = va + (bytes ? bytes - 1 : 0);
+  if ((va >> 12) == (last >> 12) || last < va || op->off_path)
+    return TRUE;
+  if (!op->split_cursor)
+    op->split_cursor = (va | (DCACHE_LINE_SIZE - 1)) + 1;
+  if (op->split_pending || cycle_count < op->split_ready)
+    return FALSE;
+  if (op->split_cursor > last)
+    return TRUE;
+  Addr pa = tlb_cache_addr(dc->proc_id, op->tlb_asid, op->split_cursor);
+  uns bank = BANK(pa, DCACHE_BANKS, DCACHE_LINE_SIZE);
+  if (!PERFECT_DCACHE &&
+      !(kind == TLB_STORE ? get_write_port(&dc->ports[bank]) : get_read_port_line(&dc->ports[bank], pa)))
+    return FALSE;
+  Addr line;
+  Dcache_Data* data = (Dcache_Data*)cache_access(&dc->dcache, pa, &line, TRUE);
+  if (data || PERFECT_DCACHE) {
+    if (data && kind == TLB_STORE) {
+      data->dirty = TRUE;
+      ++data->write_count[0];
+    }
+    op->split_ready = cycle_count + DCACHE_CYCLES;
+  } else {
+    if (!new_mem_req(kind == TLB_STORE ? MRT_DSTORE : MRT_DFETCH, dc->proc_id, line, DCACHE_LINE_SIZE,
+                     DCACHE_CYCLES - !!DCACHE_CYCLES, NULL, dcache_fill_line, op->unique_num, 0))
+      return FALSE;
+    op->split_pending = TRUE;
+    op->split_pending_line = line;
+  }
+  op->split_cursor += DCACHE_LINE_SIZE;
+  STAT_EVENT(dc->proc_id, TLB_DATA_SPLIT_LINE);
+  return FALSE;
+}
+
+static Op* next_translated_op(void) {
+  for (List_Entry *e = dc->translation_wait.head, *next; e; e = next) {
+    next = e->next;
+    Translation_Waiter* w = (Translation_Waiter*)&e->data;
+    Op* op = w->op;
+    Flag live = op->op_pool_valid && op->unique_num == w->unique_num && op->state == OS_WAIT_TLB;
+    if (live) {
+      if (op->translation_poll_cycle == cycle_count)
+        continue;
+      op->translation_poll_cycle = cycle_count;
+      if (!translation_ready(op))
+        continue;
+    }
+    dc->translation_wait.current = e;
+    dl_list_remove_current(&dc->translation_wait);
+    if (live)
+      return op;
+  }
+  return NULL;
 }
 
 void update_dcache_stage(Stage_Data* src_sd) {
@@ -219,6 +319,14 @@ void update_dcache_stage(Stage_Data* src_sd) {
       ASSERT(dc->proc_id, dc->sd.op_count >= 0);
     }
 
+    if (tlb_enabled && dc->translation_wait.count) {
+      Op* translated = next_translated_op();
+      if (translated) {
+        dc->sd.ops[ii] = translated;
+        ++dc->sd.op_count;
+        continue;
+      }
+    }
     /* check if the op from the src_stage is ready */
     if (!op)
       continue;
@@ -243,6 +351,8 @@ void update_dcache_stage(Stage_Data* src_sd) {
             Op_State_str(op->state));
   }
 
+  if (tlb_enabled && dc->translation_wait.count)
+    STAT_EVENT(dc->proc_id, TLB_DATA_BLOCKED);
   /* phase 2 - check the dcache port availability and do dcache access */
   int start_op_count = dc->sd.op_count;
   Counter last_oldest_op_num = 0;
@@ -264,21 +374,57 @@ void update_dcache_stage(Stage_Data* src_sd) {
 
     // if the op is replaying, squish it
     if (op->replay && op_get_exec_cycle(op) == MAX_CTR) {
+      if (tlb_enabled) {
+        tlb_cancel(dc->proc_id, &op->dtlb_access);
+        op->split_cursor = 0;
+        op->split_pending = FALSE;
+        op->split_ready = 0;
+      }
       dc->sd.ops[oldest_index] = NULL;
       dc->sd.op_count--;
       ASSERT(dc->proc_id, dc->sd.op_count >= 0);
       continue;
     }
 
+    if (tlb_enabled) {
+      if (op->uop->mem_type == MEM_PF || op->uop->mem_type == MEM_WH) {
+        Addr physical;
+        if (!tlb_prefetch_addr(dc->proc_id, op->tlb_asid, TLB_LOAD, op->oracle_info.va, &physical)) {
+          op_set_dcache_cycle(op, cycle_count);
+          op_set_done_cycle(op, cycle_count + DCACHE_CYCLES);
+          op_set_wake_cycle(op, op_get_done_cycle(op));
+          op->state = OS_SCHEDULED;
+          continue;
+        }
+      } else if (!translation_ready(op)) {
+        *(Translation_Waiter*)dl_list_add_tail(&dc->translation_wait) =
+            (Translation_Waiter){op, op->op_num, op->unique_num};
+        op->state = OS_WAIT_TLB;
+        dc->sd.ops[oldest_index] = NULL;
+        --dc->sd.op_count;
+        continue;
+      }
+    }
+    if (tlb_enabled && op->dtlb_access.excluded) {
+      ASSERT(dc->proc_id, op->off_path);
+      op_set_dcache_cycle(op, cycle_count);
+      op_set_done_cycle(op, cycle_count + DCACHE_CYCLES);
+      if (op->uop->mem_type != MEM_ST) {
+        op_set_wake_cycle(op, op_get_done_cycle(op));
+        map_wakeup_signal(op, REG_DATA_DEP, model->wake_hook);
+      }
+      op->state = OS_SCHEDULED;
+      continue;
+    }
     /* check on the availability of a read port for the given bank */
     // banks interleave cache lines: the bank bits are the lowest order cache index bits
-    uns bank = BANK(op->oracle_info.va, DCACHE_BANKS, DCACHE_LINE_SIZE);
+    uns bank = BANK(data_cache_addr(op), DCACHE_BANKS, DCACHE_LINE_SIZE);
     DEBUG(dc->proc_id, "check_read and write port availiabilty mem_type:%s bank:%d \n",
           (op->uop->mem_type == MEM_ST) ? "ST" : "LD", bank);
     if (!PERFECT_DCACHE &&
         ((op->uop->mem_type == MEM_ST && !get_write_port(&dc->ports[bank])) ||
          (op->uop->mem_type != MEM_ST &&
-          !get_read_port_line(&dc->ports[bank], op->oracle_info.va & ~(Addr)(DCACHE_LINE_SIZE - 1))))) {
+          !get_read_port_line(&dc->ports[bank], data_cache_addr(op) & ~(Addr)(DCACHE_LINE_SIZE - 1))))) {
       op->state = OS_WAIT_DCACHE;
       STAT_EVENT(dc->proc_id, DCACHE_READ_PORT_UNAVAILABLE_ONPATH + op->off_path);
       continue;
@@ -290,6 +436,14 @@ void update_dcache_stage(Stage_Data* src_sd) {
     // re-enter this point (the sole path was OS_WAIT_MEM -> busy port -> OS_WAIT_DCACHE);
     // op_set_dcache_cycle is write-once and asserts dcache_cycle was unset.
     op_set_dcache_cycle(op, cycle_count);
+    if (tlb_enabled && !op->off_path && op->uop->mem_type == MEM_LD)
+      for (List_Entry* e = dc->translation_wait.head; e; e = e->next) {
+        Translation_Waiter* older = (Translation_Waiter*)&e->data;
+        if (older->op_num < op->op_num && older->op->dtlb_access.ticket) {
+          STAT_EVENT(dc->proc_id, TLB_LOAD_PASSES_OLDER_MISS);
+          break;
+        }
+      }
 
     // memory ops are marked as scheduled so that they can be removed from the node->rdy_list
     op->state = OS_SCHEDULED;
@@ -300,7 +454,17 @@ void update_dcache_stage(Stage_Data* src_sd) {
 
     /* now access the dcache with it */
     Addr line_addr;
-    Dcache_Data* line = (Dcache_Data*)cache_access(&dc->dcache, op->oracle_info.va, &line_addr, TRUE);
+    Dcache_Data* line = (Dcache_Data*)cache_access(&dc->dcache, data_cache_addr(op), &line_addr, TRUE);
+    if (tlb_enabled && TLB_SHADOW_L1D) {
+      Addr shadow_line;
+      void* shadow_hit = cache_access(&dc->translation_shadow, line_addr, &shadow_line, TRUE);
+      if (shadow_hit && !line && !op->off_path)
+        STAT_EVENT(dc->proc_id, TLB_DATA_MISS_AFTER_PTW_EVICTION);
+      if (!shadow_hit && line) {
+        Addr victim;
+        cache_insert(&dc->translation_shadow, dc->proc_id, line_addr, &shadow_line, &victim);
+      }
+    }
     dc->idle_cycle = MAX2(dc->idle_cycle, cycle_count + DCACHE_CYCLES);
 
     if (op->uop->mem_type == MEM_ST)
@@ -322,7 +486,7 @@ void update_dcache_stage(Stage_Data* src_sd) {
         STAT_EVENT(op->proc_id, DCACHE_HIT_OFFPATH);
       }
 
-      op_set_done_cycle(op, cycle_count + DCACHE_CYCLES + op->uop->extra_ld_latency);
+      op_set_done_cycle(op, cycle_count + data_cache_latency(op) + op->uop->extra_ld_latency);
       if (op->uop->mem_type != MEM_ST) {
         op_set_wake_cycle(op, op_get_done_cycle(op));
         map_wakeup_signal(op, REG_DATA_DEP, model->wake_hook);
@@ -331,7 +495,7 @@ void update_dcache_stage(Stage_Data* src_sd) {
     }
 
     if (line) {
-      dcache_cacheline_hit(op, line_addr, line, cycle_count + DCACHE_CYCLES);
+      dcache_cacheline_hit(op, line_addr, line, cycle_count + data_cache_latency(op));
       if (!op->off_path)
         dcache_hit_served_stat(op);
       continue;
@@ -346,16 +510,19 @@ void update_dcache_stage(Stage_Data* src_sd) {
     Dcache_Miss* miss = (Dcache_Miss*)&e->data;
     Op* op = miss->op;
     ASSERT(dc->proc_id, op->op_num == miss->op_num);
-    Counter access_done = op_get_dcache_cycle(op) + DCACHE_CYCLES;
-    if (cycle_count + 1 < access_done)
+    Counter access_done = op_get_dcache_cycle(op) + data_cache_latency(op);
+    if (cycle_count + 1 < access_done) {
+      if (tlb_enabled && DTLB_CYCLES > 1)
+        continue;
       break;
+    }
     Addr line_addr = 0;
     Dcache_Data* line = NULL;
     if (op->state == OS_WAIT_MEM) {
       op->state = OS_SCHEDULED;
       access_done = cycle_count + DCACHE_CYCLES;
     } else {
-      line = (Dcache_Data*)cache_access(&dc->dcache, op->oracle_info.va, &line_addr, TRUE);
+      line = (Dcache_Data*)cache_access(&dc->dcache, data_cache_addr(op), &line_addr, TRUE);
     }
     if (line) {
       dcache_cacheline_hit(op, line_addr, line, access_done);
@@ -437,6 +604,30 @@ Flag dcache_fill_line(Mem_Req* req) {
 
   /* update cacheline fields and wake up dependent ops */
   dcache_fill_process_cacheline(req, data);
+  if (tlb_enabled && TLB_SHADOW_L1D && req->type != MRT_PTW) {
+    Addr line, evicted;
+    if (!cache_access(&dc->translation_shadow, req->addr, &line, TRUE))
+      cache_insert(&dc->translation_shadow, dc->proc_id, req->addr, &line, &evicted);
+  }
+  if (tlb_enabled && dc->translation_wait.count) {
+    for (List_Entry* e = dc->translation_wait.head; e; e = e->next) {
+      Translation_Waiter* w = (Translation_Waiter*)&e->data;
+      Op* op = w->op;
+      if (op->op_pool_valid && op->unique_num == w->unique_num && op->split_pending &&
+          op->split_pending_line == req->addr) {
+        op->split_pending = FALSE;
+        if (op->uop->mem_type == MEM_ST && !op->off_path) {
+          data->dirty = TRUE;
+          ++data->write_count[0];
+        }
+      }
+    }
+  }
+  if (req->type == MRT_PTW) {
+    STAT_EVENT(req->proc_id, req->mlc_hit ? TLB_PTW_MLC : req->l1_hit ? TLB_PTW_LLC : TLB_PTW_DRAM);
+    INC_STAT_EVENT(req->proc_id, TLB_PTW_BYTES, DCACHE_LINE_SIZE);
+    tlb_pte_fill(req->proc_id, req->addr, cycle_count);
+  }
 
   cycle_count = old_cycle_count;
   return SUCCESS;
@@ -444,7 +635,7 @@ Flag dcache_fill_line(Mem_Req* req) {
 
 Flag do_oracle_dcache_access(Op* op, Addr* line_addr) {
   Dcache_Data* hit;
-  hit = (Dcache_Data*)cache_access(&dc->dcache, op->oracle_info.va, line_addr, FALSE);
+  hit = (Dcache_Data*)cache_access(&dc->dcache, data_cache_addr(op), line_addr, FALSE);
 
   if (hit)
     return TRUE;
@@ -690,7 +881,9 @@ static inline void dcache_cacheline_miss(Op* op, Addr line_addr, Counter access_
   switch (op->uop->mem_type) {
     case MEM_LD:
       // scan the store forwarding buffer
-      if (scan_stores(op->oracle_info.va, op->oracle_info.mem_size)) {
+      if (scan_stores(data_cache_addr(op), tlb_enabled
+                                               ? MIN2(op->oracle_info.mem_size, 4096 - (op->oracle_info.va & 4095))
+                                               : op->oracle_info.mem_size)) {
         if (!op->off_path) {
           STAT_EVENT(op->proc_id, DCACHE_ST_BUFFER_HIT);
           STAT_EVENT(op->proc_id, DCACHE_ST_BUFFER_HIT_ONPATH);
@@ -877,6 +1070,13 @@ static inline Dcache_Data* dcache_fill_get_cacheline(Mem_Req* req) {
     }
   }
 
+  if (tlb_enabled && repl_line_valid) {
+    Flag evicting_table = !!(repl_line_addr & (1ULL << 57));
+    if (req->type == MRT_PTW && !evicting_table)
+      STAT_EVENT(dc->proc_id, TLB_PTW_EVICTS_DATA);
+    if (req->type != MRT_PTW && evicting_table)
+      STAT_EVENT(dc->proc_id, TLB_DATA_EVICTS_PTW);
+  }
   // The victim is final past the writeback check (a failed writeback returns
   // NULL above and the fill retries). A prefetched line evicted with
   // HW_prefetch still set was never demand-used.
@@ -900,6 +1100,8 @@ static inline Dcache_Data* dcache_fill_get_cacheline(Mem_Req* req) {
   ASSERT(dc->proc_id, ((int)req->mlc_hit + (int)req->l1_hit) < 2);
 
   STAT_EVENT(dc->proc_id, DCACHE_FILL);
+  if (req->type == MRT_PTW)
+    return data;
   INC_STAT_EVENT(dc->proc_id, DATA_LD_CYCLES_ONPATH + req->off_path, cycle_count - req->emitted_cycle);
   if (req->mlc_hit) {
     STAT_EVENT(dc->proc_id, DATA_LD_MLC_ACCESSES_ONPATH + req->off_path);
@@ -1007,4 +1209,18 @@ static inline void dcache_fill_process_cacheline(Mem_Req* req, Dcache_Data* data
 
   ASSERT(dc->proc_id, data->read_count[0] || data->read_count[1] || data->write_count[0] || data->write_count[1] ||
                           req->off_path || data->prefetch || data->HW_prefetch);
+}
+
+Ptw_Read_Result dcache_read_pte(uns core, Addr line) {
+  Dcache_Stage* stage = &cmp_model.dcache_stage[core];
+  uns bank = BANK(line, DCACHE_BANKS, DCACHE_LINE_SIZE);
+  if (!get_read_port_line(&stage->ports[bank], line))
+    return PTW_RETRY;
+  Addr base;
+  if (cache_access(&stage->dcache, line, &base, TRUE) || PERFECT_DCACHE)
+    return PTW_L1D_HIT;
+  if (!new_mem_req(MRT_PTW, core, line, DCACHE_LINE_SIZE, DCACHE_CYCLES - !!DCACHE_CYCLES, NULL, dcache_fill_line,
+                   unique_count, NULL))
+    return PTW_RETRY;
+  return PTW_ISSUED;
 }

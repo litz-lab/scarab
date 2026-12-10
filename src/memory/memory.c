@@ -49,6 +49,7 @@
 
 #include "bp/bp.h"
 #include "dvfs/perf_pred.h"
+#include "memory/tlb.h"
 #include "prefetcher//pref_stream.h"
 #include "prefetcher/fdip.h"
 #include "prefetcher/l2l1pref.h"
@@ -245,6 +246,7 @@ void init_mem_req_type_priorities() {
       case MRT_IFETCH:
         priority = MEM_PRIORITY_IFETCH;
         break;
+      case MRT_PTW:
       case MRT_DFETCH:
         priority = MEM_PRIORITY_DFETCH;
         break;
@@ -1611,16 +1613,17 @@ static void mem_complete_l1_access(Mem_Req* req) {
             // req will be ready to be sent to memory in the next cycle */
 
             // cmp FIXME
-            if (STREAM_PREFETCH_ON)
+            if (STREAM_PREFETCH_ON && req->type != MRT_PTW)
               stream_ul1_miss(req);
 
             STAT_EVENT(req->proc_id, SEND_MISS_REQ_QUEUE);
             // return TRUE;
 
             ASSERTM(0,
-                    req->type == MRT_DSTORE || req->type == MRT_IFETCH || req->type == MRT_DFETCH ||
-                        req->type == MRT_IPRF || req->type == MRT_DPRF || req->type == MRT_UOCPRF ||
-                        req->type == MRT_FDIPPRFON || req->type == MRT_FDIPPRFOFF || req->type == MRT_FDIPPRFALT,
+                    req->type == MRT_PTW || req->type == MRT_DSTORE || req->type == MRT_IFETCH ||
+                        req->type == MRT_DFETCH || req->type == MRT_IPRF || req->type == MRT_DPRF ||
+                        req->type == MRT_UOCPRF || req->type == MRT_FDIPPRFON || req->type == MRT_FDIPPRFOFF ||
+                        req->type == MRT_FDIPPRFALT,
                     "ERROR: Issuing a currently unhandled request type (%s) to "
                     "Ramulator\n",
                     Mem_Req_Type_str(req->type));
@@ -2423,7 +2426,7 @@ static void mem_init_new_req(Mem_Req* new_req, Mem_Req_Type type, uns8 proc_id, 
   mem_req_set_types(new_req, type);
   new_req->proc_id = proc_id;
   new_req->addr = addr;
-  new_req->phys_addr = addr_translate(addr);
+  new_req->phys_addr = tlb_enabled ? (addr & ((1ULL << 58) - 1)) : addr_translate(addr);
 
   if (MEMORY_RANDOM_ADDR)
     new_req->phys_addr = convert_to_cmp_addr(proc_id, rand() * VA_PAGE_SIZE_BYTES);
@@ -2522,7 +2525,7 @@ static void mem_init_new_req(Mem_Req* new_req, Mem_Req_Type type, uns8 proc_id, 
 
   // if this is a valid right path request, we check that the addr bits we're
   // masking out are actually all 0s (or 1s)
-  if (!new_req->off_path && mem_req_type_is_demand(new_req->type)) {
+  if (!tlb_enabled && !new_req->off_path && mem_req_type_is_demand(new_req->type)) {
     check_and_remove_addr_sign_extended_bits(addr, NUM_ADDR_NON_SIGN_EXTEND_BITS, TRUE);
   }
 
@@ -3561,7 +3564,8 @@ L1_Data* do_l1_access(Op* op) {
   L1_Data* hit;
   Addr line_addr;
 
-  hit = (L1_Data*)cache_access(&L1(op->proc_id)->cache, op->oracle_info.va, &line_addr, FALSE);
+  hit = (L1_Data*)cache_access(&L1(op->proc_id)->cache, tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va),
+                               &line_addr, FALSE);
 
   return hit;
 }
@@ -3573,7 +3577,8 @@ MLC_Data* do_mlc_access(Op* op) {
   MLC_Data* hit;
   Addr line_addr;
 
-  hit = (MLC_Data*)cache_access(&MLC(op->proc_id)->cache, op->oracle_info.va, &line_addr, FALSE);
+  hit = (MLC_Data*)cache_access(&MLC(op->proc_id)->cache, tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va),
+                                &line_addr, FALSE);
 
   return hit;
 }
@@ -4046,6 +4051,7 @@ static void update_mem_req_occupancy_counter(Mem_Req_Type type, int delta) {
   uns* counter;
   switch (type) {
     case MRT_IFETCH:
+    case MRT_PTW:
     case MRT_DFETCH:
     case MRT_DSTORE:
       counter = &mem_req_demand_entries;

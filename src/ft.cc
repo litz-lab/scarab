@@ -618,6 +618,23 @@ Op* ft_fetch_op(FT* ft) {
   return ft->fetch_op();
 }
 
+uns ft_tlb_asid(FT* ft) {
+  return ft->get_ops()[ft->get_op_pos()]->tlb_asid;
+}
+
+uns64 ft_demand_bytes(FT* ft) {
+  const auto& ops = ft->get_ops();
+  auto first = ft->get_op_pos();
+  if (ops[first]->off_path)
+    return 0;
+  for (auto pos = ops.size(); pos > first; --pos) {
+    const Op* op = ops[pos - 1];
+    if (!op->off_path)
+      return op->inst->instruction_addr + op->inst->size - ops[first]->inst->instruction_addr;
+  }
+  return 0;
+}
+
 FT_Info ft_get_ft_info(FT* ft) {
   return ft->get_ft_info();
 }

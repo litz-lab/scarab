@@ -15,6 +15,7 @@
 #include "frontend/pt_memtrace/memtrace_fe.h"
 #include "frontend/pt_memtrace/pt_fe.h"
 #include "isa/isa.h"
+#include "memory/tlb.h"
 #include "pin/pin_lib/uop_generator.h"
 #include "pin/pin_lib/x86_decoder.h"
 
@@ -212,6 +213,16 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
     }
   } else {
     uop_generator_get_uop(proc_id, op, NULL);
+  }
+  if (tlb_enabled && FRONTEND == FE_MEMTRACE)
+    op->tlb_asid = tlb_trace_asid(proc_id, off_path_mode_ ? next_onpath_pi[proc_id].inst_uid : op->inst_uid);
+  if (tlb_enabled && FRONTEND == FE_MEMTRACE && !off_path_mode_ &&
+      (op->uop->mem_type == MEM_LD || op->uop->mem_type == MEM_ST)) {
+    bool store = op->uop->mem_type == MEM_ST;
+    unsigned index = store ? op->uop->store_seq_num : op->uop->load_seq_num;
+    unsigned bytes = memtrace_operand_bytes(proc_id, store, index);
+    if (bytes)
+      op->oracle_info.mem_size = bytes;
   }
   // off-path ops can never be the last instruction to execute
   if (off_path_mode_) {

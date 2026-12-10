@@ -918,7 +918,7 @@ void FDIP::update() {
       udp->set_last_bbl_start_addr(op->inst->instruction_addr);
     }
 
-    uint64_t pc_addr = op->inst->instruction_addr;
+    Addr pc_addr = op->inst->instruction_addr;
     Addr line_addr = op->inst->instruction_addr & ~0x3F;
     uint64_t ft_id = (op->parent_FT) ? op->parent_FT->get_ft_info().dynamic_info.FT_id : 0;
     DEBUG(
@@ -941,8 +941,8 @@ void FDIP::update() {
          here; it resumes at this line next cycle. */
       Flag queued = FALSE;
       if (emit_new_prefetch && !FDIP_PREF_NO_LATENCY) {
-        queued = pref_addto_icache_queue(proc_id, line_addr, bp_id, mem_type, op->off_path, op->conf_off_path,
-                                         g_bp_data->global_hist);
+        queued = pref_addto_icache_queue_asid(proc_id, op->tlb_asid, line_addr, bp_id, mem_type, op->off_path,
+                                              op->conf_off_path, g_bp_data->global_hist);
         if (!queued && PREF_RETRY) {
           break_reason = BR_FULL_MEM_REQ_BUF;
           break;
@@ -960,6 +960,7 @@ void FDIP::update() {
         if (!bp_id)
           log_stats_path_conf_emitted();
       } else if (emit_new_prefetch && FDIP_PREF_NO_LATENCY &&
+                 (!tlb_enabled || tlb_prefetch_addr(proc_id, op->tlb_asid, TLB_FETCH, pc_addr, &pc_addr)) &&
                  mem_pref_probe(proc_id, DEST_ICACHE, pc_addr, TRUE, &hit) && !hit) {
         Mem_Req req;
         req.off_path = op ? op->off_path : FALSE;
@@ -968,7 +969,7 @@ void FDIP::update() {
         req.type = mem_type;
         mem_req_set_types(&req, mem_type);
         req.proc_id = proc_id;
-        req.addr = line_addr;
+        req.addr = pc_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
         req.oldest_op_unique_num = (Counter)0;
         req.oldest_op_op_num = (Counter)0;
         req.oldest_op_addr = (Addr)0;

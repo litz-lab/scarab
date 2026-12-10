@@ -1327,6 +1327,13 @@ void init_cache_strategy(Cache* cache, const char* name, uns cache_size, uns ass
   -- called by external func: cache_insert, cache_insert_replpos, cache_insert_lru
 */
 void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_addr, Addr* repl_line_addr) {
+  return cache_insert_ctx(cache, proc_id, addr, line_addr, repl_line_addr, NULL);
+}
+
+void* cache_insert_ctx(Cache* cache, uns8 proc_id, Addr addr, Addr* line_addr, Addr* repl_line_addr,
+                       Cache_Request_Context* ctx) {
+  if (cache->repl_policy < REPL_VOID)
+    return cache_insert(cache, proc_id, addr, line_addr, repl_line_addr);
   Addr tag, tag_full;
   uns repl_index;
   Cache_Entry* new_line;
@@ -1343,11 +1350,11 @@ void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_ad
   // A cache inserts only after a lookup missed, so the insert stands for that miss unless the
   // cache's owner reports misses itself (repl_miss_by_report).
   if (!cache->repl_miss_by_report && repl_policy_func_table[policy].update_miss)
-    repl_policy_func_table[policy].update_miss(cache, proc_id, set, NULL);
+    repl_policy_func_table[policy].update_miss(cache, proc_id, set, ctx);
 
   // update_evict -> action_repl -> update_insert
   // External func also directly call it
-  new_line = repl_policy_func_table[policy].update_evict(cache, proc_id, set, &repl_index, NULL, FALSE);
+  new_line = repl_policy_func_table[policy].update_evict(cache, proc_id, set, &repl_index, ctx, FALSE);
 
   if (new_line->valid)
     *repl_line_addr = new_line->base;
@@ -1355,7 +1362,7 @@ void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_ad
     *repl_line_addr = 0;
   repl_policy_func_table[policy].action_repl(cache, new_line, proc_id, tag, tag_full, line_addr, repl_line_addr);
   cache_line_changed(cache, set, new_line);
-  repl_policy_func_table[policy].update_insert(cache, proc_id, set, repl_index, NULL);
+  repl_policy_func_table[policy].update_insert(cache, proc_id, set, repl_index, ctx);
 
   return new_line->data;
 }
@@ -1365,7 +1372,8 @@ void* cache_insert_strategy(Cache* cache, uns8 proc_id, Addr addr, Addr* line_ad
   -- call sub internal func: update_hit
   -- called by external func: cache_access
 */
-void* cache_access_strategy(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_aliasing, Flag update_repl) {
+static void* strategy_lookup(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_aliasing, Flag update_repl,
+                             Cache_Request_Context* ctx) {
   Addr tag, tag_full;
   uns set = cache_index(cache, addr, &tag, &tag_full, line_addr);
   uns ii;
@@ -1384,9 +1392,20 @@ void* cache_access_strategy(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_
   ii = way;
   Cache_Entry* line = &cache->entries[set][ii];
   if (update_repl)
-    repl_policy_func_table[policy].update_hit(cache, set, ii, NULL);
+    repl_policy_func_table[policy].update_hit(cache, set, ii, ctx);
   *tag_aliasing = line->tag_full != tag_full;
   return line->data;
+}
+
+void* cache_access_strategy(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_aliasing, Flag update_repl) {
+  return strategy_lookup(cache, addr, line_addr, tag_aliasing, update_repl, NULL);
+}
+
+void* cache_lookup_ctx(Cache* cache, Addr addr, Addr* line_addr, Flag update_repl, Cache_Request_Context* ctx) {
+  Flag alias;
+  if (cache->repl_policy < REPL_VOID)
+    return cache_access(cache, addr, line_addr, update_repl);
+  return strategy_lookup(cache, addr, line_addr, &alias, update_repl, ctx);
 }
 
 /*
@@ -1415,6 +1434,10 @@ Cache_Entry* cache_evict_strategy(Cache* cache, uns8 proc_id, uns set, uns* way)
   -- called by the owner of a cache with repl_miss_by_report set, once per lookup that missed
 */
 void cache_report_miss(Cache* cache, uns8 proc_id, Addr addr) {
+  cache_report_miss_ctx(cache, proc_id, addr, NULL);
+}
+
+void cache_report_miss_ctx(Cache* cache, uns8 proc_id, Addr addr, Cache_Request_Context* ctx) {
   Addr tag, tag_full, line_addr;
   uns set;
   int policy;
@@ -1426,7 +1449,7 @@ void cache_report_miss(Cache* cache, uns8 proc_id, Addr addr) {
     return;
 
   set = cache_index(cache, addr, &tag, &tag_full, &line_addr);
-  repl_policy_func_table[policy].update_miss(cache, proc_id, set, NULL);
+  repl_policy_func_table[policy].update_miss(cache, proc_id, set, ctx);
 }
 
 /**************************************************************************************/
@@ -1620,6 +1643,13 @@ Cache_Entry* rrip_update_evict(Cache* cache, uns8 proc_id, uns set, uns* way, vo
     }
   }
 
+  if (if_external && cache->repl_miss_by_report) {
+    *way = 0;
+    for (ii = 1; ii < cache->assoc; ++ii)
+      if (cache->entries[set][ii].reference_val > cache->entries[set][*way].reference_val)
+        *way = ii;
+    return &cache->entries[set][*way];
+  }
   while (!found) {
     // eviction: search the distant line whose RRPV == 2^M - 1
     for (ii = 0; ii < cache->assoc; ii++) {
@@ -1881,6 +1911,95 @@ Cache_Entry* ship_update_evict(Cache* cache, uns8 proc_id, uns set, uns* way, vo
 }
 
 /**************************************************************************************/
+/* Tree bits identify the subtree to evict. Node zero is the root. */
+static void tree_init(Cache* c, const char* name, uns size, uns ways, uns bytes, uns payload, Repl_Policy policy) {
+  ASSERTM(0, ways && !(ways & (ways - 1)), "tree PLRU needs power-of-two associativity");
+  c->predictor = calloc(c->num_sets * ways, sizeof(uns8));
+}
+
+static void tree_hit(Cache* c, uns set, uns way, void* arg) {
+  uns8* tree = (uns8*)c->predictor + set * c->assoc;
+  for (uns node = way + c->assoc; node > 1; node >>= 1)
+    tree[(node >> 1) - 1] = !(node & 1);
+}
+
+static void tree_insert(Cache* c, uns8 core, uns set, uns way, void* arg) {
+  tree_hit(c, set, way, arg);
+}
+
+static Cache_Entry* tree_victim(Cache* c, uns8 core, uns set, uns* way, void* arg, Flag peek) {
+  for (*way = 0; *way < c->assoc; ++*way)
+    if (!c->entries[set][*way].valid)
+      return &c->entries[set][*way];
+  const uns8* tree = (uns8*)c->predictor + set * c->assoc;
+  uns node = 1;
+  while (node < c->assoc)
+    node = 2 * node + tree[node - 1];
+  *way = node - c->assoc;
+  return &c->entries[set][*way];
+}
+
+/* iTP maintains a full ordering of the ways, including vacant ways. */
+typedef struct {
+  uns rank;
+  uns8 freq;
+  Flag instruction;
+} Itp_Way;
+
+static void itp_init(Cache* c, const char* name, uns size, uns ways, uns bytes, uns payload, Repl_Policy policy) {
+  ASSERTM(0, ways == 8 || ways == 12, "iTP supports 8 or 12 ways");
+  Itp_Way* state = (Itp_Way*)calloc(c->num_sets * ways, sizeof(Itp_Way));
+  c->predictor = state;
+  for (uns i = 0; i < c->num_sets * ways; i++)
+    state[i].rank = i % ways;
+}
+
+static void itp_move(Cache* c, uns set, uns way, uns target) {
+  Itp_Way* ways = (Itp_Way*)c->predictor + set * c->assoc;
+  uns old = ways[way].rank;
+  for (uns w = 0; w < c->assoc; w++) {
+    if (ways[w].rank >= target && ways[w].rank < old)
+      ways[w].rank++;
+    else if (ways[w].rank > old && ways[w].rank <= target)
+      ways[w].rank--;
+  }
+  ways[way].rank = target;
+}
+
+static void itp_insert(Cache* c, uns8 core, uns set, uns way, void* arg) {
+  const Cache_Request_Context* ctx = (const Cache_Request_Context*)arg;
+  Itp_Way* entry = (Itp_Way*)c->predictor + set * c->assoc + way;
+  entry->freq = 0;
+  entry->instruction = ctx && ctx->instruction;
+  itp_move(c, set, way, entry->instruction ? (c->assoc == 8 ? 3 : 4) : c->assoc - 1);
+}
+
+static void itp_hit(Cache* c, uns set, uns way, void* arg) {
+  Itp_Way* entry = (Itp_Way*)c->predictor + set * c->assoc + way;
+  uns target = c->assoc - 1 - (c->assoc == 8 ? 5 : 8);
+  if (entry->instruction) {
+    target = entry->freq == 7 ? 0 : (c->assoc == 8 ? 3 : 4);
+    if (entry->freq < 7)
+      entry->freq++;
+  }
+  itp_move(c, set, way, target);
+}
+
+static Cache_Entry* itp_victim(Cache* c, uns8 core, uns set, uns* way, void* arg, Flag peek) {
+  Itp_Way* ways = (Itp_Way*)c->predictor + set * c->assoc;
+  uns oldest = 0;
+  for (uns w = 0; w < c->assoc; w++) {
+    if (!c->entries[set][w].valid) {
+      oldest = w;
+      break;
+    }
+    if (ways[w].rank > ways[oldest].rank)
+      oldest = w;
+  }
+  *way = oldest;
+  return &c->entries[set][oldest];
+}
+
 /* Driven Table */
 
 // clang-format off
@@ -1891,8 +2010,28 @@ struct repl_policy_func repl_policy_func_table[NUM_REPL] = {
   { REPL_BRRIP,   brrip_action_init,    general_action_repl,  nru_update_hit,     brrip_update_insert,  rrip_update_evict,  NULL              },
   { REPL_DRRIP,   drrip_action_init,    general_action_repl,  nru_update_hit,     drrip_update_insert,  rrip_update_evict,  drrip_update_miss },
   { REPL_SHIP,    ship_action_init,     general_action_repl,  ship_update_hit,    ship_update_insert,   ship_update_evict,  NULL              },
+  { REPL_TREE_PLRU, tree_init, general_action_repl, tree_hit, tree_insert, tree_victim, NULL },
+  { REPL_ITP, itp_init, general_action_repl, itp_hit, itp_insert, itp_victim, NULL },
   { REPL_VOID,    NULL,                 NULL,                 NULL,               NULL,                 NULL,               NULL              },
 };
 // clang-format on
 
 /**************************************************************************************/
+
+/* The MMU owns conventional set-associative arrays with identity indexing. */
+void cache_release_translation_array(Cache* cache) {
+  ASSERT(0, !cache->cache_index_state.entropy_state && !cache->cache_index_state.csv_state && !cache->shadow_entries);
+  if (cache->repl_policy == REPL_DRRIP)
+    free(((Drrip_State*)cache->predictor)->role);
+  free(cache->predictor);
+  for (uns set = 0; set < cache->num_sets; ++set) {
+    for (uns way = 0; way < cache->assoc; ++way)
+      free(cache->entries[set][way].data);
+    free(cache->entries[set]);
+  }
+  free(cache->entries);
+  free(cache->repl_ctrs);
+  free(cache->way_valid);
+  free(cache->way_tag);
+  memset(cache, 0, sizeof(*cache));
+}

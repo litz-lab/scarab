@@ -99,7 +99,7 @@
 #define IMP_CONF_WINDOW 8  // recent index values awaiting their A[B[i]] (OoO: may arrive late)
 #define IMP_CONF_THRESH 4  // confirmations needed before prefetching
 
-static const uns imp_shift[IMP_NSHIFT] = {2, 3, 4, 0};
+static const uns imp_shift[IMP_NSHIFT] = {3, 2, 4, 0};
 
 typedef struct Imp_Entry_struct {
   Addr pc;

@@ -167,6 +167,12 @@ typedef struct Dp_Info_struct {
 #define MAX_UOP_GPR_SRCS 8  // GPR sources of one uop (fill_uops asserts it)
 #define MAX_UOP_GPR_DSTS 4
 
+// Source and destination values: only GPR operands carry one (map_rename.c: op_dst_val)
+typedef struct Op_Reg_Vals_struct {
+  uint64_t src_val[MAX_UOP_GPR_SRCS];  // the GPR sources' values, in operand order
+  uint64_t dst_val[MAX_UOP_GPR_DSTS];  // the GPR destinations' values in operand order; a load's loaded value in [0]
+} Op_Reg_Vals;
+
 typedef struct Op_Pred_State_struct {
   Bp_Pred_Info bp_pred_l0;                      // l0 branch prediction info
   Bp_Pred_Info bp_pred_main;                    // main branch prediction info
@@ -184,7 +190,8 @@ struct Op_struct {
   uns op_pool_id;            // unique identifier for op (doesn't change)
   uns src_info_cap;
   uns srcs_not_rdy_nwords;
-  Flag op_pool_valid;  // is op allocated from the op_pool?
+  Flag op_pool_valid;     // is op allocated from the op_pool?
+  Op_Reg_Vals* reg_vals;  // the register values, allocated with the op if OP_REG_VALUES, else NULL
   // }}}
   // NOTE: op_pool_setup_op zeroes everything after this prefix using
   // offsetof(Op, proc_id). Keep proc_id as the first non-pool field.
@@ -264,11 +271,6 @@ struct Op_struct {
   int bp_confidence;
   uns32 pcprof_stall[4];      // ROB-head zero-retire cycles charged while this op was the head (Pcprof_Op_Cat)
   int16 pcprof_tage_hitbank;  // TAGE provider bank (0 = no tagged hit)
-
-  // {{{ source and destination values: only GPR operands carry one (map_rename.c: op_dst_val)
-  uint64_t src_val[MAX_UOP_GPR_SRCS];  // the GPR sources' values, in operand order
-  uint64_t dst_val[MAX_UOP_GPR_DSTS];  // the GPR destinations' values in operand order; a load's loaded value in [0]
-  // }}}
 
   // {{{ register renaming: the arrays point at the inline storage, or at a pooled Op_Reg_Ids for a uop with
   // more registers (op_reg_ids_attach)

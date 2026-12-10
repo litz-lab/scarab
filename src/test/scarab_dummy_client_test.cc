@@ -158,6 +158,7 @@ void* scarab_test_FetchOp(void* ptr) {
       op_select_bp_pred_info(&op, BP_PRED_MAIN);
       Op_Pred_State pred_state = {};
       op.pred = &pred_state;
+      op.reg_vals = NULL;
 
       do {
         pin_exec_driven_can_fetch_op(i);

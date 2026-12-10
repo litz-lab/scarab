@@ -270,6 +270,7 @@ void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid) {
   Op dummy_op;
   Op_Pred_State dummy_pred_state = {};  // dummy_op is not from the op pool
   dummy_op.pred = &dummy_pred_state;
+  dummy_op.reg_vals = NULL;
   // Finish decoding of the current off-path inst before switching to on-path (uop_generator reads its pi)
   while (!uop_generator_get_eom(proc_id)) {
     uop_generator_get_uop(proc_id, &dummy_op, &next_offpath_pi[proc_id][bp_id]);

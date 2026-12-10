@@ -214,7 +214,19 @@ ctype_pin_inst* get_inst_info_obj(const INS& ins) {
     inst_info_storage[INS_Address(ins)] = info;
   } else {
     m_repeats++;
-    m_repeats_same += m_same_encoding(lp->second, INS_XedDec(ins));
+    const bool same = m_same_encoding(lp->second, INS_XedDec(ins));
+    m_repeats_same += same;
+    static int printed;
+    if (!same && printed < 40) {
+      printed++;
+      const xed_decoded_inst_t* x = INS_XedDec(ins);
+      fprintf(stderr, "DECODE_MISMATCH pc=%lx old size %u lsb %016lx msb %016lx | new size %u bytes", (unsigned long)INS_Address(ins),
+              (unsigned)lp->second->st.size, (unsigned long)lp->second->st.inst_binary_lsb,
+              (unsigned long)lp->second->st.inst_binary_msb, (unsigned)XED_INS_Size(x));
+      for (unsigned b = 0; b < XED_INS_Size(x); b++)
+        fprintf(stderr, " %02x", XED_INS_Byte(x, b));
+      fprintf(stderr, " | %s\n", INS_Disassemble(ins).c_str());
+    }
     // TODO_b: should we free the existing ctype_pin_inst at
     // inst_info_storage[INS_Address(ins)]?
   }

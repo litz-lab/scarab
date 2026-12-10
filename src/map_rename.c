@@ -744,14 +744,16 @@ void reg_table_entry_consume(struct reg_table_entry *entry, Op *op) {
 /* update the register state to indicate the value is produced during execution*/
 // Destination ii's value: a load's loaded value, else the GPR's from op->dst_val (other registers carry none).
 static uint64_t op_dst_val(const Op* op, uns ii) {
+  if (!op->reg_vals)
+    return 0;
   if (op->uop->mem_type == MEM_LD)
-    return op->dst_val[0];
+    return op->reg_vals->dst_val[0];
   if (!reg_is_gpr(op->uop->dests[ii].id))
     return 0;
   uns k = 0;
   for (uns jj = 0; jj < ii; jj++)
     k += reg_is_gpr(op->uop->dests[jj].id);
-  return op->dst_val[k];
+  return op->reg_vals->dst_val[k];
 }
 
 void reg_table_entry_produce(struct reg_table_entry *entry, Op *op, uns dst_reg_idx) {

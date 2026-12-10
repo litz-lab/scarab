@@ -571,6 +571,7 @@ void uop_sim() {
   Op_Pred_State pred_state = {};  // op is not from the op pool
   op.pred = &pred_state;
   op.btb_pred_info = NULL;
+  op.reg_vals = NULL;
 
   Flag uop_sim_done = FALSE;
 

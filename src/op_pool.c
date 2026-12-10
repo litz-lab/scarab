@@ -269,6 +269,7 @@ void free_op(Op* op) {
    should be for things that never change. */
 
 void op_pool_init_op(Op* op) {
+  op->reg_vals = OP_REG_VALUES ? (Op_Reg_Vals*)malloc(sizeof(Op_Reg_Vals)) : NULL;
 }
 
 /**************************************************************************************/

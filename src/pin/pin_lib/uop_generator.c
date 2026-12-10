@@ -333,31 +333,33 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
 
   /* execute op: a register value comes from the matching architectural operand; a load's
      destination gets the loaded data instead (captured at IPOINT_BEFORE) */
-  uns k = 0;
-  for (ii = 0; ii < so->num_src_regs; ii++) {
-    if (!reg_is_gpr(so->srcs[ii].id))
-      continue;
-    op->src_val[k] = 0;
-    for (uns j = 0; j < pi->st.num_src_regs; j++) {
-      if (pi->st.src_regs[j] == so->srcs[ii].id) {
-        op->src_val[k] = pi->srcs[j].val;
-        break;
+  if (op->reg_vals) {
+    uns k = 0;
+    for (ii = 0; ii < so->num_src_regs; ii++) {
+      if (!reg_is_gpr(so->srcs[ii].id))
+        continue;
+      op->reg_vals->src_val[k] = 0;
+      for (uns j = 0; j < pi->st.num_src_regs; j++) {
+        if (pi->st.src_regs[j] == so->srcs[ii].id) {
+          op->reg_vals->src_val[k] = pi->srcs[j].val;
+          break;
+        }
       }
+      k++;
     }
-    k++;
-  }
-  k = 0;
-  for (ii = 0; ii < so->num_dest_regs && so->mem_type != MEM_LD; ii++) {
-    if (!reg_is_gpr(so->dests[ii].id))
-      continue;
-    op->dst_val[k] = 0;
-    for (uns j = 0; j < pi->st.num_dst_regs; j++) {
-      if (pi->st.dst_regs[j] == so->dests[ii].id) {
-        op->dst_val[k] = pi->dests[j].val;
-        break;
+    k = 0;
+    for (ii = 0; ii < so->num_dest_regs && so->mem_type != MEM_LD; ii++) {
+      if (!reg_is_gpr(so->dests[ii].id))
+        continue;
+      op->reg_vals->dst_val[k] = 0;
+      for (uns j = 0; j < pi->st.num_dst_regs; j++) {
+        if (pi->st.dst_regs[j] == so->dests[ii].id) {
+          op->reg_vals->dst_val[k] = pi->dests[j].val;
+          break;
+        }
       }
+      k++;
     }
-    k++;
   }
 
   Addr target = 0;
@@ -380,7 +382,8 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
     ASSERT(proc_id, so->load_seq_num < pi->st.num_ld);
     va = pi->ld_vaddr[so->load_seq_num];
     mem_size = so->mem_size;
-    op->dst_val[0] = pi->ld_data[so->load_seq_num];
+    if (op->reg_vals)
+      op->reg_vals->dst_val[0] = pi->ld_data[so->load_seq_num];
     DEBUG(proc_id,
           "Generating a load: inst @%llx opcode: %s num_ld: %i "
           "num_st: %u va: 0x%s load size: %u\n",

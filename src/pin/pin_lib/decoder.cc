@@ -141,14 +141,17 @@ void pin_decoder_insert_analysis_functions(const INS& ins) {
 
 // PIN instruments an instruction again for each trace and register binding it compiles: reuse its decode
 // unless its bytes changed.
-static bool same_encoding(const ctype_pin_inst* info, const xed_decoded_inst_t* xed_ins) {
-  const uint8_t size = XED_INS_Size(xed_ins);
-  uint64_t lsb = 0, msb = 0;
+static void pack(const uint8_t* bytes, uint8_t size, uint64_t* lsb, uint64_t* msb) {
+  *lsb = *msb = 0;
   for (int ii = 0; ii < size; ii++) {
     if (ii < 8)
-      lsb = (lsb << 8) + XED_INS_Byte(xed_ins, ii);
-    msb = (msb << 8) + XED_INS_Byte(xed_ins, ii);
+      *lsb = (*lsb << 8) + bytes[ii];
+    *msb = (*msb << 8) + bytes[ii];
   }
+}
+static bool same_encoding(const ctype_pin_inst* info, const uint8_t* bytes, uint8_t size) {
+  uint64_t lsb, msb;
+  pack(bytes, size, &lsb, &msb);
   return info->st.size == size && info->st.inst_binary_lsb == lsb && info->st.inst_binary_msb == msb;
 }
 
@@ -169,9 +172,13 @@ void pin_decoder_print_reuse_stats(std::ostream& o) {
 ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
   xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
   ctype_pin_inst*& stored = inst_info_storage[INS_Address(ins)];
+  uint8_t bytes[XED_MAX_INSTRUCTION_BYTES];
+  const uint8_t size = XED_INS_Size(xed_ins);
+  const size_t copied = PIN_SafeCopy(bytes, (void*)INS_Address(ins), size);
+  assert(copied == size);
   m_calls++;
   m_repeats += stored != nullptr;
-  if (stored && same_encoding(stored, xed_ins)) {
+  if (stored && same_encoding(stored, bytes, size)) {
     m_repeats_same++;
     return stored;
   }
@@ -180,6 +187,10 @@ ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
   init_ctype_pin_inst(info);
   stored = info;
   fill_in_basic_info(info, xed_ins);
+  uint64_t lsb, msb;
+  pack(bytes, size, &lsb, &msb);
+  info->st.inst_binary_lsb = lsb;
+  info->st.inst_binary_msb = msb;
 
   info->st.instruction_addr = INS_Address(ins);
   // Note: should be overwritten for a taken control flow instruction

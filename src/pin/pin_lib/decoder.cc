@@ -144,6 +144,11 @@ ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
   ctype_pin_inst*     info    = get_inst_info_obj(ins);
   xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
   fill_in_basic_info(info, xed_ins);
+  // INS_XedDec's byte pointer is PIN's reused decode buffer, not the instruction's bytes
+  uint8_t bytes[XED_MAX_INSTRUCTION_BYTES];
+  const size_t copied = PIN_SafeCopy(bytes, (void*)INS_Address(ins), info->st.size);
+  assert(copied == info->st.size);
+  set_inst_binary(info, bytes);
 
   info->st.instruction_addr = INS_Address(ins);
   // Note: should be overwritten for a taken control flow instruction

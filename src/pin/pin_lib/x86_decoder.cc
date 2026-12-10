@@ -96,6 +96,17 @@ int dump_marker_type(const xed_decoded_inst_t* ins) {
   return 0;
 }
 
+// The first and last 8 of the instruction's st.size bytes
+void set_inst_binary(ctype_pin_inst* info, const uint8_t* bytes) {
+  info->st.inst_binary_lsb = info->st.inst_binary_msb = 0;
+  for (int ii = 0; (ii < 8) && (ii < info->st.size); ii++) {
+    info->st.inst_binary_lsb = (info->st.inst_binary_lsb << 8) + bytes[ii];
+  }
+  for (int ii = 0; (ii < 16) && (ii < info->st.size); ii++) {
+    info->st.inst_binary_msb = (info->st.inst_binary_msb << 8) + bytes[ii];
+  }
+}
+
 void fill_in_basic_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins) {
   int category = XED_INS_Category(ins);
   info->st.size = XED_INS_Size(ins);
@@ -137,12 +148,7 @@ void fill_in_basic_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins) {
   info->st.is_repeat = XED_INS_HasRealRep(ins);
   info->st.is_gather_scatter = XED_INS_IsVgather(ins) || XED_INS_IsVscatter(ins);
 
-  for (int ii = 0; (ii < 8) && (ii < info->st.size); ii++) {
-    info->st.inst_binary_lsb = (info->st.inst_binary_lsb << 8) + XED_INS_Byte(ins, ii);
-  }
-  for (int ii = 0; (ii < 16) && (ii < info->st.size); ii++) {
-    info->st.inst_binary_msb = (info->st.inst_binary_msb << 8) + XED_INS_Byte(ins, ii);
-  }
+  set_inst_binary(info, &XED_INS_Byte(ins, 0));
 
   if (dump_marker_type(ins) == 1) {
     info->st.scarab_marker_roi_begin = true;

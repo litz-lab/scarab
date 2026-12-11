@@ -155,6 +155,16 @@ typedef struct Dp_Info_struct {
 /**************************************************************************************/
 /* typedef in globals/global_types.h */
 
+/* Prediction/recovery state, which only an op that can resteer uses (op_needs_pred_state). Such ops get a
+   pooled instance; the others point at one shared, permanently zero instance. */
+typedef struct Op_Pred_State_struct {
+  Bp_Pred_Info bp_pred_l0;                      // l0 branch prediction info
+  Bp_Pred_Info bp_pred_main;                    // main branch prediction info
+  Btb_Pred_Info btb_pred;                       // btb prediction info
+  Recovery_Info recovery_info;                  // information that will be used to recover a mispredict by the op
+  struct Op_Pred_State_struct* free_list_next;  // pool link (valid only while recycled)
+} Op_Pred_State;
+
 struct Op_struct {
   // {{{ op_pool stuff --- don't use outside of op pool management
   Flag op_pool_valid;  // is op allocated from the op_pool?
@@ -184,9 +194,9 @@ struct Op_struct {
   Op_Info oracle_info;          // information about the execution of the op in the oracle
   Op_Info engine_info;          // information about the execution of the op in the engine
   uns num_srcs;                 // number of map dependencies (order matches srcs_not_rdy_words / wake-up)
-  Bp_Pred_Info bp_pred_l0;       // l0 branch prediction info
-  Bp_Pred_Info bp_pred_main;     // main branch prediction info
-  Btb_Pred_Info btb_pred;        // btb prediction info
+  Op_Pred_State* pred;          // prediction/recovery state (the shared zero instance if unused)
+  uns32 pred_global_hist[BP_PRED_NUM_LEVELS];  // per level; every op's is read (prefetchers), so it stays in Op
+  uns8 bp_pred_level;                          // the level bp_pred_info selects
   Bp_Pred_Info* bp_pred_info;    // selected/active branch prediction info
   Btb_Pred_Info* btb_pred_info;  // selected/active btb prediction info
   // }}}
@@ -201,7 +211,6 @@ struct Op_struct {
   Flag off_path;                // is the op on the correct path of the program? - oracle information
   Flag conf_off_path;           // is the op on the correct path of the program? - confidence information
   Flag exit;                    // is this the last instruction to execute?
-  Recovery_Info recovery_info;  // information that will be used to recover a mispredict by the op
   // }}}
 
   // {{{ scheduler information
@@ -484,8 +493,14 @@ static inline void op_assert_cycles_set_at_retire(const Op* op) {
     ASSERT(op->proc_id, op->cycles.dcache_cycle != MAX_CTR);
 }
 
+// Extend for value prediction: a load that can mispredict a value also resteers.
+static inline Flag op_needs_pred_state(const Op* op) {
+  return op->uop->cf_type != NOT_CF;
+}
+
 static inline void op_select_bp_pred_info(Op* op, Bp_Pred_Level level) {
-  op->bp_pred_info = (level == BP_PRED_L0) ? &op->bp_pred_l0 : &op->bp_pred_main;
+  op->bp_pred_info = (level == BP_PRED_L0) ? &op->pred->bp_pred_l0 : &op->pred->bp_pred_main;
+  op->bp_pred_level = level;
   // btb_pred_info is set exclusively by bp_predict_btb(); do not touch it here.
 }
 

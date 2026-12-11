@@ -114,18 +114,22 @@ target_include_directories(ramulator2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ramulat
 # at configure time, to copies of those two headers in the build tree, which then come first on
 # the include path; the submodule itself is never modified. git apply runs with repository
 # discovery stopped at the build directory, so it patches the copies as plain files.
+# They are patched in a scratch directory and copied only if changed, so a reconfigure does not
+# touch them and recompile every Ramulator 2 source.
 set(ramulator2_patch ${CMAKE_CURRENT_SOURCE_DIR}/ramulator2-gcc9.patch)
 set(ramulator2_patched ${CMAKE_CURRENT_BINARY_DIR}/ramulator2_patched)
-file(REMOVE_RECURSE ${ramulator2_patched})
-foreach(header src/ramulator/dram/commands/populate.h src/ramulator/dram/commands/RD.h)
-  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/ramulator2/${header} ${ramulator2_patched}/${header} COPYONLY)
+set(ramulator2_patching ${CMAKE_CURRENT_BINARY_DIR}/ramulator2_patching)
+set(ramulator2_patched_headers src/ramulator/dram/commands/populate.h src/ramulator/dram/commands/RD.h)
+file(REMOVE_RECURSE ${ramulator2_patching})
+foreach(header ${ramulator2_patched_headers})
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/ramulator2/${header} ${ramulator2_patching}/${header} COPYONLY)
 endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ramulator2_patch})
 find_package(Git REQUIRED)
 execute_process(
   COMMAND ${CMAKE_COMMAND} -E env GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}
           ${GIT_EXECUTABLE} apply ${ramulator2_patch}
-  WORKING_DIRECTORY ${ramulator2_patched}
+  WORKING_DIRECTORY ${ramulator2_patching}
   RESULT_VARIABLE ramulator2_patch_result
   OUTPUT_VARIABLE ramulator2_patch_output
   ERROR_VARIABLE ramulator2_patch_output)
@@ -134,6 +138,9 @@ if(NOT ramulator2_patch_result EQUAL 0)
                       "headers; if the submodule was updated, refresh or drop the patch:\n"
                       "${ramulator2_patch_output}")
 endif()
+foreach(header ${ramulator2_patched_headers})
+  configure_file(${ramulator2_patching}/${header} ${ramulator2_patched}/${header} COPYONLY)
+endforeach()
 target_include_directories(ramulator2 BEFORE PUBLIC ${ramulator2_patched}/src)
 
 # src/Makefile runs an unlimited `make -j` (a numbered -j would break the scarab LTO link's

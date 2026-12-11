@@ -51,10 +51,41 @@ extern UINT64 heartbeat;
 extern CONTEXT last_ctxt;
 extern ADDRINT next_eip;
 
-extern Client*                   scarab;
-extern ScarabOpBuffer_type       scarab_op_buffer;
-extern compressed_op             op_mailbox;
+extern Client* scarab;
 extern bool                      op_mailbox_full;
+
+// PIN's next batch of ops for scarab, and the op staged until the next instruction gives its next address
+// (op_mailbox_full). In PIN, both are slots of op_ring: the staged op is built in place at tail.
+struct Pin_Op_Buffer {
+#ifdef SCARAB_IN_PIN
+  compressed_op& staged() { return op_ring.at(op_ring.tail); }
+  void push_back(const compressed_op& op) {
+    ASSERTX(op_ring.tail - op_ring.head < Op_Ring::SIZE - 1);
+    compressed_op& slot = op_ring.at(op_ring.tail++);
+    if (&op != &slot) {  // else the staged op, already in place
+      ASSERTX(!op_mailbox_full);
+      slot = op;
+    }
+  }
+  compressed_op& back() { return op_ring.at(op_ring.tail - 1); }
+  size_t size() const { return op_ring.tail - op_ring.published; }
+  void clear() { op_ring.tail = op_ring.published; }
+#else
+  ScarabOpBuffer_type ops;
+  compressed_op mailbox;
+  compressed_op& staged() { return mailbox; }
+  void push_back(const compressed_op& op) { ops.push_back(op); }
+  compressed_op& back() { return ops.back(); }
+  size_t size() const { return ops.size(); }
+  void clear() { ops.clear(); }
+#endif
+  void stage(const compressed_op& op) {
+    if (&op != &staged())
+      staged() = op;
+  }
+  bool empty() const { return !size(); }
+};
+extern Pin_Op_Buffer scarab_op_buffer;
 extern bool                      pending_fetch_op;
 extern bool                      pending_syscall;
 extern bool                      pending_exception;

@@ -55,10 +55,10 @@ void scarab_send_buffer() {
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "START: Sending message to Scarab.\n");
 #ifdef SCARAB_IN_PIN
-  in_pin::send_ops(scarab_op_buffer);
+  in_pin::send_ops();
 #else
   static Message<ScarabOpBuffer_type> message;  // reused: keeps its buffer across sends
-  message = scarab_op_buffer;
+  message = scarab_op_buffer.ops;
   scarab->send(message);
 #endif
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,

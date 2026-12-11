@@ -34,6 +34,8 @@ Scarab_To_Pin_Msg get_scarab_cmd() {
 }
 
 void insert_scarab_op_in_buffer(compressed_op& cop) {
+  if (!fast_forward_count)
+    ck_ctr[0]++;
   scarab_op_buffer.push_back(cop);
 }
 

@@ -152,6 +152,7 @@ ADDRINT blocked_cf(ADDRINT target, BOOL target_in_mem, BOOL taken) {
 }
 
 void capture_blocked_cf(const CONTEXT* ctxt, ADDRINT sp_delta, ADDRINT push) {
+  ck_ctr[9]++;
   PIN_SaveContext(ctxt, &blocked_cf_ctxt);
   blocked_cf_pending = true;
   blocked_cf_sp_delta = (INT32)sp_delta;
@@ -259,6 +260,7 @@ void process_syscall(ADDRINT ip, ADDRINT num, ADDRINT arg0, ADDRINT arg1,
 }
 
 void save_context(const CONTEXT* ctxt, CtxtKind kind) {
+  ck_ctr[kind == CTXT_PRE ? 7 : 8]++;
   PIN_SaveContext(ctxt, checkpoints.get_tail().ctxt_buf());
   checkpoints.get_tail().ctxt_kind = kind;
 }

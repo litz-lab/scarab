@@ -129,6 +129,7 @@ extern bool              excp_rewind_msg;
 // Lazy context capture: batches end at control-flow ops, and a redirect captures the live context
 // (the redirected op's post-execution state) instead of every branch saving one.
 extern bool lazy_ctxt;
+extern uint64_t ck_ctr[16];  // measurement only
 extern bool redirect_pending;
 extern Scarab_To_Pin_Msg pending_redirect;
 // scarab asked for ops past an undecided control-flow op: capture its post-execution state before running on

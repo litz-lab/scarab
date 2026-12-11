@@ -66,6 +66,8 @@ std::vector<Scarab_Op_Buffer> cached_cop_buffers;
 #else
 std::vector<ScarabOpBuffer_type> cached_cop_buffers;
 #endif
+// per core: uid of the last control-flow op predicted right at every level (0: none), sent with the next FETCH_OP
+std::vector<uns64> no_ckpt_uid;
 
 void get_next_op_buffer_from_pin(uns proc_id);
 void update_op_buffer_if_empty(uns proc_id);
@@ -77,8 +79,9 @@ void invalidate_op_buffer(uns proc_id);
 void get_next_op_buffer_from_pin(uns proc_id) {
   Scarab_To_Pin_Msg msg = {};
   msg.type = FE_FETCH_OP;
-  msg.inst_addr = 0;
-  msg.inst_uid = 0;
+  msg.inst_addr = no_ckpt_uid[proc_id] != 0;  // PIN skips the checkpoint of the op it waits at if it is inst_uid
+  msg.inst_uid = no_ckpt_uid[proc_id];
+  no_ckpt_uid[proc_id] = 0;
 
   server->send(proc_id, (Message<Scarab_To_Pin_Msg>)msg);                       // blocking
 #ifdef SCARAB_IN_PIN
@@ -111,6 +114,7 @@ Addr get_fetch_address(uns proc_id, compressed_op* cop) {
 void pin_exec_driven_init(uns numProcs) {
   server = new Server(PIN_EXEC_DRIVEN_FE_SOCKET, numProcs);
   cached_cop_buffers.resize(numProcs);
+  no_ckpt_uid.resize(numProcs, 0);
   uop_generator_init(numProcs);
 }
 
@@ -150,6 +154,7 @@ void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, Op* op) {
   DEBUG(proc_id, "Fetch Op begin:\n");
   update_op_buffer_if_empty(proc_id);
 
+  no_ckpt_uid[proc_id] = 0;
   Flag eom = uop_generator_extract_op(proc_id, op, &cached_cop_buffers[proc_id].front());
   if (eom) {
     if (!decoupled_fe_is_off_path()) {
@@ -174,12 +179,17 @@ void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, Op* op) {
   DEBUG(proc_id, "Fetch Op end: %llx (%llu)\n", (Addr)op->inst->instruction_addr, op->inst_uid);
 }
 
+void pin_exec_driven_note_cf_prediction(uns proc_id, uns64 inst_uid, Flag right) {
+  no_ckpt_uid[proc_id] = right ? inst_uid : 0;
+}
+
 void pin_exec_driven_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr) {
   DEBUG(proc_id, "Fetch Redirect: %llx (%llu)\n", fetch_addr, inst_uid);
   /* PIN will asynchronously redirect, Scarab does not need to wait for PIN to
    * finish. Processes will synchronize when Scarab sends next command to PIN*/
   Scarab_To_Pin_Msg msg = {};
   msg.type = FE_REDIRECT;
+  no_ckpt_uid[proc_id] = 0;
   msg.inst_addr = convert_to_cmp_addr(0, fetch_addr);  // removing proc_id
   msg.inst_uid = inst_uid;
   uop_generator_recover(proc_id);
@@ -195,6 +205,7 @@ void pin_exec_driven_recover(uns proc_id, uns bp_id, uns64 inst_uid) {
    * finish. Processes will synchronize when Scarab sends next command to PIN*/
   Scarab_To_Pin_Msg msg = {};
   msg.type = FE_RECOVER_AFTER;
+  no_ckpt_uid[proc_id] = 0;
   msg.inst_addr = 0;
   msg.inst_uid = inst_uid;
   uop_generator_recover(proc_id);

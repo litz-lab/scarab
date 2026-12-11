@@ -331,9 +331,11 @@ void main_loop() {
       }
     } else if(cmd.type == FE_FETCH_OP) {
       do_fe_fetch_op(syscall_has_been_sent_to_scarab);
-      // scarab fetches past the op before deciding (a branch inside a fetch target); a right-path exception's
-      // dummy jump already has its context, a WPNM record needs none
-      if (awaiting_cf_decision && checkpoints[checkpoint_index(undecided_cf_uid)].ctxt_kind == CTXT_NONE &&
+      // scarab fetches past the op; it needs a context unless scarab predicted it right at every level (cmd.inst_addr);
+      // a right-path exception's dummy jump already has its context, a WPNM record needs none
+      const bool predicted_right = cmd.inst_addr && cmd.inst_uid == undecided_cf_uid;
+      if (awaiting_cf_decision && !predicted_right &&
+          checkpoints[checkpoint_index(undecided_cf_uid)].ctxt_kind == CTXT_NONE &&
           !checkpoints[checkpoint_index(undecided_cf_uid)].wrongpath_nop_mode) {
         ASSERTM(0, at_capture_site, "Capture for uid %" PRIu64 " away from a capture site, eip %" PRIx64 "\n",
                 undecided_cf_uid, (uint64_t)next_eip);

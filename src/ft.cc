@@ -55,6 +55,12 @@ extern "C" {
 
 uint64_t FT_id_counter = 0;
 
+// no predictor level (L0 if enabled, main) mispredicted the op
+static inline bool op_predicted_right(const Op* op) {
+  return op->pred->bp_pred_main.recovery_point == RECOVER_AT_NONE &&
+         (!bp_l0_enabled() || op->pred->bp_pred_l0.recovery_point == RECOVER_AT_NONE);
+}
+
 static inline const Bp_Pred_Info* ft_active_or_main_bp_pred_info(const Op* op) {
   return op->bp_pred_info ? op->bp_pred_info : &op->pred->bp_pred_main;
 }
@@ -205,9 +211,14 @@ void FT::remove_op_after_exec_recover() {
 }
 
 FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
-                   bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats) {
+                   bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats,
+                   bool predict_while_building) {
   FT_Event event = FT_EVENT_NONE;
   do {
+    // predict the ops fetched so far (none ends the FT) before fetching past them, as predict_ft would after the
+    // build, so the frontend knows whether a branch it passes needs a checkpoint
+    while (predict_while_building && build_predict.event == FT_EVENT_NONE && n_predicted < ops.size())
+      build_predict = predict_op_at(n_predicted++);
     if (!can_fetch_op_fn(proc_id, bp_id)) {
       std::cout << "Warning could not fetch inst from frontend" << std::endl;
       free_ft(this);
@@ -235,6 +246,8 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
       event = predict_op_ft_event(op, BP_PRED_MAIN);
       op_select_bp_pred_info(op, BP_PRED_MAIN);
       bp_btb_post_bp_predict(g_bp_data, op);  // for next BTB access
+      if (op->uop->cf_type && FRONTEND == FE_PIN_EXEC_DRIVEN)
+        pin_exec_driven_note_cf_prediction(proc_id, op->inst_uid, event == FT_EVENT_NONE);
     }
     if (op->inst->fake_inst == 1) {
       ft_info.dynamic_info.contains_fake_nop = TRUE;
@@ -397,94 +410,107 @@ FT_Event FT::predict_op_ft_event(Op* op, Bp_Pred_Level pred_level) {
   return FT_EVENT_NONE;
 }
 
-FT_PredictResult FT::predict_ft() {
-  for (size_t idx = op_pos; idx < ops.size(); idx++) {
-    Op* op = ops[idx];
-    bp_predict_btb(g_bp_data, op);
-    FT_Event event = FT_EVENT_NONE;
-    if (bp_l0_enabled()) {
-      INC_STAT_EVENT(proc_id, DFE_L0_ENABLED_PREDICTIONS, 1);
+FT_PredictResult FT::predict_op_at(size_t idx) {
+  Op* op = ops[idx];
+  bp_predict_btb(g_bp_data, op);
+  FT_Event event = FT_EVENT_NONE;
+  if (bp_l0_enabled()) {
+    INC_STAT_EVENT(proc_id, DFE_L0_ENABLED_PREDICTIONS, 1);
 
-      const FT_Event l0_event = predict_op_ft_event(op, BP_PRED_L0);
-      const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE;
+    const FT_Event l0_event = predict_op_ft_event(op, BP_PRED_L0);
+    const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE;
 
-      const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
-      const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||
-                              op->pred->bp_pred_main.recovery_point == RECOVER_AT_EXEC;
+    const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
+    const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||
+                            op->pred->bp_pred_main.recovery_point == RECOVER_AT_EXEC;
 
-      if (l0_wrong && !main_wrong) {
-        STAT_EVENT(proc_id, DFE_L0_WRONG_MAIN_CORRECT);
-        if (!op->off_path) {
-          if (ended_by_exit()) {
-            op_select_bp_pred_info(op, BP_PRED_MAIN);
-            event = FT_EVENT_NONE;
-          } else {
-            op_select_bp_pred_info(op, BP_PRED_L0);
-
-            const Counter fetch_cycle = op->pred->bp_pred_main.bp_ready_cycle - BP_MAIN_LATENCY;
-            const Flag l0_dir_wrong = op->pred->bp_pred_l0.pred_orig != op->oracle_info.dir;
-            uns recovery_latency = l0_dir_wrong ? BP_MAIN_LATENCY : op->pred->bp_pred_main.target_latency;
-            // The BTB latency is not the correction time when main's own prediction
-            // is: a return takes its target from the return stack, which L0 and main
-            // each pop, so L0 can pop a different address than main; and a branch
-            // whose target is its fall-through is right under main's not-taken guess
-            // while L0's taken guess follows a wrong BTB target. Both showed up only
-            // as a BTB latency no later than L0's (or none), so only those wait for main here;
-            // every other case keeps its BTB latency and its earlier results.
-            if (recovery_latency <= BP_L0_LATENCY || recovery_latency == MAX_UNS) {
-              ASSERT(proc_id, op->uop->cf_type == CF_RET || op->uop->cf_type == CF_ICO ||
-                                  op->pred->bp_pred_l0.pred_orig != op->pred->bp_pred_main.pred_orig);
-              recovery_latency = BP_MAIN_LATENCY;
-            }
-            ASSERT(proc_id, recovery_latency > BP_L0_LATENCY);
-            const Counter recovery_cycle = fetch_cycle + recovery_latency - BP_L0_LATENCY;
-
-            bp_sched_recovery(bp_recovery_info, op, recovery_cycle);
-            event = l0_event;
-          }
+    if (l0_wrong && !main_wrong) {
+      STAT_EVENT(proc_id, DFE_L0_WRONG_MAIN_CORRECT);
+      if (!op->off_path) {
+        if (ended_by_exit()) {
+          op_select_bp_pred_info(op, BP_PRED_MAIN);
+          event = FT_EVENT_NONE;
         } else {
-          event = main_event;
+          op_select_bp_pred_info(op, BP_PRED_L0);
+
+          const Counter fetch_cycle = op->pred->bp_pred_main.bp_ready_cycle - BP_MAIN_LATENCY;
+          const Flag l0_dir_wrong = op->pred->bp_pred_l0.pred_orig != op->oracle_info.dir;
+          uns recovery_latency = l0_dir_wrong ? BP_MAIN_LATENCY : op->pred->bp_pred_main.target_latency;
+          // The BTB latency is not the correction time when main's own prediction
+          // is: a return takes its target from the return stack, which L0 and main
+          // each pop, so L0 can pop a different address than main; and a branch
+          // whose target is its fall-through is right under main's not-taken guess
+          // while L0's taken guess follows a wrong BTB target. Both showed up only
+          // as a BTB latency no later than L0's (or none), so only those wait for main here;
+          // every other case keeps its BTB latency and its earlier results.
+          if (recovery_latency <= BP_L0_LATENCY || recovery_latency == MAX_UNS) {
+            ASSERT(proc_id, op->uop->cf_type == CF_RET || op->uop->cf_type == CF_ICO ||
+                                op->pred->bp_pred_l0.pred_orig != op->pred->bp_pred_main.pred_orig);
+            recovery_latency = BP_MAIN_LATENCY;
+          }
+          ASSERT(proc_id, recovery_latency > BP_L0_LATENCY);
+          const Counter recovery_cycle = fetch_cycle + recovery_latency - BP_L0_LATENCY;
+
+          bp_sched_recovery(bp_recovery_info, op, recovery_cycle);
+          event = l0_event;
         }
-      } else if (l0_wrong && main_wrong) {
-        STAT_EVENT(proc_id, DFE_L0_WRONG_MAIN_WRONG);
-        op_select_bp_pred_info(op, BP_PRED_MAIN);
-        event = main_event;
-      } else if (!l0_wrong && main_wrong) {
-        STAT_EVENT(proc_id, DFE_L0_CORRECT_MAIN_WRONG);
-        op_select_bp_pred_info(op, BP_PRED_MAIN);
-        event = main_event;
       } else {
-        STAT_EVENT(proc_id, DFE_L0_CORRECT_MAIN_CORRECT);
-        op_select_bp_pred_info(op, BP_PRED_MAIN);
         event = main_event;
       }
-    } else {
-      event = predict_op_ft_event(op, BP_PRED_MAIN);
+    } else if (l0_wrong && main_wrong) {
+      STAT_EVENT(proc_id, DFE_L0_WRONG_MAIN_WRONG);
       op_select_bp_pred_info(op, BP_PRED_MAIN);
+      event = main_event;
+    } else if (!l0_wrong && main_wrong) {
+      STAT_EVENT(proc_id, DFE_L0_CORRECT_MAIN_WRONG);
+      op_select_bp_pred_info(op, BP_PRED_MAIN);
+      event = main_event;
+    } else {
+      STAT_EVENT(proc_id, DFE_L0_CORRECT_MAIN_CORRECT);
+      op_select_bp_pred_info(op, BP_PRED_MAIN);
+      event = main_event;
     }
-    bp_btb_post_bp_predict(g_bp_data, op);  // for next BTB access
-    if (op->uop->cf_type) {
-      // Per-CF prediction event: now that main's bp_pred_info is finalized for
-      // op (and main's bp_data has just been spec-updated), fire alt-DFE
-      // _ON_PREDICTION dispatch. Single-op rollback in trigger_alt_with_rewind
-      // works because main's state hasn't advanced past op yet. Off-path
-      // predictions (FT::build with off_path=true) intentionally do not fire
-      // this; alt _ON_PREDICTION semantics only cover main's on-path/recovery
-      // predict_ft pass.
-      if (bp_id == MAIN_BP)
-        decoupled_fe_on_main_prediction(proc_id, op);
-    }
+  } else {
+    event = predict_op_ft_event(op, BP_PRED_MAIN);
+    op_select_bp_pred_info(op, BP_PRED_MAIN);
+  }
+  bp_btb_post_bp_predict(g_bp_data, op);  // for next BTB access
+  if (op->uop->cf_type) {
+    // Per-CF prediction event: now that main's bp_pred_info is finalized for
+    // op (and main's bp_data has just been spec-updated), fire alt-DFE
+    // _ON_PREDICTION dispatch. Single-op rollback in trigger_alt_with_rewind
+    // works because main's state hasn't advanced past op yet. Off-path
+    // predictions (FT::build with off_path=true) intentionally do not fire
+    // this; alt _ON_PREDICTION semantics only cover main's on-path/recovery
+    // predict_ft pass.
+    if (bp_id == MAIN_BP)
+      decoupled_fe_on_main_prediction(proc_id, op);
+  }
 
-    if (event == FT_EVENT_FETCH_BARRIER) {
-      STAT_EVENT(proc_id, op->off_path ? FTQ_SAW_BAR_FETCH_OFFPATH : FTQ_SAW_BAR_FETCH_ONPATH);
-    }
+  if (event == FT_EVENT_FETCH_BARRIER) {
+    STAT_EVENT(proc_id, op->off_path ? FTQ_SAW_BAR_FETCH_OFFPATH : FTQ_SAW_BAR_FETCH_ONPATH);
+  }
 
-    if (event != FT_EVENT_NONE) {
-      uint64_t return_idx = (event == FT_EVENT_MISPREDICT) ? (idx) : 0;
-      Addr pred_addr = op->bp_pred_info->pred_npc;
-      if (!ended_by_exit())
-        return {return_idx, event, op, pred_addr};
-    }
+  if (op->uop->cf_type && FRONTEND == FE_PIN_EXEC_DRIVEN)
+    pin_exec_driven_note_cf_prediction(proc_id, op->inst_uid, event == FT_EVENT_NONE && op_predicted_right(op));
+  if (event != FT_EVENT_NONE) {
+    uint64_t return_idx = (event == FT_EVENT_MISPREDICT) ? (idx) : 0;
+    return {return_idx, event, op, op->bp_pred_info->pred_npc};
+  }
+  return {0, FT_EVENT_NONE, nullptr, 0};
+}
+
+FT_PredictResult FT::predict_ft() {
+  FT_PredictResult result = build_predict;
+  size_t idx = std::max<size_t>(op_pos, n_predicted);
+  build_predict = {};
+  n_predicted = 0;
+  if (result.event != FT_EVENT_NONE && !ended_by_exit())
+    return result;
+  for (; idx < ops.size(); idx++) {
+    result = predict_op_at(idx);
+    if (result.event != FT_EVENT_NONE && !ended_by_exit())
+      return result;
   }
   return {0, FT_EVENT_NONE, nullptr, 0};
 }

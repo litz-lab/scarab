@@ -121,7 +121,7 @@ struct FT {
   // Change return type to FT_BuildResult
   FT_Event build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
                  bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn,
-                 bool collect_stats = true);
+                 bool collect_stats = true, bool predict_while_building = false);
   void remove_op_after_exec_recover();
 
   FT_PredictResult predict_ft();
@@ -160,6 +160,10 @@ struct FT {
   void reinit(uns _proc_id, uns _bp_id);      // reset to the just-constructed state, keeping ops' capacity
   void release_ops();                         // free the ops this FT owns (shared by ~FT and the pool)
   FT_Event predict_op_ft_event(Op* op, Bp_Pred_Level pred_level);
+  FT_PredictResult predict_op_at(size_t idx);
+  // predict_while_building: ops already predicted, and the first non-NONE result among them
+  size_t n_predicted = 0;
+  FT_PredictResult build_predict = {};
   void generate_ft_info();
   // Common helper used by recovery/exec-recovery trimming paths.
   // Only touches unread ops [op_pos, end) from the back (youngest first).
@@ -182,7 +186,7 @@ void free_ft(FT* ft);
    the compiler do it (assign from a default-constructed FT) and only names what is deliberately
    carried over, and this check fails the build if the layout changes so the carried-over list gets
    re-examined. */
-static_assert(sizeof(FT) == 112, "FT layout changed -- re-check what FT::reinit() carries over");
+static_assert(sizeof(FT) == 152, "FT layout changed -- re-check what FT::reinit() carries over");
 
 #endif  // __cplusplus
 

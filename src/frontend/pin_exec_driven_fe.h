@@ -58,6 +58,9 @@ void pin_exec_driven_fetch_op(uns proc_id, uns bp_id, struct Op_struct* op);
 static inline void pin_exec_driven_consume(uns proc_id, uns64 inst_uid) {
 }
 
+/* A control-flow op was predicted; right: no predictor level mispredicted it, so PIN needs no checkpoint there */
+void pin_exec_driven_note_cf_prediction(uns proc_id, uns64 inst_uid, Flag right);
+
 /* Redirect pin_exec_driven (down the wrong path) */
 void pin_exec_driven_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr);
 

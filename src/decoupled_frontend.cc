@@ -615,7 +615,8 @@ void Decoupled_FE::update() {
                                           frontend_fetch_op(pid, bid, op);
                                           return true;
                                         },
-                                        false, conf_off_path, []() { return decoupled_fe_get_next_on_path_op_num(); });
+                                        false, conf_off_path, []() { return decoupled_fe_get_next_on_path_op_num(); },
+                                        true, FRONTEND == FE_PIN_EXEC_DRIVEN && NUM_BPS == 1);
           ASSERT(proc_id, build_event != FT_EVENT_BUILD_FAIL);
           current_ft_to_push->set_prebuilt(true);
         }

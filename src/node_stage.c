@@ -56,6 +56,7 @@
 #include "ft.h"
 #include "icache_stage.h"
 #include "issue_queue.h"
+#include "load_value_pred.h"
 #include "lsq.h"
 #include "map.h"
 #include "map_rename.h"
@@ -551,6 +552,8 @@ void node_retire() {
       STAT_EVENT(op->proc_id, LD_NO_DEPENDENTS + (op->wake_up_head ? 1 : 0));
     }
     STAT_EVENT(op->proc_id, RET_OP_EXEC_COUNT_0 + MIN2(32, op->exec_count));
+    if (op->uop->mem_type == MEM_LD && (LOAD_VALUE_PRED_SCHEME || LOAD_ADDR_PRED_SCHEME))
+      load_pred_retire_stats(op);
 
     op_set_retire_cycle(op, cycle_count);
 

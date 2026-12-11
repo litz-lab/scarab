@@ -397,8 +397,9 @@ static void map_dep_check_lookahead(Op* op) {
    the predicted address -- and, if the predicted address was wrong, schedule the mispredict
    recovery. Skips wake_action so the already-issued load is not re-readied. */
 
-static void addr_pred_on_operands_woken(Op* op) {
+static void addr_pred_on_operands_woken(Op* op, Counter src_ready) {
   ASSERT(op->proc_id, op->load_addr_predicted);
+  op->load_pred_addr_known_cycle = MAX2(op->load_pred_addr_known_cycle, src_ready);
   if (!op_sources_all_woken(op))
     return;
   reg_file_read_src_at_wakeup(op);
@@ -485,7 +486,7 @@ void map_wakeup_signal(Op* op, Dep_Type type, void (*wake_action)(Op*, Op*, uns)
 
     // an addr-predicted load already issued on its predicted address: verify instead of re-readying
     if (dep_op->load_addr_predicted)
-      addr_pred_on_operands_woken(dep_op);
+      addr_pred_on_operands_woken(dep_op, op_get_wake_cycle(op));
     else
       wake_action(op, dep_op, temp->rdy_bit);
   }
@@ -519,7 +520,7 @@ void map_wakeup_list_add(Op* op, void (*wake_action)(Op*, Op*, uns)) {
       src_info->op = &invalid_op;
       op_sources_clear_not_rdy(op, ii);
       if (op->load_addr_predicted)
-        addr_pred_on_operands_woken(op);
+        addr_pred_on_operands_woken(op, 0);
       continue;
     }
     ASSERT(op->proc_id, op->proc_id == src_op->proc_id);
@@ -568,7 +569,7 @@ void map_wakeup_list_add(Op* op, void (*wake_action)(Op*, Op*, uns)) {
     if (src_op->wake_up_signaled[src_info->type]) {
       op_sources_clear_not_rdy(op, ii);
       if (op->load_addr_predicted)
-        addr_pred_on_operands_woken(op);
+        addr_pred_on_operands_woken(op, op_get_wake_cycle(src_op));
       else
         wake_action(src_op, op, ii);
     }

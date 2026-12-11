@@ -224,6 +224,8 @@ struct Op_struct {
   Addr load_pred_addr;          // predicted effective addr (early-AGEN/RFP), verified vs va at exec
   Counter load_pred_ready_cycle;  // cycle a predicted load's result is available to consumers (RFP: +DCACHE_CYCLES)
   Counter load_pred_ready_delay;  // produce->availability latency (0 value pred; DCACHE_CYCLES RFP), applied at rename
+  Counter load_pred_addr_known_cycle;  // early-AGEN: cycle the last address operand was produced (timeliness)
+  Flag load_pred_mispredicted;         // the load's value/address prediction was wrong
   Flag replay;                  // is the op waiting to replay?
   Flag wake_up_signaled[NUM_DEP_TYPES];  // set to true once a wake up has been signaled by the op for the given type
   Flag marked;                           // for algorithms that mark already seen ops

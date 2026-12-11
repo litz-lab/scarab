@@ -104,6 +104,7 @@ static inline Flag reg_is_value_predictable(uns reg_id) {
 void load_pred_mark_recovery(Op* op) {
   ASSERT(op->proc_id, !op->off_path);
   STAT_EVENT(op->proc_id, LOAD_VALUE_PREDICT_LOADS_ON_PATH_MISPREDICTED);
+  op->load_pred_mispredicted = TRUE;
 
   op_select_bp_pred_info(op, BP_PRED_MAIN);
   // addr-pred load recovers at operand wake; value/RFP-pred at exec.
@@ -148,6 +149,27 @@ void load_pred_account_saved_cycles(Op* op) {
   Counter ex = op_get_exec_cycle(op);
   if (ex > vp)
     INC_STAT_EVENT(op->proc_id, LOAD_VALUE_PREDICT_SAVED_CYCLES_ON_PATH, ex - vp);
+}
+
+/*
+ * Retire-time PMUs. Timely = the prediction made the result (value/RFP) or the dcache access
+ * (early-AGEN) available before the unpredicted load would have; saved cycles sum that lead.
+ */
+void load_pred_retire_stats(Op* op) {
+  ASSERT(op->proc_id, op->uop->mem_type == MEM_LD && !op->off_path);
+  STAT_EVENT(op->proc_id, LOAD_PRED_RETIRED_LOADS);
+  if (!op->load_value_predicted && !op->load_addr_predicted)
+    return;
+  STAT_EVENT(op->proc_id, LOAD_PRED_COVERED);
+  if (op->load_pred_mispredicted)
+    return;
+  STAT_EVENT(op->proc_id, LOAD_PRED_CORRECT);
+  Counter pred = op->load_addr_predicted ? op_get_dcache_cycle(op) : op->load_pred_ready_cycle;
+  Counter real = op->load_addr_predicted ? op->load_pred_addr_known_cycle : op_get_done_cycle(op);
+  if (pred < real) {
+    STAT_EVENT(op->proc_id, LOAD_PRED_TIMELY);
+    INC_STAT_EVENT(op->proc_id, LOAD_PRED_SAVED_CYCLES, real - pred);
+  }
 }
 
 /*

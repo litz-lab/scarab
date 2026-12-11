@@ -115,6 +115,7 @@ void recover_load_predictors(void);
  * macro EOM by scanning op->parent_FT and targets bp_sched_recovery at it.
  */
 void predicted_load_schedule_recovery(Op* op, Counter recovery_cycle);
+void load_pred_retire_stats(Op* op);
 
 #ifdef __cplusplus
 }

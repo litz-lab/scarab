@@ -106,7 +106,9 @@ endif
 # an SDE tool in a tree someone thought they had switched back. Name a stamp file
 # after the mode so switching invalidates every object.
 PINPLAY_MODE := $(if $(ENABLE_PINPLAY),pinplay,plain)
-BUILD_MODE_STAMP := $(OBJDIR)build_mode.$(PINPLAY_MODE)
+# The dependency files name the kit's headers, so a different kit, compiler or flags rebuilds from scratch
+PIN_KIT_ID := $(shell echo '$(PIN_ROOT) $(PIN_CXX) $(shell $(PIN_CXX) -dumpversion) $(TOOL_CXXFLAGS)' | md5sum | cut -c1-8)
+BUILD_MODE_STAMP := $(OBJDIR)build_mode.$(PINPLAY_MODE).$(PIN_KIT_ID)
 
 $(BUILD_MODE_STAMP):
 	$(info pin_exec build mode is $(PINPLAY_MODE); rebuilding objects)
@@ -163,9 +165,12 @@ $(OBJDIR)pin_exec$(OBJ_SUFFIX):pin_exec.cpp $(BUILD_MODE_STAMP)
 	$(info invoking compile)
 	$(PIN_CXX) $(TOOL_CXXFLAGS) $(COMP_OBJ)$@ $< -MD -DPIN_COMPILE
 
--include $(OBJDIR)pin_exec.d
 # Header-dependency tracking for the tool sources and the shared pin_lib objects, so that changing
 # a shared header (e.g. ctype_pin_inst.h) rebuilds every dependent object instead of leaving a stale
 # one with a mismatched struct layout (which corrupts the pin<->scarab socket protocol).
+# Only the current kit's: another kit's may name headers that no longer exist.
+ifneq ($(wildcard $(BUILD_MODE_STAMP)),)
+-include $(OBJDIR)pin_exec.d
 -include $(SOURCE_OBJFILES:.o=.d)
 -include $(COMMON_LIB_OBJFILES:.o=.d)
+endif

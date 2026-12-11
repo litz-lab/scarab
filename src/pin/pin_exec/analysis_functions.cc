@@ -68,8 +68,11 @@ static bool ends_trace(const xed_decoded_inst_t* xedd) {
 static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
   addr = ADDR_MASK(addr);
-  if (runnable.count(addr))
+  ms_ctr[11]++;
+  if (runnable.count(addr)) {
+    ms_ctr[12]++;
     return WPNM_NOT_IN_WPNM;
+  }
   Wrongpath_Nop_Mode_Reason reason = WPNM_NOT_IN_WPNM;
   pageTableEntryStruct* entry;
   UINT8 bytes[XED_MAX_INSTRUCTION_BYTES];
@@ -110,13 +113,21 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   }
   if (reason == WPNM_NOT_IN_WPNM)
     runnable.insert(addr);
+  ms_ctr[13] = runnable.size();
   return reason;
 }
 
 // For instrumentation: a static target that is runnable now stays runnable (runnable is never shrunk), so the
 // instruction needs no runtime check for it.
 bool wrongpath_runnable(ADDRINT addr) {
-  return wrongpath_reason(addr) == WPNM_NOT_IN_WPNM;
+  ms_ctr[9]++;
+  ms_ctr[11]--;  // not a runtime call
+  const bool r = wrongpath_reason(addr) == WPNM_NOT_IN_WPNM;
+  if (r)
+    ms_ctr[10]++;
+  else
+    ms_ctr[15]++;
+  return r;
 }
 
 Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr) {
@@ -148,6 +159,7 @@ ADDRINT blocked_cf(ADDRINT target, BOOL target_in_mem, BOOL taken) {
     return 0;
   if (target_in_mem)
     target = read_cf_target(target, sizeof(target));
+  ms_ctr[14]++;
   return wrongpath_reason(target) != WPNM_NOT_IN_WPNM;
 }
 
@@ -443,7 +455,11 @@ void add_right_path_exec_br(const CONTEXT* ctxt) {
 
 DecodedInst* pin_decoder_decoded(const ctype_pin_inst_static* st) {
 #ifdef SCARAB_IN_PIN
-  return in_pin::decoded(st);
+  ms_ctr[7]++;
+  DecodedInst* d = in_pin::decoded(st);
+  if (d)
+    ms_ctr[8]++;
+  return d;
 #else
   return nullptr;  // scarab's decode cache is in its own process
 #endif

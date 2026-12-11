@@ -39,7 +39,8 @@ typedef enum FT_Ended_By_enum {
   FT_TAKEN_BRANCH,
   FT_BAR_FETCH,
   FT_APP_EXIT,
-  FT_REP_LIMIT  // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
+  FT_REP_LIMIT,        // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
+  FT_WP_VNOP_BOUNDARY  // WP_VIRTUAL_NOPS: falls through into, or is, a block of virtual NOPs
 } FT_Ended_By;
 
 typedef struct FT_Info_Static_struct {
@@ -49,6 +50,8 @@ typedef struct FT_Info_Static_struct {
   Addr length;
   // the number of uops in this FT
   int n_uops;
+  // WP_VIRTUAL_NOPS: an empty FT (no ops) the icache consumes as this many NOPs
+  uns n_vnops;
 } FT_Info_Static;
 
 // two fts with the same static info may have different dynamic info

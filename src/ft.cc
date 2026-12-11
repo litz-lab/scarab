@@ -45,6 +45,7 @@ extern "C" {
 #include "thread.h"
 }
 #include "frontend/frontend_intf.h"
+#include "frontend/pt_memtrace/trace_fe.h"
 #include "isa/isa_macros.h"
 
 #include "decoupled_frontend.h"
@@ -113,7 +114,7 @@ FT* alloc_ft(uns proc_id, uns bp_id) {
 
 void free_ft(FT* ft) {
   ASSERT(0, ft);
-  ASSERT(ft->proc_id, ft->bp_id || !ft->ops.empty());
+  ASSERT(ft->proc_id, ft->bp_id || !ft->ops.empty() || ft->ft_info.static_info.n_vnops);
   ft->release_ops();
   ft->pool_next = ft_free_list;
   ft_free_list = ft;
@@ -173,6 +174,7 @@ void FT::add_op(Op* op) {
 
 void FT::trim_unread_tail(const std::function<bool(Op*)>& should_remove) {
   ASSERT(proc_id, op_pos <= ops.size());
+  ft_info.dynamic_info.ended_by = FT_NOT_ENDED;  // a virtual-NOP boundary ended only the flushed path
   while (ops.size() > op_pos) {
     Op* op = ops.back();
     if (!should_remove(op))
@@ -204,10 +206,48 @@ void FT::remove_op_after_exec_recover() {
          get_end_reason() == FT_NOT_ENDED || get_end_reason() == FT_TAKEN_BRANCH || get_end_reason() == FT_REP_LIMIT);
 }
 
+// WP_VIRTUAL_NOPS: virtual NOPs at the next wrong-path PC end this FT, or are an FT of their own; false if real
+// wrong-path code comes next
+__attribute__((noinline, cold)) bool FT::build_vnops(bool conf_off_path) {
+  Addr start, scan;
+  while (ext_trace_wp_vnop_block(proc_id, bp_id, &start, &scan)) {
+    ft_info.dynamic_info.ended_by = FT_WP_VNOP_BOUNDARY;
+    if (!ops.empty()) {
+      generate_ft_info();
+      return true;
+    }
+    // they end at the first byte the BTB holds (replacement state untouched), else at the line end
+    const Addr line_end = (start | (ICACHE_LINE_SIZE - 1)) + 1;
+    Addr end = scan;
+    for (; end < line_end; end++) {
+      Btb_Pred_Info bpi = {};
+      bp_btb_gen_lookup(g_bp_data, convert_to_cmp_addr(proc_id, end), &bpi, FALSE, FALSE);
+      if (bpi.btb_l0_hit || bpi.btb_l1_hit || bpi.btb_main_hit)
+        break;
+    }
+    ext_trace_wp_vnop_end(proc_id, bp_id, end, end < line_end);
+    if (end == start) {  // a hit at the start: real wrong-path code, or an alias to look past
+      ft_info.dynamic_info.ended_by = FT_NOT_ENDED;
+      continue;
+    }
+    const uns len = end - start;
+    ft_info.static_info = {convert_to_cmp_addr(proc_id, start), len, 0, (len + DUMMY_NOP_SIZE - 1) / DUMMY_NOP_SIZE};
+    ft_info.dynamic_info.first_op_off_path = TRUE;
+    ft_info.dynamic_info.first_op_conf_off_path = conf_off_path;
+    ft_info.dynamic_info.first_op_pred_ghist = g_bp_data->global_hist;
+    STAT_EVENT(proc_id, DFE_GEN_WP_VNOP_FT);
+    STAT_EVENT(proc_id, POWER_BTB_READ);
+    return true;
+  }
+  return false;
+}
+
 FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
                    bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats) {
   FT_Event event = FT_EVENT_NONE;
   do {
+    if (off_path && WP_VIRTUAL_NOPS && build_vnops(conf_off_path))
+      return event;
     if (!can_fetch_op_fn(proc_id, bp_id)) {
       std::cout << "Warning could not fetch inst from frontend" << std::endl;
       free_ft(this);
@@ -509,6 +549,8 @@ Addr FT::get_start_addr() const {
 }
 
 bool FT::is_consecutive(const FT& previous_ft) const {
+  if (previous_ft.ops.empty())
+    return previous_ft.ft_info.static_info.start + previous_ft.ft_info.static_info.length == ft_info.static_info.start;
   ASSERT(0, previous_ft.get_last_op());
   Op* last_op = previous_ft.get_last_op();
   if (!last_op)
@@ -541,6 +583,8 @@ bool FT::is_consecutive(const FT& previous_ft) const {
 }
 
 FT_Ended_By FT::get_end_reason() const {
+  if (ft_info.dynamic_info.ended_by == FT_WP_VNOP_BOUNDARY)
+    return FT_WP_VNOP_BOUNDARY;
   if (ops.empty()) {
     return FT_NOT_ENDED;
   }
@@ -627,6 +671,8 @@ Addr ft_last_op_addr(FT* ft) {
 }
 
 bool ft_is_off_path(FT* ft) {
+  if (ft->get_ops().empty())
+    return ft->get_ft_info().static_info.n_vnops;  // only the wrong path has virtual NOPs
   return ft->get_ops().back()->off_path;
 }
 
@@ -687,6 +733,7 @@ void ft_free_op(Op* op) {
         free_op(tail);
       }
       // Regenerate ft_info to reflect the on-path-only ops, then mark all as fetched.
+      ft->ft_info.dynamic_info.ended_by = FT_NOT_ENDED;
       ft->op_pos = 0;
       ft->generate_ft_info();
       ft->op_pos = ft_ops.size();

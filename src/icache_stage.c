@@ -525,8 +525,9 @@ FT_Arbitration_Result ft_arbitration() {
     ic->fetch_addr = ft_info.static_info.start;
     ASSERT_PROC_ID_IN_ADDR(ic->proc_id, ic->fetch_addr);
 
-    // look up uop cache
-    Flag ft_in_uop_cache = uop_cache_lookup_ft_and_fill_lookup_buffer(ft_info, ic->off_path);
+    // look up uop cache; virtual NOPs are only in the icache
+    Flag ft_in_uop_cache =
+        !ft_info.static_info.n_vnops && uop_cache_lookup_ft_and_fill_lookup_buffer(ft_info, ic->off_path);
 
     // look up icache if uop miss (inlcuding when uop cache disabled) or if requested
     if (!ft_in_uop_cache || ALWAYS_LOOKUP_ICACHE) {
@@ -639,6 +640,12 @@ Flag fill_icache_stage_data(int requested, Stage_Data* sd) {
   ASSERT(ic->proc_id, requested && requested <= sd->max_op_count - sd->op_count);
   ASSERT(ic->proc_id, ft_op_buffer_can_fetch_op(ic));
 
+  if (WP_VIRTUAL_NOPS) {  // a buffer holds ops or virtual NOPs, never both
+    uns vnops = ft_op_buffer_take_vnops(ic, requested);
+    ic->vnop_slots += vnops;
+    requested -= vnops;
+    INC_STAT_EVENT(ic->proc_id, WP_VNOPS_FETCHED, vnops);
+  }
   while (requested && ft_op_buffer_can_fetch_op(ic)) {
     sd->ops[sd->op_count] = ft_op_buffer_pop(ic);
     sd->op_count++;
@@ -655,15 +662,15 @@ void icache_serve_ops() {
   ASSERT(ic->proc_id, ic->line);
   ASSERT(ic->proc_id, ic->line_addr);
 
-  int requested = ic->sd.max_op_count - ic->sd.op_count;
+  int requested = ic->sd.max_op_count - ic->sd.op_count - ic->vnop_slots;
   Flag ft_has_ended = fill_icache_stage_data(requested, &ic->sd);
-  ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count || ft_has_ended);
+  ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count || ft_has_ended);
 
   if (ft_has_ended) {
     ASSERT(ic->proc_id, !ft_op_buffer_can_fetch_op(ic));
   } else {
     ASSERT(ic->proc_id, ft_op_buffer_can_fetch_op(ic));
-    ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count);
+    ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count);
   }
 
   // process the fetched ops
@@ -697,7 +704,7 @@ Icache_State icache_serving_actions(Break_Reason* break_fetch) {
   if (!ICACHE_FETCH_ACROSS_FETCH_TARGET && ic->lookups_per_cycle_count == 0 && ft_op_buffer_can_fetch_op(ic)) {
     occupied_lookup_buffer = 1;
   }
-  while (ic->sd.op_count < ic->sd.max_op_count) {
+  while (ic->sd.op_count + ic->vnop_slots < ic->sd.max_op_count) {
     if (ft_op_buffer_can_fetch_op(ic)) {
       icache_serve_ops();
     } else if (ic->fetch_barrier_pending) {
@@ -729,14 +736,14 @@ Icache_State icache_serving_actions(Break_Reason* break_fetch) {
   }
 
   if (ft_op_buffer_can_fetch_op(ic)) {
-    ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count);
+    ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count);
     *break_fetch = BREAK_ICACHE_ISSUE_WIDTH;
     return ICACHE_SERVING;
   } else if (ic->fetch_barrier_pending) {
     *break_fetch = BREAK_ICACHE_STALLED;
     return ICACHE_STALLED;
   } else {
-    ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count);
+    ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count);
     *break_fetch = BREAK_ICACHE_ISSUE_WIDTH;
     return ICACHE_STAGE_RESTEER;
   }
@@ -952,13 +959,15 @@ void update_icache_stage() {
   FT* ft;
   while (list_get_count(&ic->lookups) < (int)ICACHE_LATENCY && (ft = decoupled_fe_ftq_iter_ft(ic->dfe, ic->ftq_iter))) {
     FT_Info ft_info = ft_get_ft_info(ft);
-    Flag uop_hit = UOP_CACHE_ENABLE && uop_cache_lookup_line(ft_info.static_info.start, ft_info, FALSE);
+    Flag uop_hit = UOP_CACHE_ENABLE && !ft_info.static_info.n_vnops &&
+                   uop_cache_lookup_line(ft_info.static_info.start, ft_info, FALSE);
     *(Icache_Lookup*)dl_list_add_tail(&ic->lookups) = (Icache_Lookup){
         ft_info.dynamic_info.FT_id, cycle_count + (uop_hit ? 0 : ICACHE_LATENCY - 1), ft_is_off_path(ft)};
     decoupled_fe_ftq_iter_next_ft(ic->dfe, ic->ftq_iter);
   }
   ic->lookups_per_cycle_count = 0;
   ic->topdown_on_path_fetched = 0;
+  ic->vnop_slots = 0;
   if (UOP_CACHE_ENABLE) {
     uc->lookups_per_cycle_count = 0;
   }

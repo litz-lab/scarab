@@ -556,18 +556,23 @@ void bp_btb_gen_init(Bp_Data* bp_data, Bp_Data* primary_bp) {
 
 void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
   ASSERT(bp_data->proc_id, op->uop->cf_type);
+  ASSERT(bp_data->proc_id, bp_data->proc_id == op->proc_id);
+  op->btb_pred_info->btb_index_addr = op->inst->instruction_addr;
+  bp_btb_gen_lookup(bp_data, op->inst->instruction_addr, op->btb_pred_info, bp_data->bp_id ? FALSE : TRUE, TRUE);
+}
 
-  Btb_Pred_Info* bpi = op->btb_pred_info;
+/**************************************************************************************/
+/* bp_btb_gen_lookup: the L0, L1 and main BTB entries for pc, into bpi; bank stats only if stats */
+
+void bp_btb_gen_lookup(Bp_Data* bp_data, Addr pc, Btb_Pred_Info* bpi, Flag lru, Flag stats) {
   Addr intra_bank_addr;
   Addr line_addr;
   Flag tag_aliasing;
-  Flag lru = bp_data->bp_id ? FALSE : TRUE;
-
-  op->btb_pred_info->btb_index_addr = op->inst->instruction_addr;
 
   if (BTB_L0_PRESENT) {
-    uns bank_id = get_btb_bank_id(BTB_L0_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(op->proc_id, L0, PRED, bank_id);
+    uns bank_id = get_btb_bank_id(BTB_L0_BANKS, pc, &intra_bank_addr);
+    if (stats)
+      STAT_EVENT_BTB_BANK(bp_data->proc_id, L0, PRED, bank_id);
     Addr* e = (Addr*)cache_access_impl(&bp_data->btb_l0[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
     if (e) {
       bpi->btb_l0_hit = TRUE;
@@ -577,8 +582,9 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
   }
 
   if (BTB_L1_PRESENT) {
-    uns bank_id = get_btb_bank_id(BTB_L1_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(op->proc_id, L1, PRED, bank_id);
+    uns bank_id = get_btb_bank_id(BTB_L1_BANKS, pc, &intra_bank_addr);
+    if (stats)
+      STAT_EVENT_BTB_BANK(bp_data->proc_id, L1, PRED, bank_id);
     Addr* e = (Addr*)cache_access_impl(&bp_data->btb_l1[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
     if (e) {
       bpi->btb_l1_hit = TRUE;
@@ -587,8 +593,9 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
     }
   }
 
-  uns bank_id = get_btb_bank_id(BTB_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-  STAT_EVENT_BTB_BANK(op->proc_id, MAIN, PRED, bank_id);
+  uns bank_id = get_btb_bank_id(BTB_BANKS, pc, &intra_bank_addr);
+  if (stats)
+    STAT_EVENT_BTB_BANK(bp_data->proc_id, MAIN, PRED, bank_id);
   Addr* e = (Addr*)cache_access_impl(&bp_data->btb[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
   if (e) {
     bpi->btb_main_hit = TRUE;

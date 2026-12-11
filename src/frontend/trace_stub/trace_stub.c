@@ -38,6 +38,13 @@
 void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_addr, ctype_pin_inst* inst) {
   NO_TRACE();
 }
+Flag ext_trace_wp_vnop_block(uns proc_id, uns bp_id, Addr* start, Addr* scan) {
+  NO_TRACE();
+  return FALSE;
+}
+void ext_trace_wp_vnop_end(uns proc_id, uns bp_id, Addr end, Flag btb_hit) {
+  NO_TRACE();
+}
 Flag buf_map_find(uns proc_id, Addr line_addr) {
   NO_TRACE();
   return FALSE;

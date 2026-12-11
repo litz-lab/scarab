@@ -919,7 +919,7 @@ void FDIP::update() {
 
     uint64_t pc_addr = ft_info.static_info.start;
     Addr line_addr = pc_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
-    ASSERT(proc_id, (ft_last_op_addr(ft) & ~(Addr)(ICACHE_LINE_SIZE - 1)) == line_addr);
+    ASSERT(proc_id, ft_info.static_info.n_vnops || (ft_last_op_addr(ft) & ~(Addr)(ICACHE_LINE_SIZE - 1)) == line_addr);
     if (((pc_addr + ft_info.static_info.length - 1) & ~(Addr)(ICACHE_LINE_SIZE - 1)) != line_addr)
       STAT_EVENT(proc_id, FDIP_FT_CROSSES_LINE);
     DEBUG(proc_id, "[FDIP%u] ft_id: %llu, start: %llx, line_addr: %llx, last_line_addr: %llx, off-path: %d\n", bp_id,
@@ -952,6 +952,8 @@ void FDIP::update() {
         STAT_EVENT(proc_id, FDIP_DECIDE_PREF_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + cur_off_path);
 
       Flag hit = FALSE;
+      if (queued && ft_info.static_info.n_vnops)
+        STAT_EVENT(proc_id, WP_VNOP_FDIP_PREF_QUEUED);
       if (queued) {
         if (!bp_id)
           log_stats_path_conf_emitted();
@@ -987,7 +989,7 @@ void FDIP::update() {
       }
       last_line_addr = line_addr;
     }
-    ops_per_cycle += ft_info.static_info.n_uops;
+    ops_per_cycle += ft_info.static_info.n_uops + ft_info.static_info.n_vnops;
     ftq_entry_per_cycle++;
   }
   if (!ft) {

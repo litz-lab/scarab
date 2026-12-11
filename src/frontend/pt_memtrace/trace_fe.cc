@@ -44,6 +44,13 @@ static bool off_path_mode[MAX_NUM_PROCS][MAX_NUM_BPS] = {};
 static uint64_t off_path_addr[MAX_NUM_PROCS][MAX_NUM_BPS] = {};
 // inst_uid of the on-path op the wrong path diverged at: its code is all the core has fetched
 static uint64_t off_path_uid[MAX_NUM_PROCS][MAX_NUM_BPS] = {};
+// WP_VIRTUAL_NOPS: in WP-NOP mode the wrong path at off_path_addr is virtual NOPs, and the DFE looks the BTB up from
+// scan
+struct VnopMode {
+  bool on;
+  uint64_t scan;
+};
+static VnopMode vnop_mode[MAX_NUM_PROCS][MAX_NUM_BPS] = {};
 
 /* Per-core circular buffer state */
 struct TraceBufState {
@@ -128,6 +135,38 @@ void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_a
   DEBUG(proc_id, "Generate off-path inst:%lx inst_size:%i ", pc, d->inst.size);
 }
 
+// The next wrong-path instruction, or with WP_VIRTUAL_NOPS WP-NOP mode at code the core never fetched.
+static void off_path_next(uns proc_id, uns bp_id) {
+  const uint64_t pc = off_path_addr[proc_id][bp_id];
+  const uint64_t uid = off_path_uid[proc_id][bp_id];
+  if (WP_VIRTUAL_NOPS) {
+    vnop_mode[proc_id][bp_id] = {!decode_cache_find_fetched(proc_id, next_offpath_pi[proc_id][bp_id].decoded, pc, uid),
+                                 pc};
+    if (vnop_mode[proc_id][bp_id].on)
+      return;
+  }
+  off_path_generate_inst(proc_id, uid, &off_path_addr[proc_id][bp_id], &next_offpath_pi[proc_id][bp_id]);
+}
+
+Flag ext_trace_wp_vnop_block(uns proc_id, uns bp_id, Addr* start, Addr* scan) {
+  if (!off_path_mode[proc_id][bp_id] || !vnop_mode[proc_id][bp_id].on)
+    return FALSE;
+  *start = off_path_addr[proc_id][bp_id];
+  *scan = vnop_mode[proc_id][bp_id].scan;
+  return TRUE;
+}
+
+void ext_trace_wp_vnop_end(uns proc_id, uns bp_id, Addr end, Flag btb_hit) {
+  ASSERT(proc_id, vnop_mode[proc_id][bp_id].on);
+  off_path_addr[proc_id][bp_id] = end;
+  if (!btb_hit) {
+    vnop_mode[proc_id][bp_id].scan = end;
+    return;
+  }
+  off_path_next(proc_id, bp_id);
+  vnop_mode[proc_id][bp_id].scan = end + 1;  // still on: a BTB tag alias, so look past it
+}
+
 void trace_buf_init() {
   if (!TRACE_BUF_SIZE)
     return;
@@ -197,7 +236,6 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
   // ext_trace_redirect should be called before fetching from the secondary fetch
   bool off_path_mode_ = off_path_mode[proc_id][bp_id];
   ctype_pin_inst *next_offpath_pi_ = &next_offpath_pi[proc_id][bp_id];
-  uint64_t *off_path_addr_ = &off_path_addr[proc_id][bp_id];
   if (uop_generator_get_bom(proc_id)) {
     if (!off_path_mode_) {
       const uint64_t pc = next_onpath_pi[proc_id].st.instruction_addr;  // the trace PC, before decode converts it
@@ -229,7 +267,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
         op->exit = TRUE;
       }
     } else {
-      off_path_generate_inst(proc_id, off_path_uid[proc_id][bp_id], off_path_addr_, next_offpath_pi_);
+      off_path_next(proc_id, bp_id);
     }
   }
   DEBUG(proc_id, "Fetch op is_on_path:%i on_path:%lx off_path:%lx\n", off_path_mode_,
@@ -260,8 +298,7 @@ void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr)
     ASSERT(proc_id, uop_generator_get_eom(proc_id));
   off_path_mode[proc_id][bp_id] = true;
   off_path_addr[proc_id][bp_id] = fetch_addr;
-  off_path_generate_inst(proc_id, off_path_uid[proc_id][bp_id], &off_path_addr[proc_id][bp_id],
-                         &next_offpath_pi[proc_id][bp_id]);
+  off_path_next(proc_id, bp_id);
   DEBUG(proc_id, "Redirect on-path:%lx off-path:%lx", next_onpath_pi[proc_id].st.instruction_addr,
         next_offpath_pi[proc_id][bp_id].st.instruction_addr);
 }
@@ -280,6 +317,7 @@ void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid) {
   } else
     ASSERT(proc_id, off_path_mode[proc_id][bp_id]);
   off_path_mode[proc_id][bp_id] = false;
+  vnop_mode[proc_id][bp_id].on = false;
   DEBUG(proc_id, "Recover CF:%lx ", next_onpath_pi[proc_id].st.instruction_addr);
 }
 

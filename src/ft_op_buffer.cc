@@ -18,6 +18,7 @@
 typedef struct FT_Op_Buffer_Cpp_struct {
   std::vector<Op*> ops;
   size_t head = 0;
+  uns vnops = 0;  // virtual NOPs of an empty FT (WP_VIRTUAL_NOPS) left to fetch
 } FT_Op_Buffer_Cpp;
 
 void ft_op_buffer_init(Icache_Stage* ic) {
@@ -32,6 +33,7 @@ void ft_op_buffer_reset(Icache_Stage* ic) {
   FT_Op_Buffer_Cpp* buf = (FT_Op_Buffer_Cpp*)ic->ft_op_buffer;
   buf->ops.clear();
   buf->head = 0;
+  buf->vnops = 0;
 }
 
 void ft_op_buffer_fill_from_ft(Icache_Stage* ic, FT* ft) {
@@ -43,15 +45,18 @@ void ft_op_buffer_fill_from_ft(Icache_Stage* ic, FT* ft) {
 
   buf->ops.clear();
   buf->head = 0;
+  buf->vnops = ft_get_ft_info(ft).static_info.n_vnops;
   while (ft_can_fetch_op(ft)) {
     buf->ops.emplace_back(ft_fetch_op(ft));
   }
+  if (buf->vnops)
+    free_ft(ft);  // no op frees an FT without ops
 }
 
 Flag ft_op_buffer_can_fetch_op(Icache_Stage* ic) {
   ASSERT(0, ic && ic->ft_op_buffer);
   FT_Op_Buffer_Cpp* buf = (FT_Op_Buffer_Cpp*)ic->ft_op_buffer;
-  return buf->head < buf->ops.size();
+  return buf->head < buf->ops.size() || buf->vnops;
 }
 
 uns ft_op_buffer_count(Icache_Stage* ic) {
@@ -76,10 +81,18 @@ Op* ft_op_buffer_pop(Icache_Stage* ic) {
   return buf->ops[buf->head++];
 }
 
+uns ft_op_buffer_take_vnops(Icache_Stage* ic, uns max) {
+  FT_Op_Buffer_Cpp* buf = (FT_Op_Buffer_Cpp*)ic->ft_op_buffer;
+  uns n = MIN2(max, buf->vnops);
+  buf->vnops -= n;
+  return n;
+}
+
 void recover_ft_op_buffer(Icache_Stage* ic) {
   ASSERT(0, ic && ic->ft_op_buffer);
   Flag flushed = FALSE;
   FT_Op_Buffer_Cpp* buf = (FT_Op_Buffer_Cpp*)ic->ft_op_buffer;
+  buf->vnops = 0;  // wrong path, so younger than the (on-path) recovery op
   std::vector<Op*> survivors;
   survivors.reserve(ft_op_buffer_count(ic));
   for (size_t ii = buf->head; ii < buf->ops.size(); ii++) {

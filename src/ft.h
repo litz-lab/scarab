@@ -162,6 +162,7 @@ struct FT {
   void release_ops();                         // free the ops this FT owns (shared by ~FT and the pool)
   FT_Event predict_op_ft_event(Op* op, Bp_Pred_Level pred_level);
   void generate_ft_info();
+  bool build_vnops(bool conf_off_path);
   // Common helper used by recovery/exec-recovery trimming paths.
   // Only touches unread ops [op_pos, end) from the back (youngest first).
   void trim_unread_tail(const std::function<bool(Op*)>& should_remove);

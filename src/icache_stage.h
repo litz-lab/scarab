@@ -100,6 +100,7 @@ typedef struct Icache_Stage_struct {
   uns ftq_iter;      /* first op of the next FT to start its lookup */
   uns8 lookups_per_cycle_count;
   uns8 topdown_on_path_fetched; /* on-path ops served this cycle, for top-down slot attribution */
+  uns vnop_slots;               /* issue slots virtual NOPs (WP_VIRTUAL_NOPS) took this cycle */
 
   Icache_State state;           /* state that the ICACHE is in */
   Icache_State next_state;      /* state that the ICACHE is going to be in next cycle */

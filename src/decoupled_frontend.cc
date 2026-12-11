@@ -66,6 +66,8 @@ void alloc_mem_decoupled_fe(uns numCores, uns numBPs) {
 
 void init_decoupled_fe(uns proc_id, uns bp_id, Bp_Data* bp_data) {
   ASSERT(0, NUM_BPS <= 5);  // Currently support five BPs at maximum
+  // only memtrace makes virtual NOPs; alt BPs resume after the last op, and confidence (Conf::update) reads an FT's ops
+  ASSERT(0, !WP_VIRTUAL_NOPS || (FRONTEND == FE_MEMTRACE && NUM_BPS == 1 && !CONFIDENCE_ENABLE));
   switch (bp_id) {
     case MAIN_BP:
       per_core_dfe[proc_id][bp_id]->init(proc_id, bp_id, bp_data,
@@ -289,8 +291,9 @@ Op* Decoupled_FE::get_last_fetch_op() {
   // Get the address to continue before flushing the primary FTQ
   if (current_ft_to_push->ops.size())
     return current_ft_to_push->ops.back();
-  else if (!ftq.empty())
-    return ftq.back()->ops.back();
+  for (auto it = ftq.rbegin(); it != ftq.rend(); ++it)  // FTs of virtual NOPs have no ops
+    if (!(*it)->ops.empty())
+      return (*it)->ops.back();
   return nullptr;
 }
 
@@ -401,7 +404,7 @@ void Decoupled_FE::dfe_recover_op() {
         flat += ftq.at(ft_idx)->ops.size();
       }
       it->flattened_op_pos = flat;
-    } else if (it->op_pos >= ftq.at(it->ft_pos)->ops.size()) {
+    } else if (!ftq.at(it->ft_pos)->ops.empty() && it->op_pos >= ftq.at(it->ft_pos)->ops.size()) {
       // op_pos is out of range: the FT at ft_pos had its off-path tail trimmed
       // during recovery. Advance iterator to start of next FT.
       DEBUG(proc_id, "[DFE%u] FTQ iter op_pos clamp: iter:%zu ft_pos:%llu op_pos:%llu->0 ft+1 (tail trimmed)\n", bp_id,
@@ -697,7 +700,7 @@ FT* Decoupled_FE::pop_ft() {
       it->flattened_op_pos -= ft_num_ops;
       it->ft_pos--;
     } else {
-      ASSERT(proc_id, it->flattened_op_pos < ft_num_ops);
+      ASSERT(proc_id, it->flattened_op_pos < ft_num_ops || !ft_num_ops);
       DEBUG(proc_id, "[DFE%u] FTQ iter reset: iter ft_pos:%llu op_pos:%llu->0 (popped front FT)\n", bp_id,
             (unsigned long long)it->ft_pos, (unsigned long long)it->op_pos);
       it->flattened_op_pos = 0;
@@ -1012,10 +1015,12 @@ Off_Path_Reason Decoupled_FE::eval_off_path_reason(Op* op) {
 }
 
 void Decoupled_FE::check_consecutivity_and_push_to_ftq() {
-  ASSERT(proc_id, current_ft_to_push->has_unread_ops());
-  Op* first_op = current_ft_to_push->ops[current_ft_to_push->op_pos];
-  current_ft_to_push->ft_info.dynamic_info.first_op_conf_off_path = first_op->conf_off_path;
-  current_ft_to_push->ft_info.dynamic_info.first_op_pred_ghist = first_op->pred_global_hist[first_op->bp_pred_level];
+  if (current_ft_to_push->has_unread_ops()) {
+    Op* first_op = current_ft_to_push->ops[current_ft_to_push->op_pos];
+    current_ft_to_push->ft_info.dynamic_info.first_op_conf_off_path = first_op->conf_off_path;
+    current_ft_to_push->ft_info.dynamic_info.first_op_pred_ghist = first_op->pred_global_hist[first_op->bp_pred_level];
+  } else
+    ASSERT(proc_id, current_ft_to_push->ft_info.static_info.n_vnops);  // set when built
   if (ftq.size())
     ASSERT(proc_id, current_ft_to_push->is_consecutive(*ftq.back()));
   if (CONFIDENCE_ENABLE && bp_id == MAIN_BP)

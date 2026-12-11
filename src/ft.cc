@@ -596,6 +596,13 @@ void FT::generate_ft_info() {
     ft_info.dynamic_info.contains_rep_repeat |= op_rep_repeats(ops[i - 1], ops[i]);
   ASSERT(proc_id, ft_info.static_info.start && ft_info.static_info.length && ft_info.static_info.n_uops);
   STAT_EVENT(proc_id, POWER_BTB_READ);
+  // the frontend does not know where the branches are, so every FT reads all BTB banks
+  for (uns ii = 0; BTB_L0_PRESENT && ii < BTB_L0_BANKS; ii++)
+    STAT_EVENT(proc_id, BTB_L0_PRED_BANK_0 + ii);
+  for (uns ii = 0; BTB_L1_PRESENT && ii < BTB_L1_BANKS; ii++)
+    STAT_EVENT(proc_id, BTB_L1_PRED_BANK_0 + ii);
+  for (uns ii = 0; ii < BTB_BANKS; ii++)
+    STAT_EVENT(proc_id, BTB_MAIN_PRED_BANK_0 + ii);
 }
 
 void FT::clear_recovery_info() {

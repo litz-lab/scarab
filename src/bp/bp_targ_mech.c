@@ -567,7 +567,6 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
 
   if (BTB_L0_PRESENT) {
     uns bank_id = get_btb_bank_id(BTB_L0_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(op->proc_id, L0, PRED, bank_id);
     Addr* e = (Addr*)cache_access_impl(&bp_data->btb_l0[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
     if (e) {
       bpi->btb_l0_hit = TRUE;
@@ -578,7 +577,6 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
 
   if (BTB_L1_PRESENT) {
     uns bank_id = get_btb_bank_id(BTB_L1_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(op->proc_id, L1, PRED, bank_id);
     Addr* e = (Addr*)cache_access_impl(&bp_data->btb_l1[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
     if (e) {
       bpi->btb_l1_hit = TRUE;
@@ -588,7 +586,6 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
   }
 
   uns bank_id = get_btb_bank_id(BTB_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-  STAT_EVENT_BTB_BANK(op->proc_id, MAIN, PRED, bank_id);
   Addr* e = (Addr*)cache_access_impl(&bp_data->btb[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
   if (e) {
     bpi->btb_main_hit = TRUE;
@@ -736,7 +733,6 @@ void bp_btb_block_pred(Bp_Data* bp_data, Op* op) {
   // Prepare for next BTB lookup
   bp_data->prev_cf_btb_index_addr = btb_index_addr;
 
-  STAT_EVENT_BTB_BANK(op->proc_id, MAIN, PRED, 0);
   Addr btb_line_addr;
   Flag tag_aliasing;
   Blk_Btb_BrSlot* br_slots =

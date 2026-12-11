@@ -57,6 +57,7 @@ allocates them once and then hands out pointers every time 'alloc_op' is called.
 #include "model.h"
 #include "op_info.h"
 #include "sim.h"
+#include "statistics.h"
 
 /**************************************************************************************/
 /* Macros */
@@ -89,14 +90,22 @@ void op_pred_attach(Op* op) {
     ASSERTM(op->proc_id, !memcmp(&op_pred_zero, &all_zero, sizeof(all_zero)),
             "op_pred_zero was written through: an op without prediction state stored into it\n");
 #endif
+    {
+      static const Op_Pred_State ms_zero;
+      if (memcmp(&op_pred_zero, &ms_zero, sizeof(ms_zero)))
+        STAT_EVENT(op->proc_id, MS_PRED_ZERO_WRITTEN);
+    }
+    STAT_EVENT(op->proc_id, MS_PRED_ZERO);
     op->pred = &op_pred_zero;
     return;
   }
+  STAT_EVENT(op->proc_id, MS_PRED_POOLED);
   Op_Pred_State* st = op_pred_free_list;
   if (st) {
     op_pred_free_list = st->free_list_next;
     memset(st, 0, sizeof(*st));
   } else {
+    STAT_EVENT(op->proc_id, MS_PRED_CALLOC);
     st = (Op_Pred_State*)calloc(1, sizeof(*st));
   }
   op->pred = st;

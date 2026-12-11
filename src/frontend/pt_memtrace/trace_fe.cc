@@ -22,6 +22,8 @@
 #include "sim.h"
 #include "statistics.h"
 
+extern int ms_succ_kind;
+
 /**************************************************************************************/
 /* Macros */
 
@@ -102,7 +104,19 @@ void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_a
   static const ctype_pin_inst_static nop_st =
       create_dummy_nop(0, WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED, DUMMY_NOP_SIZE).st;
   const uint64_t pc = *off_path_addr;
+  STAT_EVENT(proc_id, MS_OFFGEN_ENTRY);
+  {
+    static const ctype_pin_inst zero = {};
+    if (memcmp(inst->srcs, zero.srcs, sizeof(zero.srcs)) || memcmp(inst->dests, zero.dests, sizeof(zero.dests)) ||
+        memcmp(inst->ld_data, zero.ld_data, sizeof(zero.ld_data)))
+      STAT_EVENT(proc_id, MS_OFFGEN_NONZERO);
+  }
+  if (ms_succ_kind != 2)
+    ms_succ_kind = 1;
   DecodedInst* d = decode_cache_find_fetched(proc_id, inst->decoded, pc, inst_uid);  // inst: the previous one
+  ms_succ_kind = 1;
+  if (!d)
+    STAT_EVENT(proc_id, MS_OFFGEN_NOP);
   inst->st = d ? d->inst : nop_st;
   inst->st.instruction_addr = pc;
   inst->inst_uid = 0;
@@ -203,10 +217,13 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
       const uint64_t pc = next_onpath_pi[proc_id].st.instruction_addr;  // the trace PC, before decode converts it
       DecodedInst* decoded = next_onpath_pi[proc_id].decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
-      if (decoded)
+      if (decoded) {
+        STAT_EVENT(proc_id, MS_NOTEFETCH_PTR);
         decode_cache_note_fetch_entry(decoded, op->inst_uid);
-      else
+      } else {
+        STAT_EVENT(proc_id, MS_NOTEFETCH_FIND);
         decode_cache_note_fetch(proc_id, pc, op->inst_uid);
+      }
     } else {
       uop_generator_get_uop(proc_id, op, next_offpath_pi_);
     }
@@ -260,6 +277,7 @@ void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr)
     ASSERT(proc_id, uop_generator_get_eom(proc_id));
   off_path_mode[proc_id][bp_id] = true;
   off_path_addr[proc_id][bp_id] = fetch_addr;
+  ms_succ_kind = 2;
   off_path_generate_inst(proc_id, off_path_uid[proc_id][bp_id], &off_path_addr[proc_id][bp_id],
                          &next_offpath_pi[proc_id][bp_id]);
   DEBUG(proc_id, "Redirect on-path:%lx off-path:%lx", next_onpath_pi[proc_id].st.instruction_addr,

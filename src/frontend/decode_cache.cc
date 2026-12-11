@@ -61,20 +61,36 @@ struct PcEntry {
 static std::unordered_map<uint64_t, PcEntry> pcs[MAX_NUM_PROCS];
 
 // pc's entry, from prev's successor links if pc followed prev before; links pc after prev otherwise
+int ms_succ_kind = 0;  // 0 on path, 1 off path, 2 redirect
 static PcEntry* pc_entry_after(uns proc_id, DecodedInst* prev, uint64_t pc) {
+  const int base = MS_SUCC_ON_HIT + 5 * ms_succ_kind;
   if (prev)
     for (const auto& s : prev->succ)
-      if (s.entry && s.pc == pc)
+      if (s.entry && s.pc == pc) {
+        STAT_EVENT(proc_id, base);
+        auto chk = pcs[proc_id].find(pc);
+        if (chk == pcs[proc_id].end() || &chk->second != s.entry)
+          STAT_EVENT(proc_id, MS_SUCC_WRONG_ENTRY);
         return s.entry;
+      }
   auto it = pcs[proc_id].find(pc);
-  if (it == pcs[proc_id].end())
+  if (it == pcs[proc_id].end()) {
+    STAT_EVENT(proc_id, base + 3);
     return nullptr;
-  if (prev)
-    prev->succ[pc == prev->trace_pc + prev->inst.size ? 0 : 1] = {pc, &it->second};
+  }
+  if (prev) {
+    STAT_EVENT(proc_id, base + 2);
+    auto& slot = prev->succ[pc == prev->trace_pc + prev->inst.size ? 0 : 1];
+    if (slot.entry && slot.pc != pc)
+      STAT_EVENT(proc_id, base + 4);
+    slot = {pc, &it->second};
+  } else
+    STAT_EVENT(proc_id, base + 1);
   return &it->second;
 }
 
 DecodedInst* decode_cache_find_after(uns proc_id, DecodedInst* prev, uint64_t pc) {
+  ms_succ_kind = 0;
   const PcEntry* e = pc_entry_after(proc_id, prev, pc);
   return e ? e->current : nullptr;
 }

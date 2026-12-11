@@ -35,6 +35,7 @@
 #include "frontend/decode_cache.h"
 #include "pin/pin_lib/gather_scatter_addresses.h"
 #include "pin/pin_lib/x86_decoder.h"
+#include "statistics.h"
 
 #include "compressed_file_reader.h"
 #include "directory_iterator.h"
@@ -1008,8 +1009,13 @@ void TraceReaderMemtrace::drIsaKeyBytes(instr_t* drinst, uint64_t* lsb, uint64_t
 // The PC's current decode-cache entry for the prior instruction: from the entry it holds, unless it is a
 // reader patch (or none yet).
 const DecodedInst* TraceReaderMemtrace::priorDecoded(const InstInfo* _prior) {
-  if (!_prior->static_info || _prior->static_info->is_trace_patch)
+  if (!_prior->static_info || _prior->static_info->is_trace_patch) {
+    STAT_EVENT(proc_id_, MS_PRIOR_FIND);
     return decode_cache_find(proc_id_, _prior->pc);
+  }
+  STAT_EVENT(proc_id_, MS_PRIOR_PTR);
+  if (decode_cache_current(_prior->decoded) != decode_cache_find(proc_id_, _prior->pc))
+    STAT_EVENT(proc_id_, MS_PRIOR_MISMATCH);
   return decode_cache_current(_prior->decoded);
 }
 

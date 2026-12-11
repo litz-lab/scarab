@@ -49,6 +49,7 @@
 
 #include "ctype_pin_inst.h"
 #include "math.h"
+#include <string.h>
 #include "statistics.h"
 
 /**************************************************************************************/
@@ -70,6 +71,7 @@ char dbg_print_buf[1024];
 /* The macro being cracked, per core: the caller's inst, which it keeps unchanged until the macro's last uop
    is fetched or uop_generator_recover drops the macro. */
 static const ctype_pin_inst* cur_inst[MAX_NUM_PROCS];
+static ctype_pin_inst ms_cur_copy[MAX_NUM_PROCS];
 static const ctype_pin_inst_static* cur_st[MAX_NUM_PROCS];  // becomes op->inst
 static const Uop_Variant* cur_uops[MAX_NUM_PROCS];
 Flag* bom;
@@ -262,11 +264,14 @@ static char* ctype_pin_inst_ld_and_st_addrs(uns proc_id, ctype_pin_inst* inst) {
 
 void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   uns ii;
+  const Flag ms_was_bom = bom[proc_id];
 
   if (bom[proc_id]) {
     ASSERT(proc_id, inst != NULL);
     decode_inst(proc_id, inst);
     cur_inst[proc_id] = inst;
+    ms_cur_copy[proc_id] = *inst;
+    STAT_EVENT(proc_id, MS_CURINST_INSTS);
     num_uops[proc_id] = cur_uops[proc_id]->num_uop;
     num_sending_uop[proc_id] = 0;
     fetched_instruction[proc_id] = inst->fetched_instruction;
@@ -285,6 +290,8 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   }
 
   const ctype_pin_inst* pi = cur_inst[proc_id];
+  if (!ms_was_bom && memcmp(pi, &ms_cur_copy[proc_id], sizeof(ctype_pin_inst)))
+    STAT_EVENT(proc_id, MS_CURINST_CHANGED);
   const uns uop_idx = num_sending_uop[proc_id]++;
   Static_Op_Info* so = cur_uops[proc_id]->uops[uop_idx];
   eom[proc_id] = (uop_idx == num_uops[proc_id] - 1);
@@ -333,6 +340,24 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
 
   /* execute op: a register value comes from the matching architectural operand; a load's
      destination gets the loaded data instead (captured at IPOINT_BEFORE) */
+  for (ii = 0; ii < so->num_src_regs; ii++)
+    if (!reg_is_gpr(so->srcs[ii].id))
+      for (uns j = 0; j < pi->st.num_src_regs; j++)
+        if (pi->st.src_regs[j] == so->srcs[ii].id) {
+          STAT_EVENT(proc_id, MS_SRC_NONGPR);
+          if (pi->srcs[j].val)
+            STAT_EVENT(proc_id, MS_SRC_NONGPR_NONZERO);
+          break;
+        }
+  for (ii = 0; ii < so->num_dest_regs && so->mem_type != MEM_LD; ii++)
+    if (!reg_is_gpr(so->dests[ii].id))
+      for (uns j = 0; j < pi->st.num_dst_regs; j++)
+        if (pi->st.dst_regs[j] == so->dests[ii].id) {
+          STAT_EVENT(proc_id, MS_DST_NONGPR);
+          if (pi->dests[j].val)
+            STAT_EVENT(proc_id, MS_DST_NONGPR_NONZERO);
+          break;
+        }
   uns k = 0;
   for (ii = 0; ii < so->num_src_regs; ii++) {
     if (!reg_is_gpr(so->srcs[ii].id))
@@ -765,7 +790,16 @@ void decode_inst(uns8 proc_id, ctype_pin_inst* pi) {
   // instructions here. Trace patches replace the instruction at their PC, so they never use it.
   DecodedInst* decoded = NULL;
   if (!pi->st.fake_inst && !pi->st.is_trace_patch)
+  {
+    if (pi->decoded) {
+      STAT_EVENT(proc_id, MS_DECODE_PTR);
+      if (pi->decoded != decode_cache_find_encoding(proc_id, pi->st.instruction_addr, pi->st.inst_binary_lsb,
+                                                    pi->st.inst_binary_msb, pi->st.size))
+        STAT_EVENT(proc_id, MS_DECODE_PTR_MISMATCH);
+    } else
+      STAT_EVENT(proc_id, MS_DECODE_STATIC);
     decoded = pi->decoded ? pi->decoded : decode_cache_static(proc_id, &pi->st);
+  }
 
   if (pi->st.is_string) {
     pi->st.branch_target = pi->st.instruction_addr;

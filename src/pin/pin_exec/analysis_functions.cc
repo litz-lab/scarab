@@ -19,6 +19,7 @@
  * SOFTWARE.
  */
 
+#include <cstring>
 #include "analysis_functions.h"
 
 #include <map>
@@ -441,12 +442,25 @@ void add_right_path_exec_br(const CONTEXT* ctxt) {
 // Inserted only for INS_IsValidForIpointAfter instructions; the op still waits for the next
 // instruction to supply instruction_next_addr, and a faulting op (whose AFTER never runs) simply
 // keeps its BEFORE snapshot, which the exception path already handles.
+extern uint64_t ms822[8];
 void after_ins_restage_op(ADDRINT iaddr) {
   if (fast_forward_count)
     return;
-  if (op_mailbox_full && op_mailbox.st.instruction_addr == iaddr)
+  ms822[0]++;
+  if (op_mailbox_full && op_mailbox.st.instruction_addr == iaddr) {
+    ms822[1]++;
+    compressed_op tmp = *pin_decoder_get_latest_inst();
+    if (op_mailbox.st.fake_inst)
+      ms822[2]++;
+    if (memcmp(&tmp.st, &op_mailbox.st, sizeof(tmp.st)))
+      ms822[3]++;
+    memcpy(tmp.dests, op_mailbox.dests, sizeof(tmp.dests));
+    if (memcmp(&tmp, &op_mailbox, sizeof(tmp)))
+      ms822[4]++;
     op_mailbox = *pin_decoder_get_latest_inst();
+  }
 }
+uint64_t ms822[8];
 
 void before_ins_no_mem(const CONTEXT* ctxt) {
   if(!fast_forward_count) {

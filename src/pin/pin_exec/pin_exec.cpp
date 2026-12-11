@@ -733,6 +733,11 @@ void Fini(INT32 code, void* v) {
   *out << "WRONGPATH_BLOCKS unmapped " << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNMAPPED] << " undecodable "
        << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNDECODABLE] << " unsupported "
        << wrongpath_blocks[WPNM_REASON_WRONG_PATH_UNSUPPORTED] << " resteered accesses " << wrongpath_resteers << endl;
+  {
+    extern uint64_t ms822[8];
+    *out << "MS822 calls " << ms822[0] << " fires " << ms822[1] << " fake " << ms822[2] << " st_diff " << ms822[3]
+         << " nondests_diff " << ms822[4] << endl;
+  }
   *out << "End of program reached, disconnect from Scarab.\n" << endl;
   scarab->disconnect();
   *out << "Pintool Fini Reached.\n" << endl;

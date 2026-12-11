@@ -373,16 +373,37 @@ void insert_processing_for_nonsyscall_instructions(const INS& ins) {
   insert_branch_context_saves(ins);
 }
 
+REG wrongpath_ea_regs[3];
+
+// The memory operands a wrong-path access is resteered through (wrongpath_mem_ea): their count, indices in ops
+UINT32 resteer_operands(const INS& ins, UINT32 ops[3]) {
+  // PIN aborts rewriting a nested ENTER or a PUSH/POP of memory
+  const OPCODE op = INS_Opcode(ins);
+  if (INS_HasScatteredMemoryAccess(ins) || op == XED_ICLASS_ENTER ||
+      ((op == XED_ICLASS_PUSH || op == XED_ICLASS_POP) && INS_MemoryOperandCount(ins) > 1))
+    return 0;
+  UINT32 n = 0;
+  for (UINT32 i = 0; i < INS_MemoryOperandCount(ins); i++) {
+    const USIZE size = INS_MemoryOperandSize(ins, i);
+    if ((!INS_MemoryOperandIsRead(ins, i) && !INS_MemoryOperandIsWritten(ins, i)) || size > 4096)
+      continue;
+    ASSERTM(0, n < 3, "More than 3 memory operands at %" PRIx64 "\n", (uint64_t)INS_Address(ins));
+    ops[n++] = i;
+  }
+  return n;
+}
+
 // Merged per-instruction calls. Flag bits beyond the decoder's (decoder.h): logging's fall-through and
 // taken inputs, before_ins_one_mem, a lazy-capture site, the control-flow check kind, and the previous
-// instruction's folded AFTER.
+// instruction's folded AFTER, and the one memory operand ins_before resteers.
 enum {
   PX_FALLTHROUGH = 1 << 4,
   PX_LOG_TAKEN = 1 << 5,
   PX_ONE_MEM = 1 << 6,
   PX_CAPTURE_SITE = 1 << 7,
   PX_CF_SHIFT = 11,
-  PX_PREV_DST = 1 << 14
+  PX_PREV_DST = 1 << 14,
+  PX_RESTEER = 1 << 15
 };
 enum {
   PX_CF_NONE,
@@ -396,7 +417,7 @@ enum {
 
 // The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
 // control-flow check, then checkpoint and the scarab protocol.
-void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
   const CONTEXT* ctxt = at_capture_site ? (const CONTEXT*)*a++ : nullptr;
   if (ctxt && rightpath_exc_pending())  // its dummy jump checkpoints the live context; the handler starts a trace
@@ -408,6 +429,13 @@ void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT
   const UINT32 write_size = (flags & PX_ONE_MEM) ? (UINT32)*p++ : 0;
   const UINT32 cf = (flags >> PX_CF_SHIFT) & 7;
   const ADDRINT reg_target = (cf == PX_CF_REG) ? *p++ : 0;
+  ADDRINT ea = 0;
+  if (flags & PX_RESTEER) {  // resteer_ea for the one memory operand: its size, read and write bits
+    const ADDRINT op = *p++;
+    ea = (op & (1ull << 32)) ? v.ld_ea : v.st_ea;
+    if (on_wrongpath)
+      ea = wrongpath_mem_ea(ea, (UINT32)op, (op >> 33) & 1);
+  }
   if (flags & PX_PREV_DST) {  // the previous instruction's AFTER work (after_folded)
     const ADDRINT prev = pin_decoder_get_latest_inst()->st.instruction_addr;
     const UINT32 prev_flags = (UINT32)*p++;
@@ -443,11 +471,13 @@ void ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT
     before_ins_no_mem(nullptr);
   if (ctxt && lazy_ctxt && redirect_is_pending())
     do_pending_redirect(ctxt);
+  return ea;
 }
 
-void ins_after(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+ADDRINT ins_after(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_after(iaddr, flags, a);
   after_ins_restage_op(iaddr);
+  return 0;
 }
 
 // Instruments ins with the merged calls (insert_merged_calls) rather than the separate ones.
@@ -510,6 +540,16 @@ bool insert_merged_calls(const INS& ins) {
     }
   }
   flags |= cf << PX_CF_SHIFT;
+  UINT32 ops[3];
+  const bool resteer = resteer_operands(ins, ops) == 1;
+  if (resteer) {
+    flags |= PX_RESTEER;
+    IARGLIST_AddArguments(args, IARG_ADDRINT,
+                          (ADDRINT)INS_MemoryOperandIsWritten(ins, ops[0]) << 33 |
+                              (ADDRINT)INS_MemoryOperandIsRead(ins, ops[0]) << 32 | INS_MemoryOperandSize(ins, ops[0]),
+                          IARG_END);
+    nargs++;
+  }
   const INS prev = INS_Prev(ins);
   if (INS_Valid(prev) && after_folded(prev)) {
     flags |= PX_PREV_DST;
@@ -520,8 +560,14 @@ bool insert_merged_calls(const INS& ins) {
     IARGLIST_Free(prev_args);
     nargs += 1 + prev_nargs;
   }
-  INS_InsertCall(ins, IPOINT_BEFORE, merged_entry<ins_before>(nargs), IARG_PTR, info, IARG_INST_PTR, IARG_UINT32, flags,
-                 IARG_IARGLIST, args, IARG_END);
+  if (resteer) {
+    INS_InsertCall(ins, IPOINT_BEFORE, merged_entry<ins_before>(nargs), IARG_PTR, info, IARG_INST_PTR, IARG_UINT32,
+                   flags, IARG_IARGLIST, args, IARG_RETURN_REGS, wrongpath_ea_regs[0], IARG_END);
+    INS_RewriteMemoryOperand(ins, ops[0], wrongpath_ea_regs[0]);
+  } else {
+    INS_InsertCall(ins, IPOINT_BEFORE, merged_entry<ins_before>(nargs), IARG_PTR, info, IARG_INST_PTR, IARG_UINT32,
+                   flags, IARG_IARGLIST, args, IARG_END);
+  }
   IARGLIST_Free(args);
 
   if (INS_IsValidForIpointAfter(ins) && !after_folded(ins)) {
@@ -536,28 +582,21 @@ bool insert_merged_calls(const INS& ins) {
   return true;
 }
 
-REG wrongpath_ea_regs[3];
-
 ADDRINT resteer_ea(ADDRINT ea, UINT32 size, BOOL write) {
   return on_wrongpath ? wrongpath_mem_ea(ea, size, write) : ea;
 }
 
 void insert_wrongpath_mem_resteer(const INS& ins) {
-  // PIN aborts rewriting a nested ENTER or a PUSH/POP of memory
-  const OPCODE op = INS_Opcode(ins);
-  if (INS_HasScatteredMemoryAccess(ins) || op == XED_ICLASS_ENTER ||
-      ((op == XED_ICLASS_PUSH || op == XED_ICLASS_POP) && INS_MemoryOperandCount(ins) > 1))
+  UINT32 ops[3];
+  const UINT32 n = resteer_operands(ins, ops);
+  if (n == 1 && merged_ins(ins))  // ins_before resteers it
     return;
-  UINT32 n = 0;
-  for (UINT32 i = 0; i < INS_MemoryOperandCount(ins); i++) {
-    const USIZE size = INS_MemoryOperandSize(ins, i);
-    if ((!INS_MemoryOperandIsRead(ins, i) && !INS_MemoryOperandIsWritten(ins, i)) || size > 4096)
-      continue;
-    ASSERTM(0, n < 3, "More than 3 memory operands at %" PRIx64 "\n", (uint64_t)INS_Address(ins));
-    const REG r = wrongpath_ea_regs[n++];
-    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(resteer_ea), IARG_MEMORYOP_EA, i, IARG_UINT32, size, IARG_BOOL,
-                   INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS, r, IARG_END);
-    INS_RewriteMemoryOperand(ins, i, r);
+  for (UINT32 j = 0; j < n; j++) {
+    const UINT32 i = ops[j];
+    INS_InsertCall(ins, IPOINT_BEFORE, AFUNPTR(resteer_ea), IARG_MEMORYOP_EA, i, IARG_UINT32,
+                   INS_MemoryOperandSize(ins, i), IARG_BOOL, INS_MemoryOperandIsWritten(ins, i), IARG_RETURN_REGS,
+                   wrongpath_ea_regs[j], IARG_END);
+    INS_RewriteMemoryOperand(ins, i, wrongpath_ea_regs[j]);
   }
 }
 

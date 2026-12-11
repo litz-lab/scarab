@@ -454,7 +454,6 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
     const ADDRINT prev = pin_decoder_get_latest_inst()->st.instruction_addr;
     const UINT32 prev_flags = (UINT32)*p++;
     pin_decoder_after(prev, prev_flags, p);
-    after_ins_restage_op(prev);
   }
 
   logging(iaddr + info->st.size, iaddr, (flags & PX_FALLTHROUGH) != 0, (flags & PX_LOG_TAKEN) && v.taken);
@@ -490,7 +489,6 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
 
 ADDRINT ins_after(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_after(iaddr, flags, a);
-  after_ins_restage_op(iaddr);
   return 0;
 }
 
@@ -693,11 +691,6 @@ void instrumentation_func_per_instruction(INS ins, void* v) {
 
       // Inserting functions to create a compressed op
       pin_decoder_insert_analysis_functions(ins);
-
-      // Re-stage the mailbox at IPOINT_AFTER (runs after create_compressed_op_after) so the staged
-      // copy carries the destination register values, which are only produced at AFTER.
-      if (INS_IsValidForIpointAfter(ins))
-        INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)after_ins_restage_op, IARG_INST_PTR, IARG_END);
 
       if(INS_IsSyscall(ins) || is_ifetch_barrier(xed_ins)) {
         insert_processing_for_syscalls(ins);

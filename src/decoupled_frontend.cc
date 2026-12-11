@@ -304,8 +304,10 @@ void Decoupled_FE::dfe_recover_op() {
   Op* recovery_ft_op = nullptr;
   bool recovery_op_is_last = false;
   // L0 wrong, main right. The op's FT may already have left the FTQ, so do not rely on finding it there.
-  const Op* rec_op = bp_recovery_info->recovery_op;
-  const bool l0_misp = bp_id == MAIN_BP && rec_op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
+  Op* rec_op = bp_recovery_info->recovery_op;
+  const bool l0_misp = bp_id == MAIN_BP && rec_op->op_pool_valid &&
+                       rec_op->unique_num == bp_recovery_info->recovery_unique_num &&
+                       rec_op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
                        rec_op->pred->bp_pred_main.recovery_point == RECOVER_AT_NONE;
   auto erase_from = ftq.begin();
 
@@ -358,8 +360,11 @@ void Decoupled_FE::dfe_recover_op() {
       free_ft(*it);
     ftq.erase(erase_from, ftq.end());
   }
-  if (l0_misp)
+  if (l0_misp) {
     STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AFTER_0 + MIN2(ftq.size(), (size_t)33));
+    if (ftq.empty())
+      rec_op->pcprof_recov |= 8;
+  }
 
   if (!found_recovery_ft)
     ASSERT(proc_id, !ftq.size());

@@ -144,12 +144,12 @@ std::vector<char> pop(std::deque<std::vector<char>>& q) {
 
 Op_Ring op_ring;
 
+extern uint64_t ms_ctr[16];
 namespace in_pin {
 void to_pin(const std::vector<char>& m) {
   q_to_pin.push_back(m);
 }
 
-extern uint64_t ms_ctr[16];
 void send_ops() {
   ASSERTX(op_ring.head == op_ring.published);  // scarab asked for ops having consumed all
   ms_ctr[0]++;

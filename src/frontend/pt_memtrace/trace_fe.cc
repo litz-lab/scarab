@@ -8,6 +8,7 @@
 #include <map>
 
 #include "bp/bp.param.h"
+#include "memory/memory.param.h"
 
 #include "bp/bp.h"
 #include "frontend/decode_cache.h"
@@ -111,9 +112,20 @@ void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_a
   inst->last_inst_from_trace = 0;
   inst->fetched_instruction = 1;
   if (!d) {
+    uint64_t next = pc + DUMMY_NOP_SIZE;
+    if (WP_VIRTUAL_NOPS) {  // one op up to the next fetched instruction or the line end
+      const uint64_t line_end = (pc | (ICACHE_LINE_SIZE - 1)) + 1;
+      next = decode_cache_next_fetched(proc_id, pc + 1, line_end, inst_uid);
+      inst->st.size = next - pc;
+      inst->st.fake_inst_reason = WPNM_WP_VNOP;
+      STAT_EVENT(proc_id, WP_VNOP_RUN);
+      if (next < line_end)
+        STAT_EVENT(proc_id, WP_VNOP_EXIT);
+      INC_STAT_EVENT(proc_id, WP_VNOP_BYTES, next - pc);
+    }
     inst->actually_taken = 0;
-    inst->instruction_next_addr = pc + DUMMY_NOP_SIZE;
-    (*off_path_addr) += DUMMY_NOP_SIZE;
+    inst->instruction_next_addr = next;
+    *off_path_addr = next;
     return;
   }
   // unconditional direct branches are always taken; everything else falls through
@@ -204,7 +216,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
       DecodedInst* decoded = next_onpath_pi[proc_id].decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
       if (decoded)
-        decode_cache_note_fetch_entry(decoded, op->inst_uid);
+        decode_cache_note_fetch_entry(proc_id, decoded, op->inst_uid);
       else
         decode_cache_note_fetch(proc_id, pc, op->inst_uid);
     } else {
@@ -237,6 +249,12 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
 }
 
 void ext_trace_consume(uns proc_id, uns64 inst_uid) {
+}
+
+// WP_VIRTUAL_NOPS: the next op is a WPNM_WP_VNOP run
+Flag ext_trace_next_is_vnop(uns proc_id, uns bp_id) {
+  return off_path_mode[proc_id][bp_id] && uop_generator_get_bom(proc_id) &&
+         next_offpath_pi[proc_id][bp_id].st.fake_inst_reason == WPNM_WP_VNOP;
 }
 
 Flag ext_trace_can_fetch_op(uns proc_id, uns bp_id) {

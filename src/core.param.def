@@ -344,6 +344,9 @@ DEF_PARAM(dcache_miss_rate, DCACHE_MISS_RATE, uns, uns, 10, )
 DEF_PARAM(l1_miss_rate, L1_MISS_RATE, uns, uns, 10, )
 
 DEF_PARAM(trace_buf_size, TRACE_BUF_SIZE, uns, uns, 0, )
+// memtrace wrong path: never-fetched code is one op per run up to the next fetched inst or line end, fetched but
+// never decoded
+DEF_PARAM(wp_virtual_nops, WP_VIRTUAL_NOPS, Flag, Flag, FALSE, )
 
 DEF_PARAM(perfect_confidence, PERFECT_CONFIDENCE, Flag, Flag, FALSE, )
 DEF_PARAM(confidence_enable, CONFIDENCE_ENABLE, Flag, Flag, FALSE, )

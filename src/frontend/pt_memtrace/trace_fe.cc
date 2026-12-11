@@ -167,6 +167,10 @@ void ext_trace_wp_vnop_end(uns proc_id, uns bp_id, Addr end, Flag btb_hit) {
   vnop_mode[proc_id][bp_id].scan = end + 1;  // still on: a BTB tag alias, so look past it
 }
 
+Flag ext_trace_wp_vnop_fetched(uns proc_id, uns bp_id, Addr pc) {
+  return decode_cache_find_fetched(proc_id, nullptr, pc, off_path_uid[proc_id][bp_id]) != nullptr;
+}
+
 void trace_buf_init() {
   if (!TRACE_BUF_SIZE)
     return;

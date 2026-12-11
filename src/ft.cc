@@ -219,6 +219,27 @@ __attribute__((noinline, cold)) bool FT::build_vnops(bool conf_off_path) {
     // they end at the first byte the BTB holds (replacement state untouched), else at the line end
     const Addr line_end = (start | (ICACHE_LINE_SIZE - 1)) + 1;
     Addr end = scan;
+    if (WP_VNOP_VARIANT == 2) {  // count where the BTB scan would have exited, then behave as noexit
+      Addr first_real = line_end;
+      for (Addr a = scan; a < line_end; a++) {
+        Btb_Pred_Info bpi = {};
+        bp_btb_gen_lookup(g_bp_data, convert_to_cmp_addr(proc_id, a), &bpi, FALSE, FALSE);
+        if (!(bpi.btb_l0_hit || bpi.btb_l1_hit || bpi.btb_main_hit))
+          continue;
+        STAT_EVENT(proc_id, WP_VNOP_CNT_BTB_HIT);
+        if (ext_trace_wp_vnop_fetched(proc_id, bp_id, a)) {
+          STAT_EVENT(proc_id, WP_VNOP_CNT_REAL_HIT);
+          if (first_real == line_end)
+            first_real = a;
+        }
+      }
+      if (first_real != line_end)
+        STAT_EVENT(proc_id, WP_VNOP_CNT_FT_REAL);
+      INC_STAT_EVENT(proc_id, WP_VNOP_CNT_REAL_BYTES, line_end - first_real);
+      INC_STAT_EVENT(proc_id, WP_VNOP_CNT_BYTES, line_end - start);
+    }
+    if (WP_VNOP_VARIANT)
+      end = line_end;
     for (; end < line_end; end++) {
       Btb_Pred_Info bpi = {};
       bp_btb_gen_lookup(g_bp_data, convert_to_cmp_addr(proc_id, end), &bpi, FALSE, FALSE);

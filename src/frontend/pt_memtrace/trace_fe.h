@@ -53,6 +53,7 @@ Flag buf_map_find(uns proc_id, Addr line_addr);
 Flag ext_trace_wp_vnop_block(uns proc_id, uns bp_id, Addr* start, Addr* scan);
 // The virtual NOPs end at end; at a BTB hit there the wrong path resumes if the core had fetched code at end.
 void ext_trace_wp_vnop_end(uns proc_id, uns bp_id, Addr end, Flag btb_hit);
+Flag ext_trace_wp_vnop_fetched(uns proc_id, uns bp_id, Addr pc);
 
 /* Implementing the frontend interface */
 Addr ext_trace_next_fetch_addr(uns proc_id);

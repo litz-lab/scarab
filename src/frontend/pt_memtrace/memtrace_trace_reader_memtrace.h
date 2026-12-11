@@ -56,6 +56,7 @@ class TraceReaderMemtrace : public TraceReader {
   /// predecoded: the record's DR decode, needed (non-null) only when encoding_is_new (caller-owned).
   void processDrIsaInst(InstInfo* _info, bool has_another_mem, instr_t* predecoded);
   DecodedInst* lookupDecoded(instr_t* dr_isa = nullptr);
+  const DecodedInst* priorDecoded(const InstInfo* _prior);
   void drIsaKeyBytes(instr_t* drinst, uint64_t* lsb, uint64_t* msb);
   uint32_t add_dependency_info(ctype_pin_inst* info, instr_t* drinst);
   void fill_in_basic_info(ctype_pin_inst* info, instr_t* drinst, size_t size, dynamorio::drmemtrace::trace_type_t type);

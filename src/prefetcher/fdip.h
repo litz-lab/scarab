@@ -66,7 +66,6 @@ void inc_utility_info(Flag useful);
 void inc_timeliness_info(Flag mshr_hit);
 Flag fdip_search_pref_candidate(Addr addr);
 void assert_fdip_break_reason(Addr line_addr);
-Op* fdip_get_cur_op();
 Counter fdip_get_last_recover_cycle();
 void fdip_pref_issued(uns proc_id, uns bp_id, Addr line_addr, Flag off_path, Flag conf_off_path,
                       Pref_Issue_Result result);

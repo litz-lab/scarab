@@ -622,6 +622,10 @@ FT_Info ft_get_ft_info(FT* ft) {
   return ft->get_ft_info();
 }
 
+Addr ft_last_op_addr(FT* ft) {
+  return ft->get_last_op()->inst->instruction_addr;
+}
+
 bool ft_is_off_path(FT* ft) {
   return ft->get_ops().back()->off_path;
 }

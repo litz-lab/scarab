@@ -57,6 +57,9 @@ typedef struct FT_Info_Dynamic_struct {
   FT_Ended_By ended_by;
   // if the first op of this FT is off-path
   Flag first_op_off_path;
+  // the first op's conf_off_path and predicted global history once the FT is in the FTQ (FDIP's per-FT inputs)
+  Flag first_op_conf_off_path;
+  uns32 first_op_pred_ghist;
   // unique ID for this FT, used for debugging and tracking
   uint64_t FT_id;
 

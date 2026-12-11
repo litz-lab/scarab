@@ -435,6 +435,14 @@ void add_right_path_exec_br(const CONTEXT* ctxt) {
 #endif
 }
 
+DecodedInst* pin_decoder_decoded(const ctype_pin_inst_static* st) {
+#ifdef SCARAB_IN_PIN
+  return in_pin::decoded(st);
+#else
+  return nullptr;  // scarab's decode cache is in its own process
+#endif
+}
+
 ctype_pin_inst* pin_decoder_build_slot() {
   return &scarab_op_buffer.build_slot();
 }

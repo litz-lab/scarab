@@ -98,7 +98,7 @@ void buf_map_remove(uns proc_id) {
 // it on the path by inst_uid: branches keep their static target, and memory addresses are poisoned.
 void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_addr, ctype_pin_inst* inst) {
   const uint64_t pc = *off_path_addr;
-  DecodedInst* d = decode_cache_find_fetched(proc_id, pc, inst_uid);
+  DecodedInst* d = decode_cache_find_fetched(proc_id, inst->decoded, pc, inst_uid);  // inst: the previous one
   if (!d) {
     *inst = create_dummy_nop(pc, WPNM_REASON_REDIRECT_TO_NOT_INSTRUMENTED, DUMMY_NOP_SIZE);
     (*off_path_addr) += DUMMY_NOP_SIZE;

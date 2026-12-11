@@ -120,6 +120,10 @@ KNOB<bool> KnobCheckpointMemOps(
     "Also checkpoint the context before memory instructions, so scarab can "
     "recover to them (e.g. load speculation); by default only branches are recovery points");
 
+KNOB<bool> KnobCheckpointLoadsAfter(KNOB_MODE_WRITEONCE, "pintool", "checkpoint_loads_after", "false",
+                                    "Also save the context after each load, so scarab can redirect after a "
+                                    "value/address-predicted load");
+
 // PinPlay note: with the SDE pinkit, libsde provides pinplay_engine and the
 // -log/-replay knobs; the tool just inits through SDE (see main), so nothing is
 // declared here.
@@ -315,6 +319,8 @@ void insert_branch_context_saves(const INS& ins) {
       INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
     if (INS_IsValidForIpointTakenBranch(ins))
       INS_InsertCall(ins, IPOINT_TAKEN_BRANCH, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
+  } else if (KnobCheckpointLoadsAfter.Value() && INS_IsMemoryRead(ins) && INS_IsValidForIpointAfter(ins)) {
+    INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
   }
 }
 

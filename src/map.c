@@ -392,6 +392,29 @@ static void map_dep_check_lookahead(Op* op) {
 }
 
 /**************************************************************************************/
+/* addr_pred_on_operands_woken: once an addr-predicted load's AGEN source operands have all woken
+   (real address fully known), read+consume its sources -- deferred from rename since it issued on
+   the predicted address -- and, if the predicted address was wrong, schedule the mispredict
+   recovery. Skips wake_action so the already-issued load is not re-readied. */
+
+static void addr_pred_on_operands_woken(Op* op) {
+  ASSERT(op->proc_id, op->load_addr_predicted);
+  if (!op_sources_all_woken(op))
+    return;
+  reg_file_read_src_at_wakeup(op);
+  // An addr-predicted load always has bp_pred_info bound at predict time, so read recover_at_exec
+  // through the selected level. A wrong predicted address set it; a correct one leaves it FALSE.
+  ASSERT(op->proc_id, op->bp_pred_info);
+  // addr-pred load: recover now if the eom has renamed, else defer to RECOVER_AT_RENAME.
+  if (op->bp_pred_info->recovery_point == RECOVER_AT_WAKE) {
+    if (op_get_renamed_cycle(op_inst_eom(op)) != MAX_CTR)
+      predicted_load_schedule_recovery(op, cycle_count);
+    else
+      op->bp_pred_info->recovery_point = RECOVER_AT_RENAME;
+  }
+}
+
+/**************************************************************************************/
 /*
  * External Dependency Tracking Functions:
  *    only track the dependencies, including set src_info and maintain the map
@@ -460,8 +483,11 @@ void map_wakeup_signal(Op* op, Dep_Type type, void (*wake_action)(Op*, Op*, uns)
     // unset the not ready bit for this source
     op_sources_clear_not_rdy(dep_op, temp->rdy_bit);
 
-    // call the wake action function
-    wake_action(op, dep_op, temp->rdy_bit);
+    // an addr-predicted load already issued on its predicted address: verify instead of re-readying
+    if (dep_op->load_addr_predicted)
+      addr_pred_on_operands_woken(dep_op);
+    else
+      wake_action(op, dep_op, temp->rdy_bit);
   }
 
   op->wake_up_signaled[type] = TRUE;
@@ -492,6 +518,8 @@ void map_wakeup_list_add(Op* op, void (*wake_action)(Op*, Op*, uns)) {
       // the source op have already retired so it is not in the machine
       src_info->op = &invalid_op;
       op_sources_clear_not_rdy(op, ii);
+      if (op->load_addr_predicted)
+        addr_pred_on_operands_woken(op);
       continue;
     }
     ASSERT(op->proc_id, op->proc_id == src_op->proc_id);
@@ -539,7 +567,10 @@ void map_wakeup_list_add(Op* op, void (*wake_action)(Op*, Op*, uns)) {
     // wake op directly if src_op already signaled
     if (src_op->wake_up_signaled[src_info->type]) {
       op_sources_clear_not_rdy(op, ii);
-      wake_action(src_op, op, ii);
+      if (op->load_addr_predicted)
+        addr_pred_on_operands_woken(op);
+      else
+        wake_action(src_op, op, ii);
     }
   }
 }

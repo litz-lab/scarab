@@ -58,6 +58,7 @@ DecodedInst* decode_cache_static(uns proc_id, const ctype_pin_inst_static* st);
 const ctype_pin_inst_static* decode_cache_entry_static(const DecodedInst* decoded);
 // The entry's uop variant for {mem_shape, cf_type}, added empty (num_uop == 0) on first use.
 Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf_type);
+DecodedInst* ms_decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, uint64_t msb, uint8_t size);
 #ifdef __cplusplus
 }
 

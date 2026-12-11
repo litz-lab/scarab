@@ -793,7 +793,7 @@ void decode_inst(uns8 proc_id, ctype_pin_inst* pi) {
   {
     if (pi->decoded) {
       STAT_EVENT(proc_id, MS_DECODE_PTR);
-      if (pi->decoded != decode_cache_find_encoding(proc_id, pi->st.instruction_addr, pi->st.inst_binary_lsb,
+      if (pi->decoded != ms_decode_cache_find_encoding(proc_id, pi->st.instruction_addr, pi->st.inst_binary_lsb,
                                                     pi->st.inst_binary_msb, pi->st.size))
         STAT_EVENT(proc_id, MS_DECODE_PTR_MISMATCH);
     } else

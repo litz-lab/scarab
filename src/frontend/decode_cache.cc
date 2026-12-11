@@ -135,6 +135,10 @@ DecodedInst* decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, 
   return it == encodings[proc_id].end() ? nullptr : &it->second;
 }
 
+DecodedInst* ms_decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, uint64_t msb, uint8_t size) {
+  return decode_cache_find_encoding(proc_id, pc, lsb, msb, size);
+}
+
 void decode_cache_make_current(uns proc_id, uint64_t pc, DecodedInst* decoded) {
   DecodedInst*& cur = pcs[proc_id][pc].current;
   if (cur && cur != decoded)

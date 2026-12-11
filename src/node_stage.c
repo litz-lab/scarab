@@ -420,6 +420,8 @@ void node_fill_rob(Stage_Data* src_sd) {
     DEBUG(node->proc_id, "Issuing the op op_num:%s off_path:%d\n", unsstr64(op->op_num), op->off_path);
 
     op->state = OS_IN_ROB;
+    if (op->off_path && op->inst->fake_inst)
+      STAT_EVENT(op->proc_id, NOPCNT_ROB);
     if (PC_PROFILE)
       pcprof_rob_insert(op);
 

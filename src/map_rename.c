@@ -201,6 +201,8 @@ static inline void reg_file_extract_arch_reg_id(Op *op) {
 static inline void reg_file_collect_rename_stat(Op *op) {
   ASSERT(op->proc_id, op != &invalid_op);
   STAT_EVENT(map_data->proc_id, MAP_STAGE_RENAME_OP_ONPATH + op->off_path);
+  if (op->off_path && op->inst->fake_inst)
+    STAT_EVENT(op->proc_id, NOPCNT_MAP);
 
   for (uns ii = 0; ii < op->uop->num_dest_regs; ++ii) {
     int reg_type = reg_file_get_reg_type(op->uop->dests[ii].id);

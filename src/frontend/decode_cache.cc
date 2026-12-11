@@ -106,7 +106,8 @@ DecodedInst* decode_cache_current(const DecodedInst* decoded) {
   return decoded->pc_entry->current;
 }
 
-DecodedInst* decode_cache_find_fetched(uns proc_id, DecodedInst* prev, uint64_t pc, uint64_t inst_uid) {
+__attribute__((noinline)) DecodedInst* decode_cache_find_fetched(uns proc_id, DecodedInst* prev, uint64_t pc,
+                                                                 uint64_t inst_uid) {
   const PcEntry* ep = pc_entry_after(proc_id, prev, pc);
   if (!ep)
     return nullptr;

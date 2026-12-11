@@ -529,6 +529,8 @@ static inline int exec_stage_check_fu_available(int ii) {
 }
 
 static inline void exec_stage_process_op(Op* op) {
+  if (op->off_path && op->inst->fake_inst)
+    STAT_EVENT(op->proc_id, NOPCNT_EXEC);
   // set the op's state to reflect it's execution
   if (op->uop->mem_type == NOT_MEM || STALL_ON_WAIT_MEM) {
     op->state = OS_SCHEDULED;

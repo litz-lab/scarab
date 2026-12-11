@@ -974,3 +974,11 @@ DEF_STAT(TOPDOWN_MACHINE_CLEARS_BOUND, COUNT, NO_RATIO)
 DEF_STAT(H2P_SEEN_MAIN, COUNT, NO_RATIO)
 
 /*******************************************************************/
+// measurement only (wpvn-nopcount): fake wrong-path NOP ops per stage, off-path inst generation
+DEF_STAT(  NOPCNT_ICACHE, COUNT, NO_RATIO  )
+DEF_STAT(  NOPCNT_DECODE, COUNT, NO_RATIO  )
+DEF_STAT(  NOPCNT_MAP, COUNT, NO_RATIO  )
+DEF_STAT(  NOPCNT_ROB, COUNT, NO_RATIO  )
+DEF_STAT(  NOPCNT_EXEC, COUNT, NO_RATIO  )
+DEF_STAT(  OFFGEN_NOP, COUNT, NO_RATIO  )
+DEF_STAT(  OFFGEN_REAL, COUNT, NO_RATIO  )

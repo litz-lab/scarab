@@ -110,6 +110,7 @@ void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_a
   inst->exit = 0;
   inst->last_inst_from_trace = 0;
   inst->fetched_instruction = 1;
+  STAT_EVENT(proc_id, d ? OFFGEN_REAL : OFFGEN_NOP);
   if (!d) {
     inst->actually_taken = 0;
     inst->instruction_next_addr = pc + DUMMY_NOP_SIZE;

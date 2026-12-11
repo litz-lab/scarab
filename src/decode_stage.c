@@ -246,6 +246,8 @@ void update_decode_stage(Stage_Data* src_sd) {
     ASSERT(dec->proc_id, !op->fetched_from_uop_cache);
     DEBUG(dec->proc_id, "Decoding op op_num=%llu, addr=%llx off_path:%i\n", op->op_num,
           (Addr)op->inst->instruction_addr, op->off_path);
+    if (op->off_path && op->inst->fake_inst)
+      STAT_EVENT(op->proc_id, NOPCNT_DECODE);
     decode_stage_process_op(op);
     uop_cache_insert_op(op);
   }

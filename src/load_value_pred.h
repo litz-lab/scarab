@@ -74,6 +74,8 @@ typedef enum Load_Value_Pred_Scheme_enum {
   LOAD_VALUE_PRED_SCHEME_NONE,
   LOAD_VALUE_PRED_SCHEME_LAST_VALUE,          // last-value predictor (scaffold; see .cc)
   LOAD_VALUE_PRED_SCHEME_PERFECT_LAST_VALUE,  // last-value + oracle filter: only speculate correct predictions
+  LOAD_VALUE_PRED_SCHEME_STRIDE,              // stride-value predictor (last value + stride)
+  LOAD_VALUE_PRED_SCHEME_EVES,                // EVES (Seznec, CVP-1 2018): E-VTAGE + E-Stride
   LOAD_VALUE_PRED_SCHEME_NUM
 } Load_Value_Pred_Scheme;
 

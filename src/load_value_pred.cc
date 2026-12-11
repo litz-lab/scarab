@@ -289,12 +289,12 @@ class NoneLoadPredictor : public LoadPredictor {
 };
 
 /**************************************************************************************/
-/* Value Predictor: Last Value
+/* Value predictors
  *
- *   Predicts that a load produces the same value it produced last time.  Reads
- *   the load's architectural result via load_pred_read_dest_value() (op->dst_val)
- *   to both train and verify; once confidence exceeds the threshold it resolves
- *   the load early so consumers can wake before it executes.
+ *   Each architectural destination of a load is predicted separately, keyed per
+ *   (PC, destination index).  The load speculates only if EVERY destination has a
+ *   confident prediction; a wrong value on any destination makes it a mispredict.
+ *   The true value (op->dst_val via load_pred_read_dest_value) trains and verifies.
  */
 
 struct LastValuePredEntry : public PredictorEntry {
@@ -308,40 +308,32 @@ struct LastValuePredEntry : public PredictorEntry {
   bool is_found() const override { return found; }
 };
 
-class LastValuePredictor : public LoadPredictor {
- private:
+class ValuePredictor : public LoadPredictor {
+ protected:
   uns8 proc_id = 0;
-  // A load may write more than one architectural destination, so the table is
-  // keyed per (PC, destination index) rather than per PC.  MAX_DESTS == 8 fits in
-  // the low 3 bits.
-  std::unordered_map<uint64_t, LastValuePredEntry> prediction_table;
-
+  // MAX_DESTS == 8 fits in the low 3 bits.
   static inline uint64_t dest_key(Addr pc, uns dst_idx) { return ((uint64_t)pc << 3) | (dst_idx & 0x7); }
 
- protected:
   // Speculate a confident prediction whose value does not match the oracle? Base: yes (may
   // mispredict). PerfectLastValuePredictor overrides to skip it (no mispredicts).
   virtual bool speculate_on_mismatch() const { return true; }
 
  public:
-  void init(uns8 proc_id) override {
-    this->proc_id = proc_id;
-    prediction_table.clear();
-  }
+  // Confident prediction for destination key, or false.
+  virtual bool predict(uint64_t key, uns64* value) = 0;
+  virtual void update(uint64_t key, uns64 actual) = 0;
+
+  void init(uns8 proc_id) override { this->proc_id = proc_id; }
   void recover() override { return; }
 
-  // The per-destination table is consulted directly in infer()/train(); the
-  // shared lookup()/entry indirection (used by single-target predictors) is not
-  // needed here, so return a non-null sentinel to let predict_op proceed.
+  // The per-destination tables are consulted in infer()/train(); return a non-null
+  // sentinel to let predict_op proceed.
   PredictorEntry* lookup(Op* op) override {
     ASSERT(op->proc_id, op->uop->mem_type == MEM_LD);
     static LastValuePredEntry sentinel;
     return &sentinel;
   }
 
-  // Speculate only if EVERY destination is trained and confident; a wrong
-  // prediction on any destination makes the load a mispredict.  Reads each
-  // destination's true value (op->dst_val[i]) to decide correctness.
   Flag infer(Op* op, PredictorEntry* /*entry*/) override {
     ASSERT(op->proc_id, op->uop->mem_type == MEM_LD);
     uns ndest = op->uop->num_dest_regs;
@@ -355,10 +347,10 @@ class LastValuePredictor : public LoadPredictor {
       uns64 actual_value = 0;
       if (!load_pred_read_dest_value(op, i, &actual_value))
         return FALSE;  // value unavailable -> do not speculate
-      auto it = prediction_table.find(dest_key(op->inst->instruction_addr, i));
-      if (it == prediction_table.end() || it->second.confidence <= LOAD_VALUE_PRED_THRESHOLD)
+      uns64 pred_value;
+      if (!predict(dest_key(op->inst->instruction_addr, i), &pred_value))
         return FALSE;  // not trained / not confident -> do not speculate
-      if (it->second.last_value != actual_value) {
+      if (pred_value != actual_value) {
         if (!speculate_on_mismatch())
           return FALSE;  // e.g. perfect predictor: skip a would-be mispredict
         any_mispred = TRUE;
@@ -377,18 +369,35 @@ class LastValuePredictor : public LoadPredictor {
 
     for (uns i = 0; i < op->uop->num_dest_regs; i++) {
       uns64 actual_value = 0;
-      if (!load_pred_read_dest_value(op, i, &actual_value))
-        continue;
-      uint64_t key = dest_key(op->inst->instruction_addr, i);
-      auto it = prediction_table.find(key);
-      if (it == prediction_table.end()) {
-        prediction_table[key] = LastValuePredEntry(actual_value);
-      } else if (it->second.last_value == actual_value) {
-        it->second.confidence++;
-      } else {
-        it->second.last_value = actual_value;
-        it->second.confidence = 0;
-      }
+      if (load_pred_read_dest_value(op, i, &actual_value))
+        update(dest_key(op->inst->instruction_addr, i), actual_value);
+    }
+  }
+};
+
+/* Last value: predicts the value the destination got last time. */
+class LastValuePredictor : public ValuePredictor {
+ private:
+  std::unordered_map<uint64_t, LastValuePredEntry> prediction_table;
+
+ public:
+  bool predict(uint64_t key, uns64* value) override {
+    auto it = prediction_table.find(key);
+    if (it == prediction_table.end() || it->second.confidence <= LOAD_VALUE_PRED_THRESHOLD)
+      return false;
+    *value = it->second.last_value;
+    return true;
+  }
+
+  void update(uint64_t key, uns64 actual) override {
+    auto it = prediction_table.find(key);
+    if (it == prediction_table.end()) {
+      prediction_table[key] = LastValuePredEntry(actual);
+    } else if (it->second.last_value == actual) {
+      it->second.confidence++;
+    } else {
+      it->second.last_value = actual;
+      it->second.confidence = 0;
     }
   }
 };
@@ -398,6 +407,145 @@ class LastValuePredictor : public LoadPredictor {
 class PerfectLastValuePredictor : public LastValuePredictor {
  protected:
   bool speculate_on_mismatch() const override { return false; }
+};
+
+/* Stride value: predicts last value + last stride; stride 0 degenerates to last value. */
+class StrideValuePredictor : public ValuePredictor {
+ private:
+  struct Entry {
+    uns64 last_value;
+    int64 stride;
+    uns confidence;
+  };
+  std::unordered_map<uint64_t, Entry> prediction_table;
+
+ public:
+  bool predict(uint64_t key, uns64* value) override {
+    auto it = prediction_table.find(key);
+    if (it == prediction_table.end() || it->second.confidence <= LOAD_VALUE_PRED_THRESHOLD)
+      return false;
+    *value = it->second.last_value + it->second.stride;
+    return true;
+  }
+
+  void update(uint64_t key, uns64 actual) override {
+    auto it = prediction_table.find(key);
+    if (it == prediction_table.end()) {
+      prediction_table[key] = {actual, 0, 0};
+      return;
+    }
+    int64 observed = (int64)(actual - it->second.last_value);
+    if (observed == it->second.stride) {
+      it->second.confidence++;
+    } else {
+      it->second.stride = observed;
+      it->second.confidence = 0;
+    }
+    it->second.last_value = actual;
+  }
+};
+
+/*
+ * EVES (Seznec, CVP-1 2018): E-VTAGE, a last-value base plus tagged tables indexed
+ * with increasing global branch history (g_bp_data->global_hist, newest outcome in
+ * bit 31), combined with E-Stride. E-VTAGE's longest confident hit is used first,
+ * else a confident E-Stride. A wrong VTAGE provider allocates one longer-history
+ * entry. Deterministic confidence (> LOAD_VALUE_PRED_THRESHOLD) in place of EVES'
+ * probabilistic counters; history is capped at the 32 bits global_hist holds.
+ */
+class EvesPredictor : public ValuePredictor {
+ private:
+  static constexpr uns NUM_TABLES = 6;
+  static constexpr uns LOG_ENTRIES = 10;
+  static constexpr uns TAG_BITS = 12;
+  static constexpr uns HIST_LEN[NUM_TABLES] = {2, 4, 8, 12, 20, 32};
+
+  struct Entry {
+    uns16 tag;
+    uns64 value;
+    uns confidence;
+    Flag useful;
+  };
+  std::vector<Entry> tables[NUM_TABLES];
+  LastValuePredictor base;
+  StrideValuePredictor stride;
+
+  static uns64 fold(uns64 x, uns bits) {
+    uns64 r = 0;
+    for (; x; x >>= bits)
+      r ^= x & N_BIT_MASK(bits);
+    return r;
+  }
+  static uns64 hist(uns t) {
+    ASSERT(0, g_bp_data);
+    return HIST_LEN[t] == 32 ? g_bp_data->global_hist : g_bp_data->global_hist >> (32 - HIST_LEN[t]);
+  }
+  static uns64 index(uint64_t key, uns t) {
+    return (key ^ (key >> LOG_ENTRIES) ^ fold(hist(t), LOG_ENTRIES)) & N_BIT_MASK(LOG_ENTRIES);
+  }
+  static uns16 tag(uint64_t key, uns t) {
+    return (key ^ (key >> TAG_BITS) ^ fold(hist(t) * 3, TAG_BITS) ^ t) & N_BIT_MASK(TAG_BITS);
+  }
+  // Longest-history tagged hit, or -1.
+  int provider(uint64_t key) {
+    for (int t = NUM_TABLES - 1; t >= 0; t--)
+      if (tables[t][index(key, t)].tag == tag(key, t))
+        return t;
+    return -1;
+  }
+
+ public:
+  bool predict(uint64_t key, uns64* value) override {
+    int t = provider(key);
+    if (t >= 0) {
+      Entry& e = tables[t][index(key, t)];
+      if (e.confidence > LOAD_VALUE_PRED_THRESHOLD) {
+        *value = e.value;
+        return true;
+      }
+    } else if (base.predict(key, value)) {
+      return true;
+    }
+    return stride.predict(key, value);
+  }
+
+  void update(uint64_t key, uns64 actual) override {
+    stride.update(key, actual);
+    int t = provider(key);
+    bool correct;
+    if (t >= 0) {
+      Entry& e = tables[t][index(key, t)];
+      correct = e.value == actual;
+      e.useful = correct;
+      if (correct) {
+        e.confidence++;
+      } else {
+        e.value = actual;
+        e.confidence = 0;
+      }
+    } else {
+      uns64 v;
+      correct = base.predict(key, &v) && v == actual;
+    }
+    base.update(key, actual);
+    if (correct)
+      return;
+    for (uns u = t + 1; u < NUM_TABLES; u++) {
+      Entry& e = tables[u][index(key, u)];
+      if (!e.useful) {
+        e = {tag(key, u), actual, 0, FALSE};
+        return;
+      }
+    }
+    for (uns u = t + 1; u < NUM_TABLES; u++)
+      tables[u][index(key, u)].useful = FALSE;
+  }
+
+ public:
+  EvesPredictor() {
+    for (auto& tbl : tables)
+      tbl.assign(1 << LOG_ENTRIES, Entry{(uns16)~0, 0, 0, FALSE});
+  }
 };
 
 /**************************************************************************************/
@@ -581,6 +729,10 @@ static std::unique_ptr<LoadPredictor> make_value_predictor() {
       return std::make_unique<LastValuePredictor>();
     case LOAD_VALUE_PRED_SCHEME_PERFECT_LAST_VALUE:
       return std::make_unique<PerfectLastValuePredictor>();
+    case LOAD_VALUE_PRED_SCHEME_STRIDE:
+      return std::make_unique<StrideValuePredictor>();
+    case LOAD_VALUE_PRED_SCHEME_EVES:
+      return std::make_unique<EvesPredictor>();
     default:
       ASSERT(0, 0);
       return std::make_unique<NoneLoadPredictor>();

@@ -1299,10 +1299,12 @@ void TAGE64K::GlobalStateUpdate(UINT64 PC, UINT64 br_target, int brtype, bool pr
     Sstate.phist = (Sstate.phist << 1) ^ PATHBIT;
 
     // Only the odd banks' folded histories are read (UpdateAddr derives each even bank from the odd one before it)
+    // The three folded histories of a bank share OLENGTH, so they shift the same bits in and out
     for (int i = 1; i <= NHIST; i += 2) {
-      Sstate.ch_i[i].update(Sstate.ghist.data(), Sstate.ptghist);
-      Sstate.ch_t[0][i].update(Sstate.ghist.data(), Sstate.ptghist);
-      Sstate.ch_t[1][i].update(Sstate.ghist.data(), Sstate.ptghist);
+      unsigned out = Sstate.ghist[(Sstate.ptghist + Sstate.ch_i[i].OLENGTH) & (HISTBUFFERLENGTH - 1)];
+      Sstate.ch_i[i].update(DIR, out);
+      Sstate.ch_t[0][i].update(DIR, out);
+      Sstate.ch_t[1][i].update(DIR, out);
     }
   }
   Sstate.phist = (Sstate.phist & ((1 << PHISTWIDTH) - 1));  // path history

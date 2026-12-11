@@ -59,6 +59,18 @@ parser.add_argument('--frontend', default="exec", choices=["exec", "trace"], hel
 
 args = parser.parse_args()
 
+# measurement-only: "--pin_knob=<name>:<value>" tokens in scarab_args override PIN knobs ("default" = omit)
+pin_knobs = {"region_max_bbls": "1", "regbindings_cache_limit": "0"}
+_kept = []
+for _t in args.scarab_args.split():
+  if _t.startswith("--pin_knob="):
+    _k, _v = _t[len("--pin_knob="):].split(":", 1)
+    pin_knobs[_k] = _v
+  else:
+    _kept.append(_t)
+args.scarab_args = " ".join(_kept)
+pin_knob_str = "".join("-{} {} ".format(k, v) for k, v in pin_knobs.items() if v != "default")
+
 def determine_frontend():
   trace_mode = args.trace
   exec_driven_mode = args.program or args.checkpoint
@@ -205,8 +217,9 @@ class Pin:
     # exec speed on gcc), and overlapping multi-block traces recompile the same code. Unlimited regbindings cache:
     # PIN compiles a trace per entry register binding, and evicting bindings recompiled hot traces ~5x on gcc
     # PIN and the tool (scarab's heap when in PIN) allocate in a fixed 1TB window so the app's layout matches classic
-    self.cmd = "{pin} -xyzzy -pin_memory_range 0x7e0000000000:0x7f0000000000 -region_max_bbls 1 -regbindings_cache_limit 0 -mt 0 -t {pin_tool} -socket_path {socket} -core_id {core_id} {additional_args}{in_pin} -- {program_command}".format(
+    self.cmd = "{pin} -xyzzy -pin_memory_range 0x7e0000000000:0x7f0000000000 {pin_knobs}-mt 0 -t {pin_tool} -socket_path {socket} -core_id {core_id} {additional_args}{in_pin} -- {program_command}".format(
         pin=args.pin,
+        pin_knobs=pin_knob_str,
         pin_tool=args.frontend_pin_tool,
         socket=self.socket_path,
         core_id=self.core_id,

@@ -171,7 +171,8 @@ class FDIP {
  public:
   FDIP()
       : ic_ref(nullptr),
-        cur_op(nullptr),
+        cur_off_path(FALSE),
+        cur_conf_off_path(FALSE),
         last_line_addr(0),
         warmed_up(FALSE),
         fdip_stat(nullptr),
@@ -189,7 +190,6 @@ class FDIP {
   Flag is_off_path();
   Flag is_conf_off_path();
   Counter get_last_recover_cycle() { return fdip_stat->last_recover_cycle; }
-  Op* get_cur_op() { return cur_op; }
   void update_unuseful_lines_uc(Addr line_addr);
   void update_useful_lines_uc(Addr line_addr);
   void update_useful_lines_bloom_filter(Addr line_addr);
@@ -217,10 +217,10 @@ class FDIP {
   void inc_off_fetched_cls(Addr line_addr);
   uint64_t get_ftq_occupancy_ops();
   uint64_t get_ftq_occupancy();
-  Flag determine_usefulness(Addr line_addr, Op* op, uint64_t ghist);
-  void determine_usefulness_by_inf_hash(Addr line_addr, Flag* emit_new_prefetch, Op* op, uint64_t ghist);
-  void determine_usefulness_by_utility_cache(Addr line_addr, Flag* emit_new_prefetch, Op* op, uint64_t ghist);
-  void determine_usefulness_by_bloom_filter(Addr line_addr, Flag* emit_new_prefetch, Op* op, uint64_t ghist);
+  Flag determine_usefulness(Addr line_addr, uint64_t ghist);
+  void determine_usefulness_by_inf_hash(Addr line_addr, Flag* emit_new_prefetch, uint64_t ghist);
+  void determine_usefulness_by_utility_cache(Addr line_addr, Flag* emit_new_prefetch, uint64_t ghist);
+  void determine_usefulness_by_bloom_filter(Addr line_addr, Flag* emit_new_prefetch, uint64_t ghist);
   void inc_prefetched_cls(Addr line_addr, uns success, Flag off_path, Flag conf_off_path);
   void pref_issued(Addr line_addr, Flag off_path, Flag conf_off_path, Pref_Issue_Result result);
   void log_stats_path_conf_per_pref_candidate();
@@ -233,7 +233,8 @@ class FDIP {
   uns proc_id = 0;
   uns bp_id = 0;
   Icache_Stage* ic_ref;
-  Op* cur_op;
+  Flag cur_off_path;  // of the FT being looked at
+  Flag cur_conf_off_path;
   Addr last_line_addr;
   Flag warmed_up;
   FDIP_Stat* fdip_stat;
@@ -482,10 +483,6 @@ void inc_icache_hit(Addr line_addr) {
 
 void add_evict_seq(Addr line_addr) {
   g_fdip->add_evict_seq(line_addr);
-}
-
-Op* fdip_get_cur_op() {
-  return g_fdip->get_cur_op();
 }
 
 Counter fdip_get_last_recover_cycle() {
@@ -900,40 +897,39 @@ void FDIP::update() {
   uint32_t ops_per_cycle = 0;
   uint32_t ftq_entry_per_cycle = 0;
   FDIP_Break break_reason = BR_REACH_FTQ_END;
-  bool end_of_block;
   per_cyc_ipref = 0;
-  Op* op = NULL;
+  FT* ft = NULL;
   ASSERT(proc_id, dfe);
-  for (op = decoupled_fe_ftq_iter_get(dfe, ftq_idx, &end_of_block); op != NULL;
-       op = decoupled_fe_ftq_iter_get_next(dfe, ftq_idx, &end_of_block), ops_per_cycle++) {
-    cur_op = op;
+  // one candidate per FT: the line of its start (an FT ends at the line end, so only its last instruction may cross)
+  for (ft = decoupled_fe_ftq_iter_ft(dfe, ftq_idx); ft != NULL; ft = decoupled_fe_ftq_iter_next_ft(dfe, ftq_idx)) {
     Flag emit_new_prefetch = FALSE;
     if (ftq_entry_per_cycle >= IPRF_MAX_FTQ_ENTRY_CYC && ops_per_cycle >= IC_ISSUE_WIDTH) {
       DEBUG(proc_id, "[FDIP%u] Break due to max FTQ entries per cycle\n", bp_id);
       break_reason = BR_MAX_FTQ_ENTRY_CYC;
       break;
     }
+    const FT_Info ft_info = ft_get_ft_info(ft);
+    cur_off_path = ft_info.dynamic_info.first_op_off_path;
+    cur_conf_off_path = ft_info.dynamic_info.first_op_conf_off_path;
+    const uint64_t ghist = ft_info.dynamic_info.first_op_pred_ghist;
     if (!bp_id && (FDIP_UTILITY_HASH_ENABLE || FDIP_UC_SIZE || FDIP_BLOOM_FILTER)) {
       udp->clear_old_seniority_ftq();
-      udp->set_last_bbl_start_addr(op->inst->instruction_addr);
+      udp->set_last_bbl_start_addr(ft_info.static_info.start);
     }
 
-    uint64_t pc_addr = op->inst->instruction_addr;
-    Addr line_addr = op->inst->instruction_addr & ~0x3F;
-    uint64_t ft_id = (op->parent_FT) ? op->parent_FT->get_ft_info().dynamic_info.FT_id : 0;
-    DEBUG(
-        proc_id,
-        "[FDIP%u] ft_id: %llu, op_num: %llu, op->inst->instruction_addr: %llx, line_addr: %llx, last_line_addr: %llx, "
-        "off-path: %d\n",
-        bp_id, (unsigned long long)ft_id, op->op_num, (Addr)op->inst->instruction_addr, line_addr, last_line_addr,
-        op->off_path);
-    UNUSED(ft_id);
+    uint64_t pc_addr = ft_info.static_info.start;
+    Addr line_addr = pc_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
+    ASSERT(proc_id, (ft_last_op_addr(ft) & ~(Addr)(ICACHE_LINE_SIZE - 1)) == line_addr);
+    if (((pc_addr + ft_info.static_info.length - 1) & ~(Addr)(ICACHE_LINE_SIZE - 1)) != line_addr)
+      STAT_EVENT(proc_id, FDIP_FT_CROSSES_LINE);
+    DEBUG(proc_id, "[FDIP%u] ft_id: %llu, start: %llx, line_addr: %llx, last_line_addr: %llx, off-path: %d\n", bp_id,
+          (unsigned long long)ft_info.dynamic_info.FT_id, (Addr)pc_addr, line_addr, last_line_addr, cur_off_path);
     if (line_addr != last_line_addr) {
-      STAT_EVENT(proc_id, FDIP_ATTEMPTED_PREF_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + op->off_path);
-      DEBUG(proc_id, "[FDIP%u] fdip off path: %d, conf off path: %d\n", bp_id, op->off_path, op->conf_off_path);
+      STAT_EVENT(proc_id, FDIP_ATTEMPTED_PREF_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + cur_off_path);
+      DEBUG(proc_id, "[FDIP%u] fdip off path: %d, conf off path: %d\n", bp_id, cur_off_path, cur_conf_off_path);
       if (!bp_id)
         log_stats_path_conf_per_pref_candidate();
-      emit_new_prefetch = determine_usefulness(line_addr, op, op->pred_global_hist[op->bp_pred_level]);
+      emit_new_prefetch = determine_usefulness(line_addr, ghist);
 
       Mem_Req_Type mem_type = is_conf_off_path() ? MRT_FDIPPRFOFF : MRT_FDIPPRFON;
       /* A candidate joins the icache's prefetch queue, which matches its tags ICACHE_LATENCY - 1
@@ -941,7 +937,7 @@ void FDIP::update() {
          here; it resumes at this line next cycle. */
       Flag queued = FALSE;
       if (emit_new_prefetch && !FDIP_PREF_NO_LATENCY) {
-        queued = pref_addto_icache_queue(proc_id, line_addr, bp_id, mem_type, op->off_path, op->conf_off_path,
+        queued = pref_addto_icache_queue(proc_id, line_addr, bp_id, mem_type, cur_off_path, cur_conf_off_path,
                                          g_bp_data->global_hist);
         if (!queued && PREF_RETRY) {
           break_reason = BR_FULL_MEM_REQ_BUF;
@@ -949,11 +945,11 @@ void FDIP::update() {
         }
       }
       if (!emit_new_prefetch)  // TODO: whether to insert the candidate for the subsidiary
-        insert_pref_candidate_to_seniority_ftq(line_addr, op->pred_global_hist[op->bp_pred_level]);
+        insert_pref_candidate_to_seniority_ftq(line_addr, ghist);
       if (!bp_id && (FDIP_UTILITY_HASH_ENABLE || FDIP_UC_SIZE || FDIP_BLOOM_FILTER))
         INC_STAT_EVENT(proc_id, FDIP_SENIORITY_FTQ_ACCUMULATED, udp->seniority_ftq.size());
       if (emit_new_prefetch)
-        STAT_EVENT(proc_id, FDIP_DECIDE_PREF_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + op->off_path);
+        STAT_EVENT(proc_id, FDIP_DECIDE_PREF_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + cur_off_path);
 
       Flag hit = FALSE;
       if (queued) {
@@ -962,8 +958,8 @@ void FDIP::update() {
       } else if (emit_new_prefetch && FDIP_PREF_NO_LATENCY &&
                  mem_pref_probe(proc_id, DEST_ICACHE, pc_addr, TRUE, &hit) && !hit) {
         Mem_Req req;
-        req.off_path = op ? op->off_path : FALSE;
-        req.conf_off_path = op ? op->conf_off_path : FALSE;
+        req.off_path = cur_off_path;
+        req.conf_off_path = cur_conf_off_path;
         req.off_path_confirmed = FALSE;
         req.type = mem_type;
         mem_req_set_types(&req, mem_type);
@@ -972,31 +968,29 @@ void FDIP::update() {
         req.oldest_op_unique_num = (Counter)0;
         req.oldest_op_op_num = (Counter)0;
         req.oldest_op_addr = (Addr)0;
-        req.dirty_l0 = op && op->uop->mem_type == MEM_ST && !op->off_path;
-        req.fdip_pref_off_path = op->off_path;
+        req.dirty_l0 = FALSE;  // an instruction line
+        req.fdip_pref_off_path = cur_off_path;
         req.demand_icache_emitted_cycle = 0;
         req.fdip_emitted_cycle = cycle_count;
         req.ghist = g_bp_data->global_hist;
         if (icache_fill_line(&req)) {
-          STAT_EVENT(proc_id, FDIP_NEW_PREFETCHES_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + op->off_path);
+          STAT_EVENT(proc_id, FDIP_NEW_PREFETCHES_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + cur_off_path);
           if (FDIP_BLOOM_FILTER)
             udp->bloom_inc_new_prefs();  // TODO: still update for the secondary?
         } else
           ASSERT(proc_id, false);
         if (!bp_id)
           log_stats_path_conf_emitted();
-        inc_prefetched_cls(line_addr, Mshr_Req_Result::SUCCESS_NEW, op->off_path, op->conf_off_path);
+        inc_prefetched_cls(line_addr, Mshr_Req_Result::SUCCESS_NEW, cur_off_path, cur_conf_off_path);
       } else {
         fdip_stat->not_prefetch(line_addr);
       }
       last_line_addr = line_addr;
     }
-    if (end_of_block) {
-      ftq_entry_per_cycle++;
-      DEBUG(proc_id, "[FDIP%u] End of block - ftq_entry_per_cycle: %d\n", bp_id, ftq_entry_per_cycle);
-    }
+    ops_per_cycle += ft_info.static_info.n_uops;
+    ftq_entry_per_cycle++;
   }
-  if (!op) {
+  if (!ft) {
     if (!decoupled_fe_ftq_iter_ft_offset(dfe, ftq_idx)) {
       DEBUG(proc_id, "[FDIP%u] Break due to FTQ Empty\n", bp_id);
       break_reason = BR_FTQ_EMPTY;
@@ -1022,13 +1016,12 @@ void FDIP::update() {
 }
 
 Flag FDIP::is_off_path() {
-  ASSERT(proc_id, cur_op);
-  return cur_op->off_path;
+  return cur_off_path;
 }
 
 Flag FDIP::is_conf_off_path() {
   if (CONFIDENCE_ENABLE)
-    return cur_op->conf_off_path;
+    return cur_conf_off_path;
   return FALSE;
 }
 
@@ -1161,14 +1154,14 @@ uint64_t FDIP::get_ftq_occupancy() {
   return (uint64_t)(fdip_stat->ftq_occupancy_blocks) / cycle_count;
 }
 
-void FDIP::determine_usefulness_by_inf_hash(Addr line_addr, Flag* emit_new_prefetch, Op* op, uint64_t ghist) {
+void FDIP::determine_usefulness_by_inf_hash(Addr line_addr, Flag* emit_new_prefetch, uint64_t ghist) {
   uint64_t hashed_line_addr = line_addr;
   if (FDIP_GHIST_HASHING)
     hashed_line_addr = fdip_hash_addr_ghist(line_addr, ghist);
 
-  if (CONFIDENCE_ENABLE && !op->conf_off_path) {
+  if (CONFIDENCE_ENABLE && !cur_conf_off_path) {
     ASSERT(proc_id, !bp_id);
-    DEBUG(proc_id, "emit_new_prefetch confidence on-path fdip_off_path: %d\n", op->off_path);
+    DEBUG(proc_id, "emit_new_prefetch confidence on-path fdip_off_path: %d\n", cur_off_path);
     *emit_new_prefetch = TRUE;
   } else {
     switch (FDIP_UTILITY_PREF_POLICY) {
@@ -1221,15 +1214,15 @@ void FDIP::determine_usefulness_by_inf_hash(Addr line_addr, Flag* emit_new_prefe
   }
 }
 
-void FDIP::determine_usefulness_by_utility_cache(Addr line_addr, Flag* emit_new_prefetch, Op* op, uint64_t ghist) {
+void FDIP::determine_usefulness_by_utility_cache(Addr line_addr, Flag* emit_new_prefetch, uint64_t ghist) {
   Addr uc_line_addr = 0;
   uint64_t hashed_line_addr = line_addr;
   if (FDIP_GHIST_HASHING)
     hashed_line_addr = fdip_hash_addr_ghist(line_addr, ghist);
 
-  if (CONFIDENCE_ENABLE && !op->conf_off_path) {
+  if (CONFIDENCE_ENABLE && !cur_conf_off_path) {
     ASSERT(proc_id, !bp_id);
-    DEBUG(proc_id, "emit_new_prefetch confidence on-path, fdip_off_path: %d\n", op->off_path);
+    DEBUG(proc_id, "emit_new_prefetch confidence on-path, fdip_off_path: %d\n", cur_off_path);
     *emit_new_prefetch = TRUE;
   } else {
     switch (FDIP_UTILITY_PREF_POLICY) {
@@ -1293,21 +1286,21 @@ void FDIP::determine_usefulness_by_utility_cache(Addr line_addr, Flag* emit_new_
   }
 }
 
-void FDIP::determine_usefulness_by_bloom_filter(Addr line_addr, Flag* emit_new_prefetch, Op* op, uint64_t ghist) {
+void FDIP::determine_usefulness_by_bloom_filter(Addr line_addr, Flag* emit_new_prefetch, uint64_t ghist) {
   uint64_t hashed_line_addr = line_addr;
   if (FDIP_GHIST_HASHING)
     hashed_line_addr = fdip_hash_addr_ghist(line_addr, ghist);
 
-  if (CONFIDENCE_ENABLE && !op->conf_off_path) {
+  if (CONFIDENCE_ENABLE && !cur_conf_off_path) {
     ASSERT(proc_id, !bp_id);
-    DEBUG(proc_id, "emit_new_prefetch confidence on-path fdip_off_path: %d\n", op->off_path);
+    DEBUG(proc_id, "emit_new_prefetch confidence on-path fdip_off_path: %d\n", cur_off_path);
     *emit_new_prefetch = TRUE;
   } else {
     void* useful = udp->bloom_lookup(hashed_line_addr);
     if (useful) {
       STAT_EVENT(proc_id, FDIP_BLOOM_HIT);
       *emit_new_prefetch = TRUE;
-      DEBUG(proc_id, "bloom : emit a new prefetch for cl 0x%llx off_path: %u", line_addr, cur_op->off_path ? 1 : 0);
+      DEBUG(proc_id, "bloom : emit a new prefetch for cl 0x%llx off_path: %u", line_addr, cur_off_path ? 1 : 0);
     } else {
       STAT_EVENT(proc_id, FDIP_BLOOM_MISS);
       DEBUG(proc_id, "bloom : do not emit a new prefetch for cl 0x%llx", line_addr);
@@ -1317,13 +1310,13 @@ void FDIP::determine_usefulness_by_bloom_filter(Addr line_addr, Flag* emit_new_p
   }
 }
 
-Flag FDIP::determine_usefulness(Addr line_addr, Op* op, uint64_t ghist) {
+Flag FDIP::determine_usefulness(Addr line_addr, uint64_t ghist) {
   if (!FDIP_UTILITY_HASH_ENABLE && !FDIP_UC_SIZE && !FDIP_BLOOM_FILTER && !FDIP_PERFECT_PREFETCH)
     return TRUE;
 
   Flag emit_new_prefetch = FALSE;
   if (FDIP_PERFECT_PREFETCH) {
-    if (!cur_op->off_path)
+    if (!cur_off_path)
       emit_new_prefetch = TRUE;
     else {
       emit_new_prefetch = buf_map_find(proc_id, line_addr);
@@ -1334,11 +1327,11 @@ Flag FDIP::determine_usefulness(Addr line_addr, Op* op, uint64_t ghist) {
     }
   } else if (udp->get_last_cl_unuseful() != line_addr) {
     if (FDIP_UTILITY_HASH_ENABLE)
-      determine_usefulness_by_inf_hash(line_addr, &emit_new_prefetch, op, ghist);
+      determine_usefulness_by_inf_hash(line_addr, &emit_new_prefetch, ghist);
     else if (FDIP_UC_SIZE)
-      determine_usefulness_by_utility_cache(line_addr, &emit_new_prefetch, op, ghist);
+      determine_usefulness_by_utility_cache(line_addr, &emit_new_prefetch, ghist);
     else if (FDIP_BLOOM_FILTER)
-      determine_usefulness_by_bloom_filter(line_addr, &emit_new_prefetch, op, ghist);
+      determine_usefulness_by_bloom_filter(line_addr, &emit_new_prefetch, ghist);
   }
   return emit_new_prefetch;
 }

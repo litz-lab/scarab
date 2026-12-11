@@ -52,6 +52,7 @@ allocates them once and then hands out pointers every time 'alloc_op' is called.
 #include "frontend/frontend_intf.h"
 #include "frontend/pin_trace_fe.h"
 
+#include "decoupled_frontend.h"
 #include "dyn_inst.h"
 #include "map.h"
 #include "model.h"
@@ -367,6 +368,9 @@ static inline void expand_op_pool() {
   op_pool_init_op(&new_pool[ii]);
 
   op_pool_free_head = &new_pool[0];
-  // leak check (held ops are not leaked)
-  ASSERT(0, op_pool_entries <= OP_POOL_ENTRIES_INC * 128 + op_pool_held_ops);
+  // The FTQ bounds fetch targets, not uops. REP-heavy targets can legitimately
+  // exhaust the ordinary pool allowance while still waiting in the queue.
+  const uns64 allowance = (uns64)op_pool_held_ops + OP_POOL_ENTRIES_INC * 128;
+  if (op_pool_entries > allowance)
+    ASSERT(0, op_pool_entries <= allowance + decoupled_fe_total_ftq_ops());
 }

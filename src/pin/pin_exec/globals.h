@@ -57,10 +57,6 @@ extern bool                      op_mailbox_full;
 // PIN's next batch of ops for scarab, the op staged until the next instruction gives its next address
 // (op_mailbox_full), and the op the decoder builds. In PIN, all are slots of op_ring: the staged op at tail and
 // the built one after it, so staging it after pushing the previous one copies nothing.
-// measurement-only (m-stack): 0 send_ops, 1 empty sends, 2 max batch, 3 stage copies, 4 stage in place, 5 push copies,
-// 6 push in place, 7 pin_decoder_decoded calls, 8 non-null, 9 static runnable checks, 10 static runnable, 11 runtime
-// reason calls, 12 runtime memo hits, 13 runnable size, 14 blocked_cf calls
-extern uint64_t ms_ctr[16];
 struct Pin_Op_Buffer {
 #ifdef SCARAB_IN_PIN
   compressed_op& staged() { return op_ring.at(op_ring.tail); }
@@ -71,7 +67,6 @@ struct Pin_Op_Buffer {
   void push_back(const compressed_op& op) {
     ASSERTX(op_ring.tail - op_ring.head < Op_Ring::SIZE - 1);
     compressed_op& slot = op_ring.at(op_ring.tail++);
-    ms_ctr[&op != &slot ? 5 : 6]++;
     if (&op != &slot) {  // else the staged op, already in place
       ASSERTX(!op_mailbox_full);
       slot = op;
@@ -91,7 +86,6 @@ struct Pin_Op_Buffer {
   void clear() { ops.clear(); }
 #endif
   void stage(const compressed_op& op) {
-    ms_ctr[&op != &staged() ? 3 : 4]++;
     if (&op != &staged())
       staged() = op;
   }

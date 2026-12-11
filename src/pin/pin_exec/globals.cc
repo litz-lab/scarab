@@ -21,8 +21,6 @@
 
 #include "globals.h"
 
-uint64_t ms_ctr[16];
-
 std::ostream* out = &cerr;
 
 CirBuf<ProcState, checkpoints_init_capacity> checkpoints =

@@ -149,14 +149,8 @@ void to_pin(const std::vector<char>& m) {
   q_to_pin.push_back(m);
 }
 
-extern uint64_t ms_ctr[16];
 void send_ops() {
   ASSERTX(op_ring.head == op_ring.published);  // scarab asked for ops having consumed all
-  ms_ctr[0]++;
-  if (op_ring.tail == op_ring.published)
-    ms_ctr[1]++;
-  if (op_ring.tail - op_ring.published > ms_ctr[2])
-    ms_ctr[2] = op_ring.tail - op_ring.published;
   op_ring.published = op_ring.tail;
 }
 

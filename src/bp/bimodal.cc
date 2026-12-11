@@ -42,6 +42,7 @@ namespace {
 
 struct Bimodal_State {
   std::vector<uns8> pht;
+  std::vector<Addr> owner;  // PC that last trained each entry (0 = never trained); stats only
 };
 
 std::vector<Bimodal_State> bimodal_state_all_cores;
@@ -87,11 +88,11 @@ void bp_bimodal_init() {
   bimodal_state_all_cores.resize(NUM_CORES);
   for (auto& bimodal_state : bimodal_state_all_cores) {
     bimodal_state.pht.resize(BIMODAL_ENTRIES, PHT_INIT_VALUE);
+    bimodal_state.owner.resize(BIMODAL_ENTRIES, 0);
   }
 }
 
 uns8 bp_bimodal_pred(Op* op, Bp_Pred_Level pred_level) {
-  (void)pred_level;
   const uns proc_id = op->proc_id;
   const auto& bimodal_state = bimodal_state_all_cores.at(proc_id);
 
@@ -100,6 +101,14 @@ uns8 bp_bimodal_pred(Op* op, Bp_Pred_Level pred_level) {
   const uns8 pht_entry = bimodal_state.pht[pht_index];
   const uns8 pred = pht_entry >> (PHT_CTR_BITS - 1) & 0x1;
 
+  if (pred_level == BP_PRED_L0 && !op->off_path) {
+    const Addr owner = bimodal_state.owner[pht_index];
+    const Stat_Enum base = owner == 0      ? L0_BIMODAL_PRED_COLD_CORRECT
+                           : owner == addr ? L0_BIMODAL_PRED_HIT_CORRECT
+                                           : L0_BIMODAL_PRED_ALIAS_CORRECT;
+    STAT_EVENT(proc_id, base + (pred != op->oracle_info.dir));
+  }
+
   DEBUG(proc_id, "Predicting with bimodal for op_num:%s index:%u\n", unsstr64(op->op_num), pht_index);
   DEBUG(proc_id, "Predicting addr:%s pht:%u pred:%u dir:%u\n", hexstr64s(addr), pht_index, pred, op->oracle_info.dir);
 
@@ -107,7 +116,6 @@ uns8 bp_bimodal_pred(Op* op, Bp_Pred_Level pred_level) {
 }
 
 void bp_bimodal_update(Op* op, Bp_Pred_Level pred_level) {
-  (void)pred_level;
   if (op->uop->cf_type != CF_CBR && op->uop->cf_type != CF_REP) {
     // If op is not a conditional branch/REP, we do not interact with bimodal.
     return;
@@ -127,6 +135,13 @@ void bp_bimodal_update(Op* op, Bp_Pred_Level pred_level) {
         op->oracle_info.dir);
 
   update_pht_entry(bimodal_state.pht, pht_index, op->oracle_info.dir);
+  if (pred_level == BP_PRED_L0) {
+    const Addr owner = bimodal_state.owner[pht_index];
+    STAT_EVENT(proc_id, owner == 0      ? L0_BIMODAL_TRAIN_COLD
+                        : owner == addr ? L0_BIMODAL_TRAIN_HIT
+                                        : L0_BIMODAL_TRAIN_STEAL);
+  }
+  bimodal_state.owner[pht_index] = addr;
 
   DEBUG(proc_id, "Updating addr:%s pht:%u ent:%u dir:%u\n", hexstr64s(addr), pht_index, bimodal_state.pht[pht_index],
         op->oracle_info.dir);

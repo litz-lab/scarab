@@ -60,6 +60,7 @@ ADDRINT           saved_excp_next_eip     = 0;
 Scarab_To_Pin_Msg saved_cmd;
 bool              excp_rewind_msg = false;
 bool lazy_ctxt = false;
+uint64_t ck_ctr[16];
 bool redirect_pending = false;
 Scarab_To_Pin_Msg pending_redirect = {};
 bool capture_pending = false;

@@ -185,6 +185,7 @@ void retire_older_checkpoints(UINT64 uid) {
 }
 
 bool do_fe_recover(Scarab_To_Pin_Msg& cmd) {
+  ck_ctr[6]++;
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "recover curr_uid=%" PRIu64 ", target_uid=%" PRIu64 "\n", uid_ctr,
             cmd.inst_uid);
@@ -217,6 +218,7 @@ bool do_fe_recover(Scarab_To_Pin_Msg& cmd) {
 }
 
 bool do_fe_redirect(Scarab_To_Pin_Msg& cmd) {
+  ck_ctr[5]++;
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "redirect curr_uid=%" PRIu64 ", target_uid=%" PRIu64
             ", target_eip=%llx\n",
@@ -270,6 +272,7 @@ void capture_post_context(INT64 idx, const CONTEXT* ctxt, bool tail_unexecuted) 
                 (tail_unexecuted && i == checkpoints.get_tail_index()),
             "Context for uid %" PRIu64 ": uid %" PRIu64 " after it already executed\n", rec.uid, checkpoints[i].uid);
   PIN_SaveContext(ctxt, rec.ctxt_buf());
+  ck_ctr[4]++;
   rec.ctxt_kind = CTXT_POST;
 }
 }  // namespace
@@ -333,11 +336,13 @@ void main_loop() {
       do_fe_fetch_op(syscall_has_been_sent_to_scarab);
       // scarab fetches past the op before deciding (a branch inside a fetch target); a right-path exception's
       // dummy jump already has its context, a WPNM record needs none
+      ck_ctr[1] += awaiting_cf_decision;
       if (awaiting_cf_decision && checkpoints[checkpoint_index(undecided_cf_uid)].ctxt_kind == CTXT_NONE &&
           !checkpoints[checkpoint_index(undecided_cf_uid)].wrongpath_nop_mode) {
         ASSERTM(0, at_capture_site, "Capture for uid %" PRIu64 " away from a capture site, eip %" PRIx64 "\n",
                 undecided_cf_uid, (uint64_t)next_eip);
         capture_pending = true;
+        ck_ctr[2]++;
         capture_uid = undecided_cf_uid;
       }
       awaiting_cf_decision = false;

@@ -38,4 +38,8 @@ typedef enum Reg_Id_struct {
 
 char* disasm_reg(Reg_Id reg_id);
 
+static inline int reg_is_gpr(unsigned id) {
+  return id >= REG_RAX && id <= REG_R15;
+}
+
 #endif

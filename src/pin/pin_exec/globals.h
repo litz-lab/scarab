@@ -109,6 +109,7 @@ extern bool                      started;
 extern pageTableStruct* page_table;
 // Why the wrong path cannot run the instruction at addr (WPNM_NOT_IN_WPNM: it can); counted per reason.
 Wrongpath_Nop_Mode_Reason wrongpath_block(ADDRINT addr);
+bool wrongpath_runnable(ADDRINT addr);
 void app_image_load(IMG img, void*);
 void app_image_unload(IMG img, void*);
 void clear_blocked_cf();

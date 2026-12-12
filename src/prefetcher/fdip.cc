@@ -969,7 +969,7 @@ void FDIP::update() {
         req.type = mem_type;
         mem_req_set_types(&req, mem_type);
         req.proc_id = proc_id;
-        req.addr = pc_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
+        req.addr = tlb_enabled ? (pc_addr & ~(Addr)(ICACHE_LINE_SIZE - 1)) : line_addr;
         req.oldest_op_unique_num = (Counter)0;
         req.oldest_op_op_num = (Counter)0;
         req.oldest_op_addr = (Addr)0;

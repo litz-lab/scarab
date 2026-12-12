@@ -85,3 +85,18 @@ python3 src/test/check_tlb_legacy.py /path/to/original/run /path/to/disabled/run
 ```
 
 The exact-timing harness links the simulator's MMU and cache replacement code and substitutes a deterministic PTE memory adapter. The integrated tests use the real cache and Ramulator path. `src/test/tlb_frontends.s` runs as a static, freestanding Pin and DynamoRIO fixture. `src/test/tlb_pages.c` and `src/test/run_tlb_calibration.py` provide instruction-page rings, dependent data-page chases and mixed capacity sweeps. The calibration runner accepts `capture`, `simulate` and `native`. Supply the same compiled binary, iteration count and output directory to all three.
+
+The frontend fixture also exercises EIP with nonidentity frames when run with `--tlb_mode timed_walk --tlb_mapping seeded --eip_enable 1 --wp_collect_stats 1`. EIP predicts virtual instruction lines and tracks their issue, fills and evictions by physical cache line.
+
+### Fetch-target queue regression
+
+Repeated-string instructions can leave thousands of micro-ops in queued fetch targets. The operation-pool growth check counts those live micro-ops when the ordinary allowance is exhausted. With the AgentCPU `data_oi_dabstep_hard7_kernel` trace, a 100,000-instruction slice of SimPoint 806 exercises the check. From a run directory with the Golden Cove parameters in `PARAMS.in`, use the extracted SimPoint ZIP as the input.
+
+```sh
+scarab --frontend memtrace --cbp_trace_r0 /path/to/806.zip \
+  --ibtb_mech ittage --roi_marker_dump 0 --use_fetched_count 1 \
+  --tlb_mode timed_walk --memtrace_roi_begin 28200001 \
+  --memtrace_roi_end 28300000 --inst_limit 100000
+```
+
+The pre-fix campaign build reached the pool assertion at instruction 18,290. The corrected run finishes the 100,000-instruction interval.

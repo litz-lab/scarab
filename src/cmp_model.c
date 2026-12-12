@@ -439,6 +439,14 @@ void cmp_retire_hook(Op* op) {
 /* Warm up select microarchitectural structures: BP, icache, dcache, MLC and LLC
  * (memory/mem_warmup.c). No wrong path warmup. */
 
+/* The icache line each core warmed last (valid once warm_ic_line_valid is set). Only
+   mem_warmup_icache changes the icache during warmup, so a repeat access to that line is a hit,
+   and under true LRU it already is its set's most recent line: skipping it changes nothing. */
+static Addr warm_ic_line[MAX_NUM_PROCS];
+static Flag warm_ic_line_valid[MAX_NUM_PROCS];
+static Icache_Data* warm_ic_info[MAX_NUM_PROCS];  // that line's icache_line_info entry (WP_COLLECT_STATS)
+static int warm_globals_proc = -1;
+
 void cmp_warmup(Op* op) {
   uns proc_id = op->proc_id;
   Addr ia = op->inst->instruction_addr;
@@ -448,30 +456,46 @@ void cmp_warmup(Op* op) {
   Icache_Data* line_info = NULL;
 
   // Point the stage and per-core data globals (map_data, g_bp_data, FDIP, ...) at this core:
-  // freeing the op later reads map_data, and FDIP functions need their core set
-  cmp_set_all_stages(proc_id);
-  cmp_set_all_data(proc_id, 0);
+  // freeing the op later reads map_data, and FDIP functions need their core set. Nothing else
+  // moves them during warmup, so they are set again only when the core changes.
+  if (warm_globals_proc != (int)proc_id) {
+    cmp_set_all_stages(proc_id);
+    cmp_set_all_data(proc_id, 0);
+    warm_globals_proc = proc_id;
+  }
 
   // Warmup caches for instructions
   Icache_Stage* ic = &(cmp_model.icache_stage[proc_id]);
-  Flag ic_hit = mem_warmup_icache(proc_id, ia, &dummy_line_addr);
-  if (WP_COLLECT_STATS)
-    line_info = (Icache_Data*)cache_access(&ic->icache_line_info, ia, &dummy_line_addr2, TRUE);
+  const Addr ic_line = ia & ~(Addr)(ICACHE_LINE_SIZE - 1);
+  // A repeat still does the hit work until the line has a recorded hit: FDIP training reads read_count[0] != 0 and
+  // the cnt_useful entry it adds.
+  const Flag hit_work_pending =
+      WP_COLLECT_STATS && FDIP_ENABLE && !(warm_ic_info[proc_id] && warm_ic_info[proc_id]->read_count[0]);
+  const Flag repeat = ICACHE_REPL == REPL_TRUE_LRU && warm_ic_line_valid[proc_id] && warm_ic_line[proc_id] == ic_line &&
+                      !hit_work_pending;
+  if (!repeat) {
+    warm_ic_line[proc_id] = ic_line;
+    warm_ic_line_valid[proc_id] = TRUE;
+    Flag ic_hit = mem_warmup_icache(proc_id, ia, &dummy_line_addr);
+    if (WP_COLLECT_STATS)
+      line_info = (Icache_Data*)cache_access(&ic->icache_line_info, ia, &dummy_line_addr2, TRUE);
 
-  if (!ic_hit) {
-    if (WP_COLLECT_STATS) {
-      Addr repl_line_addr2;
-      line_info = (Icache_Data*)cache_insert(&ic->icache_line_info, proc_id, ia, &dummy_line_addr2, &repl_line_addr2);
-      if (repl_line_addr2 && !line_info->read_count[0])
-        inc_cnt_unuseful(proc_id, repl_line_addr2);
-      line_info->read_count[0] = 0;
+    if (!ic_hit) {
+      if (WP_COLLECT_STATS) {
+        Addr repl_line_addr2;
+        line_info = (Icache_Data*)cache_insert(&ic->icache_line_info, proc_id, ia, &dummy_line_addr2, &repl_line_addr2);
+        if (repl_line_addr2 && !line_info->read_count[0])
+          inc_cnt_unuseful(proc_id, repl_line_addr2);
+        line_info->read_count[0] = 0;
+      }
+    } else {
+      if (WP_COLLECT_STATS && FDIP_ENABLE) {
+        ASSERT(proc_id, line_info);
+        inc_cnt_useful(proc_id, dummy_line_addr, FALSE);
+        line_info->read_count[0] += 1;
+      }
     }
-  } else {
-    if (WP_COLLECT_STATS && FDIP_ENABLE) {
-      ASSERT(proc_id, line_info);
-      inc_cnt_useful(proc_id, dummy_line_addr, FALSE);
-      line_info->read_count[0] += 1;
-    }
+    warm_ic_info[proc_id] = line_info;
   }
 
   // Warmup caches for data

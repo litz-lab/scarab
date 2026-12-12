@@ -21,9 +21,12 @@
 
 #include "analysis_functions.h"
 
+#include <algorithm>
+#include <elf.h>
 #include <map>
 #include <sys/mman.h>
 #include <unordered_set>
+#include <vector>
 
 #include "../pin_lib/decoder.h"
 #include "../pin_lib/gather_scatter_addresses.h"
@@ -35,13 +38,52 @@ static const ADDRINT DUMMY_NOP_BASE = (ADDRINT)0x100;
 
 UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 
-// Images the app loaded (low -> high). PIN never reports its own or the tool's, so no wrong path runs them.
+// Code segments of the images the app loaded (low -> high), from their ELF program headers. PIN never reports its own
+// or the tool's images, so no wrong path runs them, nor an image's data.
+// PinPlay restores the pinball's pages as rwx: every segment is put back to the permissions in its program header,
+// so a wrong-path store into code faults (and is handled) instead of changing the code.
 static std::map<ADDRINT, ADDRINT> app_images;
 void app_image_load(IMG img, void*) {
-  app_images[IMG_LowAddress(img)] = IMG_HighAddress(img);
+  std::vector<Elf64_Phdr> phdrs;
+  if (FILE* f = fopen(IMG_Name(img).c_str(), "rb")) {
+    Elf64_Ehdr eh;
+    if (fread(&eh, sizeof eh, 1, f) == 1 && eh.e_phentsize == sizeof(Elf64_Phdr) &&
+        fseek(f, eh.e_phoff, SEEK_SET) == 0) {
+      phdrs.resize(eh.e_phnum);
+      phdrs.resize(fread(phdrs.data(), sizeof(Elf64_Phdr), eh.e_phnum, f));
+    }
+    fclose(f);
+  }
+  auto first = std::find_if(phdrs.begin(), phdrs.end(), [](const Elf64_Phdr& p) { return p.p_type == PT_LOAD; });
+  if (first == phdrs.end()) {  // no ELF file to read (e.g. [vdso]): the whole image
+    app_images[IMG_LowAddress(img)] = IMG_HighAddress(img);
+    return;
+  }
+  ADDRINT bias = IMG_LowAddress(img) - first->p_vaddr;
+  for (const Elf64_Phdr& p : phdrs) {
+    if (p.p_type != PT_LOAD)
+      continue;
+    ADDRINT lo = (bias + p.p_vaddr) & ~0xFFFUL;
+    ADDRINT hi = (bias + p.p_vaddr + p.p_memsz + 0xFFF) & ~0xFFFUL;
+    if (hi <= lo)
+      continue;
+    if (p.p_flags & PF_X)  // code segment
+      app_images[lo] = hi - 1;
+#ifdef ENABLE_PINPLAY
+    int prot = PROT_READ;
+    if (p.p_flags & PF_W)
+      prot |= PROT_WRITE;
+    if (p.p_flags & PF_X)
+      prot |= PROT_EXEC;
+#if PIN_PRODUCT_VERSION_MAJOR >= 4  // Pin 4: mprotect refuses application memory (ENOMEM) without it
+    prot |= PROT_DIS_APP_ISOL;
+#endif
+    mprotect((void*)lo, hi - lo, prot);
+#endif
+  }
 }
 void app_image_unload(IMG img, void*) {
-  app_images.erase(IMG_LowAddress(img));
+  app_images.erase(app_images.lower_bound(IMG_LowAddress(img)), app_images.upper_bound(IMG_HighAddress(img)));
 }
 static bool in_app_image(ADDRINT addr) {
   auto it = app_images.upper_bound(addr);

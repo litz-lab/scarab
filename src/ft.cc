@@ -659,9 +659,12 @@ FT* ft_warmup_alloc(uns proc_id) {
 void ft_warmup_add_op(FT* ft, Op* op) {
   op->off_path = FALSE;
   op->conf_off_path = FALSE;
+  op_pred_attach(op);
   // On path, the prediction an FT ends on is the outcome (as FT::build sets it for a prebuilt FT).
-  op->bp_pred_main.pred_npc = op->oracle_info.npc;
-  op->bp_pred_main.pred = op->oracle_info.dir;
+  if (op_needs_pred_state(op)) {
+    op->pred->bp_pred_main.pred_npc = op->oracle_info.npc;
+    op->pred->bp_pred_main.pred = op->oracle_info.dir;
+  }
   ft->add_op(op);
 }
 

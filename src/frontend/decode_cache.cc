@@ -89,24 +89,31 @@ DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
   return it == pcs[proc_id].end() ? nullptr : it->second.current;
 }
 
-static void note_fetch(uns proc_id, uint64_t pc, PcEntry& e, uint64_t inst_uid) {
-  if (e.fetched != e.current) {
-    e.fetched = e.current;
-    e.fetched_uid = inst_uid;
-    if (WP_VIRTUAL_NOPS && fetched_pcs[proc_id].emplace(pc, &e).second)
-      STAT_EVENT(proc_id, WP_VNOP_INDEX_INSERT);
-  }
+// true on the PC's first fetch (or first since its encoding changed)
+static bool note_fetch(PcEntry& e, uint64_t inst_uid) {
+  if (e.fetched == e.current)
+    return false;
+  e.fetched = e.current;
+  e.fetched_uid = inst_uid;
+  return true;
+}
+
+__attribute__((noinline)) static void index_fetched(uns proc_id, uint64_t pc, const PcEntry* e) {
+  if (fetched_pcs[proc_id].emplace(pc, e).second)
+    STAT_EVENT(proc_id, WP_VNOP_INDEX_INSERT);
 }
 
 void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid) {
   auto it = pcs[proc_id].find(pc);
   if (it == pcs[proc_id].end() || !it->second.current)  // a PT fake or trace patch decodes nothing
     return;
-  note_fetch(proc_id, pc, it->second, inst_uid);
+  if (note_fetch(it->second, inst_uid) && WP_VIRTUAL_NOPS)
+    index_fetched(proc_id, pc, &it->second);
 }
 
 void decode_cache_note_fetch_entry(uns proc_id, const DecodedInst* decoded, uint64_t inst_uid) {
-  note_fetch(proc_id, decoded->trace_pc, *decoded->pc_entry, inst_uid);
+  if (note_fetch(*decoded->pc_entry, inst_uid) && WP_VIRTUAL_NOPS)
+    index_fetched(proc_id, decoded->trace_pc, decoded->pc_entry);
 }
 
 DecodedInst* decode_cache_current(const DecodedInst* decoded) {

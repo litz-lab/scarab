@@ -94,6 +94,7 @@ typedef enum Wrongpath_Nop_Mode_Reason_enum {
   WPNM_REASON_WRONG_PATH_UNSUPPORTED,  // far transfer, IRET, system/interrupt/IO, or no scarab op type
   WPNM_FAKE_NOP,
   WPNM_FAKE_JMP,
+  WPNM_WP_VNOP,  // memtrace wrong path: never-fetched bytes up to the next fetched inst or the line end, one op
   WPNM_NUM_REASONS
 } Wrongpath_Nop_Mode_Reason;
 

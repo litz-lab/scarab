@@ -973,4 +973,11 @@ DEF_STAT(TOPDOWN_MACHINE_CLEARS_BOUND, COUNT, NO_RATIO)
 
 DEF_STAT(H2P_SEEN_MAIN, COUNT, NO_RATIO)
 
+// memtrace wrong path: never-fetched code as WPNM_WP_VNOP runs
+DEF_STAT(  WP_VNOP_RUN, COUNT, NO_RATIO  )
+DEF_STAT(  WP_VNOP_EXIT, COUNT, NO_RATIO  )
+DEF_STAT(  WP_VNOP_BYTES, COUNT, NO_RATIO  )
+DEF_STAT(  WP_VNOPS_FETCHED, COUNT, NO_RATIO  )
+DEF_STAT(  WP_VNOP_INDEX_INSERT, COUNT, NO_RATIO  )
+
 /*******************************************************************/

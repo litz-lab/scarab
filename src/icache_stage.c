@@ -640,6 +640,22 @@ Flag fill_icache_stage_data(int requested, Stage_Data* sd) {
   ASSERT(ic->proc_id, ft_op_buffer_can_fetch_op(ic));
 
   while (requested && ft_op_buffer_can_fetch_op(ic)) {
+    // a WPNM_WP_VNOP op takes an issue slot per DUMMY_NOP_SIZE bytes and is dropped
+    Op* op = ft_op_buffer_peek(ic);
+    if (!ic->vnop_pending && op->inst->fake_inst_reason == WPNM_WP_VNOP) {
+      ASSERT(ic->proc_id, sd == &ic->sd);
+      ft_op_buffer_pop(ic);
+      ic->vnop_pending = (op->inst->size + DUMMY_NOP_SIZE - 1) / DUMMY_NOP_SIZE;
+      ft_free_op(op);
+    }
+    if (ic->vnop_pending) {
+      uns slots = MIN2(ic->vnop_pending, (uns)requested);
+      ic->vnop_pending -= slots;
+      ic->vnop_slots += slots;
+      requested -= slots;
+      INC_STAT_EVENT(ic->proc_id, WP_VNOPS_FETCHED, slots);
+      continue;
+    }
     sd->ops[sd->op_count] = ft_op_buffer_pop(ic);
     sd->op_count++;
     requested--;
@@ -655,15 +671,15 @@ void icache_serve_ops() {
   ASSERT(ic->proc_id, ic->line);
   ASSERT(ic->proc_id, ic->line_addr);
 
-  int requested = ic->sd.max_op_count - ic->sd.op_count;
+  int requested = ic->sd.max_op_count - ic->sd.op_count - ic->vnop_slots;
   Flag ft_has_ended = fill_icache_stage_data(requested, &ic->sd);
-  ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count || ft_has_ended);
+  ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count || ft_has_ended);
 
   if (ft_has_ended) {
     ASSERT(ic->proc_id, !ft_op_buffer_can_fetch_op(ic));
   } else {
     ASSERT(ic->proc_id, ft_op_buffer_can_fetch_op(ic));
-    ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count);
+    ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count);
   }
 
   // process the fetched ops
@@ -697,7 +713,7 @@ Icache_State icache_serving_actions(Break_Reason* break_fetch) {
   if (!ICACHE_FETCH_ACROSS_FETCH_TARGET && ic->lookups_per_cycle_count == 0 && ft_op_buffer_can_fetch_op(ic)) {
     occupied_lookup_buffer = 1;
   }
-  while (ic->sd.op_count < ic->sd.max_op_count) {
+  while (ic->sd.op_count + ic->vnop_slots < ic->sd.max_op_count) {
     if (ft_op_buffer_can_fetch_op(ic)) {
       icache_serve_ops();
     } else if (ic->fetch_barrier_pending) {
@@ -729,14 +745,14 @@ Icache_State icache_serving_actions(Break_Reason* break_fetch) {
   }
 
   if (ft_op_buffer_can_fetch_op(ic)) {
-    ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count);
+    ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count);
     *break_fetch = BREAK_ICACHE_ISSUE_WIDTH;
     return ICACHE_SERVING;
   } else if (ic->fetch_barrier_pending) {
     *break_fetch = BREAK_ICACHE_STALLED;
     return ICACHE_STALLED;
   } else {
-    ASSERT(ic->proc_id, ic->sd.op_count == ic->sd.max_op_count);
+    ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count);
     *break_fetch = BREAK_ICACHE_ISSUE_WIDTH;
     return ICACHE_STAGE_RESTEER;
   }
@@ -959,6 +975,7 @@ void update_icache_stage() {
   }
   ic->lookups_per_cycle_count = 0;
   ic->topdown_on_path_fetched = 0;
+  ic->vnop_slots = 0;
   if (UOP_CACHE_ENABLE) {
     uc->lookups_per_cycle_count = 0;
   }

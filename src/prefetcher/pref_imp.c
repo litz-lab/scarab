@@ -21,7 +21,7 @@
 
 /***************************************************************************************
  * File         : prefetcher/pref_imp.c
- * Description  : Indirect Memory Prefetcher (Yu et al., MICRO 2015), A[B[i]] only.
+ * Description  : Indirect Memory Prefetcher (Yu et al., MICRO 2015): A[B[i]], A[B[C[i]]], ...
  *
  *   ADDR(A[B[i]]) = (B[i] << shift) + base                          (paper Eq. 2)
  *
@@ -53,8 +53,14 @@
  *   (not only streams) allocates a PT entry.
  *
  *   Levels (--pref_imp_levels, 1 = A[B[i]], 2 = A[B[C[i]]], ...): each PT entry has one
- *   pattern per level. The input of the next level is the value read at this level's address.
- *   Every level is learned the same way and may be a pointer (shift 0, base 0).
+ *   pattern (shift, base) per level. The input of a level is the value read at the address
+ *   of the level before; every level is learned, graded and prefetched the same way, and may
+ *   be a pointer (shift 0, base 0). Nothing else about the data structure is assumed.
+ *
+ *   Ways (--pref_imp_ways): one index stream may feed several arrays, A[B[i]] and D[B[i]], with
+ *   different element sizes. Each way of a PT entry is its own chain of levels, fed by the same
+ *   index values. Way w starts its IPD once the ways before it have a pattern, and skips their
+ *   (shift, base), so the shift order of imp_shift[] no longer hides a second pattern.
  *
  *   Values are used only when hardware has them: the value of a load that hit the L1, and
  *   memory whose line is in the L1. A load that missed has no value yet, so IMP learns
@@ -88,18 +94,17 @@
 
 #define DEBUG(proc_id, args...) _DEBUG(proc_id, DEBUG_PREF, ##args)
 
-#define IMP_NSHIFT 4      // paper: {2, 3, 4, -3}; -3 (bit vectors) not modeled; 0 = pointer
+#define IMP_NSHIFT 4
 #define IMP_IPD_MISSES 8  // misses recorded per index value
 #define IMP_PENDING 64
 #define IMP_DIST_INIT 4  // adaptive distance (--pref_imp_dist 0): start, limit, graded accesses per step
 #define IMP_DIST_MAX 128
 #define IMP_DIST_WINDOW 64
-#define IMP_LEVEL2_MAX_LINES 64  // level 2: lines prefetched per range at most (a long list would flush the L1)
 
 #define IMP_CONF_WINDOW 8  // recent index values awaiting their A[B[i]] (OoO: may arrive late)
 #define IMP_CONF_THRESH 4  // confirmations needed before prefetching
 
-static const uns imp_shift[IMP_NSHIFT] = {3, 2, 4, 0};
+static const uns imp_shift[IMP_NSHIFT] = {2, 3, 4, 0};
 
 typedef struct Imp_Entry_struct {
   Addr pc;
@@ -117,35 +122,51 @@ typedef struct Imp_Entry_struct {
   uns64 pred_idx[IMP_CONF_WINDOW];     // predictions: index value B[i] -> expect A[B[i]] soon
   Flag pred_pending[IMP_CONF_WINDOW];  // TRUE: prediction not graded yet
   uns pred_next;                       // next slot to write (round robin)
-  Flag pred_bound[IMP_CONF_WINDOW];    // TRUE: the next element, A[B[i]+1], was read too
-  uns bounds_cnt;                      // range: +1 next element read too, -1 not (0..7)
   uns size;                            // bytes of the element A[B[i]] (from the load that reads it)
   uns dist, adapt_n, adapt_miss;       // adaptive distance: current, graded accesses and late ones in this window
 } Imp_Entry;
 
+/* A prefetch waiting for its input value: the value at va, once that line is in the L1, gives
+ * the address e->base + (value << e->shift). Level 1: va is B[i+dist]; level k+1: va is the
+ * address level k prefetched. */
 typedef struct {
-  Addr idx_va;    // address of B[i+dist]: its line must be in the L1 before the value is used
-  uns64 idx_val;  // value of B[i+dist] (came with the load)
-  uns shift;
-  Addr base;
-  uns level2_lines;  // level 2: lines left to prefetch at idx_val, an address made from the prefetched line idx_va
-  Imp_Entry* next;   // pattern of the next level (NULL: none)
-} Imp_Pending;       // idx_va == 0: empty
+  Addr va;       // 0: empty
+  uns size;      // bytes of the value at va
+  Imp_Entry* e;  // pattern the value is the input of
+} Imp_Pending;
 
 /* Prefetch Table, fully associative with LRU (paper: 16 entries); NULL when IMP is off.
- * Levels: entry ii + k * PREF_IMP_PT_ENTRIES holds the pattern of level k + 1 of entry ii. Its
- * input is the value read at the address of the level before; it is learned the same way. */
+ * imp_pt[ii], ii < PREF_IMP_PT_ENTRIES, is the entry of a load PC (pc, stream, distance) and the
+ * level-1 pattern of its way 0. Its other patterns are at ii + n * PREF_IMP_PT_ENTRIES, with
+ * n = way * PREF_IMP_LEVELS + level: the levels of a way follow each other. The input of a
+ * level is the value read at the address of the level before; it is learned the same way. */
 static Imp_Entry* imp_pt;
+
+#define IMP_TOTAL (PREF_IMP_WAYS * PREF_IMP_LEVELS * PREF_IMP_PT_ENTRIES)
+
+static inline uns imp_level(const Imp_Entry* e) {  // 0 = level 1
+  return (e - imp_pt) / PREF_IMP_PT_ENTRIES % PREF_IMP_LEVELS;
+}
 
 /* The pattern of the next level (NULL: e is the last level, --pref_imp_levels) */
 static Imp_Entry* imp_next_level(Imp_Entry* e) {
-  Imp_Entry* next = e + PREF_IMP_PT_ENTRIES;
-  return next < imp_pt + PREF_IMP_LEVELS * PREF_IMP_PT_ENTRIES ? next : NULL;
+  return imp_level(e) + 1 < PREF_IMP_LEVELS ? e + PREF_IMP_PT_ENTRIES : NULL;
 }
+
+/* The entry of the load PC that e belongs to */
+static inline Imp_Entry* imp_root(Imp_Entry* e) {
+  return &imp_pt[(e - imp_pt) % PREF_IMP_PT_ENTRIES];
+}
+
+/* The level-1 pattern of way w of a load PC's entry */
+static inline Imp_Entry* imp_way(Imp_Entry* root, uns w) {
+  return root + w * PREF_IMP_LEVELS * PREF_IMP_PT_ENTRIES;
+}
+
 static HWP_Info* imp_hwp_info;
 static HWP_Type imp_dest;
 
-static Imp_Pending imp_pend[IMP_PENDING];  // A prefetches waiting for their index line
+static Imp_Pending imp_pend[IMP_PENDING];  // prefetches waiting for the line of their input value
 static uns imp_pend_next;
 
 /* Reads application memory (pin/pin_lib/decoder.cc). Only scarab_in_pin has it: the other
@@ -178,19 +199,17 @@ static inline Flag imp_addr_ok(uns8 proc_id, Addr addr) {
   return addr == convert_to_cmp_addr(proc_id, addr & N_BIT_MASK(NUM_ADDR_NON_SIGN_EXTEND_BITS));
 }
 
-/* Prefetch A[B[i+dist]]; the caller made sure the index line is in the L1.
+/* Read the input value of p and prefetch the address its pattern gives; the caller made sure
+ * the line of the value is in the L1. If the next level has a confident pattern too, the
+ * prefetched address is its input: park it until that line arrives (A[B[C[i]]], ...).
  * Returns FALSE only if the prefetch queue is full (retry later). */
-static Flag imp_issue(uns8 proc_id, Imp_Pending* pp) {
-  /* Range lines: one line per call to the queue; the entry keeps what is left for a retry.
-   * After the last one the code below prefetches one more line, the line after the range. */
-  for (; pp->level2_lines; pp->level2_lines--, pp->idx_val += DCACHE_LINE_SIZE) {
-    if (!pref_addto_dest_req_queue(proc_id, imp_dest, pp->idx_val >> LOG2(DCACHE_LINE_SIZE), imp_hwp_info->id))
-      return FALSE;
-    STAT_EVENT(proc_id, PREF_IMP_PREF_ISSUED);
-  }
+static Flag imp_issue(uns8 proc_id, const Imp_Pending* p) {
+  Imp_Entry* e = p->e;
 
-  const Imp_Pending p = *pp;
-  const Addr target = p.base + (p.idx_val << p.shift);
+  if (!e->found || e->hit_cnt < IMP_CONF_THRESH)
+    return TRUE;  // the pattern is gone (entry replaced): drop it
+
+  const Addr target = e->base + (imp_read_mem(p->va, p->size) << e->shift);
   if (!imp_addr_ok(proc_id, target))
     return TRUE;  // bad target: drop it
 
@@ -199,67 +218,30 @@ static Flag imp_issue(uns8 proc_id, Imp_Pending* pp) {
 
   STAT_EVENT(proc_id, PREF_IMP_PREF_ISSUED);
 
-  /* Next level (--pref_imp_levels): the value v at A[B[i]] gives the next address with the
-   * next pattern, base + (v << shift); a pointer is base 0, shift 0. Range: if the program
-   * also reads A[B[i]+1] (e.g., CSR offsets[u], offsets[u+1]), prefetch the lines up to its
-   * address; else only one line. The request waits in the pending table, like any index
-   * line, until the line of A[B[i]] is in the L1. */
-  Imp_Entry* e2 = p.next;
+  Imp_Entry* next = imp_next_level(e);
 
-  if (e2 && e2->found && e2->hit_cnt >= IMP_CONF_THRESH) {
-    const Imp_Entry* e1 = e2 - PREF_IMP_PT_ENTRIES;  // this level
-    const uns size = MIN2(e1->size, 8);
-    const Flag range = e1->bounds_cnt >= IMP_CONF_THRESH;
-    const uns64 v = imp_read_mem(target, size);
-    const Addr ptr = e2->base + (v << e2->shift);
-    const Addr end = range ? e2->base + (imp_read_mem(target + size, size) << e2->shift) : ptr + 1;
-
-    if (ptr < end && imp_addr_ok(proc_id, ptr)) {
-      const uns64 lines = ((end - 1) >> LOG2(DCACHE_LINE_SIZE)) - (ptr >> LOG2(DCACHE_LINE_SIZE)) + 1;
-      const Imp_Pending p2 = {target, ptr, 0, 0, (uns)MIN2(lines, IMP_LEVEL2_MAX_LINES)};
-      imp_pend[imp_pend_next++ % IMP_PENDING] = p2;
-
-      /* a level after that (--pref_imp_levels > 2): the same request one level deeper. v is to
-       * e2 what B[i] is to level 1, so it takes this path again with e3 as the next pattern. */
-      Imp_Entry* e3 = imp_next_level(e2);
-
-      if (e3 && e3->found && e3->hit_cnt >= IMP_CONF_THRESH) {
-        const Imp_Pending p3 = {target, v, e2->shift, e2->base, 0, e3};
-        imp_pend[imp_pend_next++ % IMP_PENDING] = p3;
-      }
-    }
+  if (next && next->found && next->hit_cnt >= IMP_CONF_THRESH && e->size && e->size <= 8) {
+    const Imp_Pending p2 = {target, e->size, next};
+    imp_pend[imp_pend_next++ % IMP_PENDING] = p2;
   }
-
-  /* A[B[i]] + 1 element in the next line (e.g., CSR bounds offsets[u], offsets[u+1]):
-   * prefetch that line too, best effort (dropped if the queue is full) */
-  const Addr next = target + (1 << p.shift);
-
-  if ((next >> LOG2(DCACHE_LINE_SIZE)) != (target >> LOG2(DCACHE_LINE_SIZE)) &&
-      pref_addto_dest_req_queue(proc_id, imp_dest, next >> LOG2(DCACHE_LINE_SIZE), imp_hwp_info->id))
-
-    STAT_EVENT(proc_id, PREF_IMP_PREF_ISSUED);
-
   return TRUE;
 }
 
-static Flag imp_idx_line_ready(uns8 proc_id, Addr idx_va) {
+static Flag imp_line_ready(uns8 proc_id, Addr va) {
   Addr line;
-  return cache_access(&cmp_model.dcache_stage[proc_id].dcache, idx_va, &line, FALSE) != NULL;
+  return cache_access(&cmp_model.dcache_stage[proc_id].dcache, va, &line, FALSE) != NULL;
 }
 
-/* Issue waiting A prefetches whose index line has reached the L1, until the queue is full */
+/* Issue waiting prefetches whose input line has reached the L1, until the queue is full */
 static void imp_retry_pending(uns8 proc_id) {
   for (uns ii = 0; ii < IMP_PENDING; ii++) {
     Imp_Pending* p = &imp_pend[ii];
 
-    if (!p->idx_va || !imp_idx_line_ready(proc_id, p->idx_va))
-      continue;
-    /* level 2 also reads the next pointer (end), which may be in the next line */
-    if (p->level2_lines && !imp_idx_line_ready(proc_id, p->idx_va + 15))
+    if (!p->va || !imp_line_ready(proc_id, p->va))
       continue;
 
-    Imp_Pending q = *p;
-    p->idx_va = 0;  // free the slot first: imp_issue() may park a level-2 entry
+    const Imp_Pending q = *p;
+    p->va = 0;  // free the slot first: imp_issue() may park the next level
 
     if (!imp_issue(proc_id, &q)) {
       *p = q;
@@ -280,7 +262,8 @@ void pref_imp_init(HWP* hwp) {
   imp_hwp_info = hwp->hwp_info;
   imp_dest = pref_hwp_instance_dest(hwp, PREF_TRAIN_LEVEL_DCACHE);
   ASSERTM(0, PREF_IMP_LEVELS >= 1, "--pref_imp_levels must be at least 1\n");
-  imp_pt = (Imp_Entry*)calloc(PREF_IMP_LEVELS * PREF_IMP_PT_ENTRIES, sizeof(Imp_Entry));  // all levels
+  ASSERTM(0, PREF_IMP_WAYS >= 1, "--pref_imp_ways must be at least 1\n");
+  imp_pt = (Imp_Entry*)calloc(IMP_TOTAL, sizeof(Imp_Entry));  // all ways and levels
   hwp->hwp_info->enabled = TRUE;
 }
 
@@ -293,42 +276,46 @@ static inline Addr imp_base_of(Addr miss_addr, uns64 idx, uns shift) {
   return miss_addr - (idx << shift);
 }
 
-/* IPD: a pattern is found when a miss after idx[0] and a miss after idx[1]
- * are explained by the same (shift, base). */
-static Flag imp_ipd_match(Imp_Entry* e) {
-  if (e->idx[0] == e->idx[1])
-    return FALSE;  // identical indices match under every shift -> meaningless
+/* A level-1 pattern that another way of the same load PC already has */
+static Flag imp_dup(Imp_Entry* e, uns shift, Addr base) {
+  if (imp_level(e))
+    return FALSE;  // deeper levels have different inputs: the same pattern is not a duplicate
 
-  Flag found = FALSE;
+  for (uns w = 0; w < PREF_IMP_WAYS; w++) {
+    const Imp_Entry* o = imp_way(imp_root(e), w);
 
-  for (uns s = 0; s < IMP_NSHIFT; s++) {
-    const uns shift = imp_shift[s];
-
-    for (uns a = 0; a < e->nmiss[0]; a++) {
-      const Addr base0 = imp_base_of(e->miss[0][a], e->idx[0], shift);
-
-      for (uns b = 0; b < e->nmiss[1]; b++) {
-        const Addr base1 = imp_base_of(e->miss[1][b], e->idx[1], shift);
-
-        if (base0 != base1)
-          continue;
-
-        /* A[B[i]] and A[B[i]+1] (CSR bounds) both match: keep the lowest base, A[B[i]] */
-        if (!found || base0 < e->base)
-          e->base = base0;
-
-        e->shift = shift;
-        found = TRUE;
-      }
-    }
-
-    if (found)
+    if (o != e && o->found && o->shift == shift && o->base == base)
       return TRUE;
   }
   return FALSE;
 }
 
-/* A new input value of a pattern (level 1: B[i]; level 2: the value read at A[B[i]]) */
+/* IPD: a pattern is found when a miss after idx[0] and a miss after idx[1]
+ * are explained by the same (shift, base) that no other way has. */
+static Flag imp_ipd_match(Imp_Entry* e) {
+  if (e->idx[0] == e->idx[1])
+    return FALSE;  // identical indices match under every shift -> meaningless
+
+  for (uns s = 0; s < IMP_NSHIFT; s++) {
+    const uns shift = imp_shift[s];
+
+    for (uns a = 0; a < e->nmiss[0]; a++) {
+      const Addr base = imp_base_of(e->miss[0][a], e->idx[0], shift);
+
+      for (uns b = 0; b < e->nmiss[1]; b++) {
+        if (base != imp_base_of(e->miss[1][b], e->idx[1], shift) || imp_dup(e, shift, base))
+          continue;
+
+        e->shift = shift;
+        e->base = base;
+        return TRUE;
+      }
+    }
+  }
+  return FALSE;
+}
+
+/* A new input value of a pattern (level 1: B[i]; level k+1: the value read at level k's address) */
 static void imp_input(uns8 proc_id, Imp_Entry* e, uns64 ld_val) {
   /* IPD: record B[i], B[i+1]; on the next index access, match */
   if (!e->found) {
@@ -358,14 +345,8 @@ static void imp_input(uns8 proc_id, Imp_Entry* e, uns64 ld_val) {
   if (e->pred_pending[k] && e->hit_cnt > 0)
     e->hit_cnt--;  // the old prediction in this slot never came true: wrong
 
-  if (e->pred_bound[k])  // range: was A[B[i]+1] read too?
-    e->bounds_cnt += e->bounds_cnt < 7;
-  else
-    e->bounds_cnt -= e->bounds_cnt > 0;
-
   e->pred_idx[k] = ld_val;
   e->pred_pending[k] = TRUE;
-  e->pred_bound[k] = FALSE;
 }
 
 /* ld_val: value this load read (B[i] for an index load). */
@@ -373,11 +354,11 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
   if (!imp_pt)
     return;
 
-  imp_retry_pending(proc_id);  // issue waiting A prefetches whose index line has arrived
+  imp_retry_pending(proc_id);  // issue waiting prefetches whose input line has arrived
 
   /* IPD: a miss may be A[B[k]] for any index value recorded so far */
   if (!hit) {
-    for (uns ii = 0; ii < PREF_IMP_LEVELS * PREF_IMP_PT_ENTRIES; ii++) {
+    for (uns ii = 0; ii < IMP_TOTAL; ii++) {
       Imp_Entry* c = &imp_pt[ii];
 
       for (uns k = 0; k < c->nidx; k++) {
@@ -391,7 +372,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
   }
 
   /* Confidence, grade: does this access match a pending prediction A[B[i]]? */
-  for (uns ii = 0; ii < PREF_IMP_LEVELS * PREF_IMP_PT_ENTRIES; ii++) {
+  for (uns ii = 0; ii < IMP_TOTAL; ii++) {
     Imp_Entry* c = &imp_pt[ii];
 
     if (!c->found)
@@ -401,10 +382,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
       if (!c->pred_pending[k])
         continue;  // empty or already graded
 
-      const Addr predicted = c->base + (c->pred_idx[k] << c->shift);
-      if (c->size && va == predicted + c->size)
-        c->pred_bound[k] = TRUE;  // the next element is read too (range)
-      if (va != predicted)
+      if (va != c->base + (c->pred_idx[k] << c->shift))
         continue;  // not this one
 
       c->pred_pending[k] = FALSE;  // correct
@@ -415,10 +393,13 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
       if (imp_next_level(c) && hit && size <= 8)
         imp_input(proc_id, imp_next_level(c), ld_val);
 
-      /* grade the distance only where a prefetch was possible: dist elements into the stream */
-      if (!PREF_IMP_DIST && c->hit_cnt >= IMP_CONF_THRESH && c->stream_hits >= c->dist) {
+      /* grade the distance (level 1, any way) only where a prefetch was possible: dist
+       * elements into the stream */
+      Imp_Entry* r = imp_root(c);
+
+      if (!PREF_IMP_DIST && !imp_level(c) && c->hit_cnt >= IMP_CONF_THRESH && r->stream_hits >= r->dist) {
         Addr line;
-        imp_adapt_dist(c, !hit && !cache_access(&mem->uncores[proc_id].mlc->cache, va, &line, FALSE));
+        imp_adapt_dist(r, !hit && !cache_access(&mem->uncores[proc_id].mlc->cache, va, &line, FALSE));
       }
       if (c->hit_cnt < 7)
         c->hit_cnt++;
@@ -438,9 +419,10 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
 
   if (!e) {
     e = lru;
-    for (Imp_Entry* l = e; l; l = imp_next_level(l))  // all its levels
+    for (Imp_Entry* l = e; l < imp_pt + IMP_TOTAL; l += PREF_IMP_PT_ENTRIES)  // all its ways and levels
       memset(l, 0, sizeof(*l));
     e->pc = load_PC;
+    e->dist = PREF_IMP_DIST ? PREF_IMP_DIST : IMP_DIST_INIT;  // 0 = adaptive
   }
 
   e->last_use = cycle_count;
@@ -452,28 +434,26 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
   if ((!e->found && e->stream_hits < PREF_IMP_STREAM_THRESH) || size > 8)
     return;  // the stream check is only needed to find the pattern
 
-  /* 2. IPD and confidence. A load that missed has no value yet. */
-  if (hit)
-    imp_input(proc_id, e, ld_val);
-
-  if (!e->found || e->hit_cnt < IMP_CONF_THRESH)
-    return;  // not confident yet: no prefetch
-
-  /* 3. prefetch A[B[i + dist]] once B[i + dist] is in the L1 */
-  if (!e->dist)
-    e->dist = PREF_IMP_DIST ? PREF_IMP_DIST : IMP_DIST_INIT;  // 0 = adaptive
-  const Addr idx_va = va + e->dist * size;
-  Imp_Pending p = {idx_va, imp_read_mem(idx_va, size), e->shift, e->base, 0, imp_next_level(e)};
-  const Flag line_ready = imp_idx_line_ready(proc_id, p.idx_va);
-
-  /* Index line in the L1 -> B[i+dist] is usable: prefetch now */
-  if (line_ready) {
-    const Flag queued = imp_issue(proc_id, &p);
-    if (queued)
-      return;
+  /* 2. IPD and confidence, every way. A load that missed has no value yet. A way starts
+   * once the ways before it have their pattern (imp_dup() keeps them different). */
+  for (uns w = 0; hit && w < PREF_IMP_WAYS; w++) {
+    imp_input(proc_id, imp_way(e, w), ld_val);
+    if (!imp_way(e, w)->found)
+      break;
   }
 
-  /* Not issued yet (line missing or queue full) -> park it; imp_retry_pending() retries
-   * once the index line is in the L1. IMP never fetches index lines itself. */
-  imp_pend[imp_pend_next++ % IMP_PENDING] = p;
+  /* 3. prefetch A[B[i + dist]] of every confident way once B[i + dist] is in the L1. Else
+   * (line missing or queue full) park it; imp_retry_pending() retries. IMP never fetches
+   * index lines itself. */
+  for (uns w = 0; w < PREF_IMP_WAYS; w++) {
+    Imp_Entry* pat = imp_way(e, w);
+
+    if (!pat->found || pat->hit_cnt < IMP_CONF_THRESH)
+      continue;
+
+    const Imp_Pending p = {va + e->dist * size, size, pat};
+
+    if (!imp_line_ready(proc_id, p.va) || !imp_issue(proc_id, &p))
+      imp_pend[imp_pend_next++ % IMP_PENDING] = p;
+  }
 }

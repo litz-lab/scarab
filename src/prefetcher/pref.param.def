@@ -214,5 +214,7 @@ DEF_PARAM(pref_imp_stream_thresh        , PREF_IMP_STREAM_THRESH           , uns
 // prefetch distance in index elements: on B[i], prefetch A[B[i + dist]] (paper max: 16);
 // 0 = adaptive, per load PC
 DEF_PARAM(pref_imp_dist                 , PREF_IMP_DIST                    , uns     , uns     , 0    , )
-// levels of indirection: 1 = A[B[i]], 2 = A[B[C[i]]] (also a pointer at A[B[i]], e.g., CSR), ...
+// levels of indirection: 1 = A[B[i]], 2 = A[B[C[i]]], ...
 DEF_PARAM(pref_imp_levels               , PREF_IMP_LEVELS                  , uns     , uns     , 2    , )
+// patterns per load PC at level 1 (A[B[i]] and D[B[i]] from one index stream), each with its own levels
+DEF_PARAM(pref_imp_ways                 , PREF_IMP_WAYS                    , uns     , uns     , 2    , )

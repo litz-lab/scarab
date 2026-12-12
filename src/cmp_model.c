@@ -553,3 +553,15 @@ static void cmp_measure_chip_util() {
       exec->fus_busy || mem->uncores[exec->proc_id].num_outstanding_l1_accesses > 0 || dc->idle_cycle > cycle_count;
   perf_pred_core_busy(exec->proc_id, chip_busy);
 }
+
+void cmp_warm_pte(uns core, Addr pa) {
+  Cache* cache = &cmp_model.dcache_stage[core].dcache;
+  Addr base, victim;
+  if (cache_access(cache, pa, &base, TRUE))
+    return;
+  warmup_uncore(core, pa, FALSE);
+  Dcache_Data* line = (Dcache_Data*)cache_insert(cache, core, pa, &base, &victim);
+  if (line->dirty)
+    warmup_uncore(core, victim, TRUE);
+  memset(line, 0, sizeof(*line));
+}

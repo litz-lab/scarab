@@ -437,6 +437,11 @@ Flag dcache_fill_line(Mem_Req* req) {
 
   /* update cacheline fields and wake up dependent ops */
   dcache_fill_process_cacheline(req, data);
+  if (req->type == MRT_PTW) {
+    STAT_EVENT(req->proc_id, req->mlc_hit ? TLB_PTW_MLC : req->l1_hit ? TLB_PTW_LLC : TLB_PTW_DRAM);
+    INC_STAT_EVENT(req->proc_id, TLB_PTW_BYTES, DCACHE_LINE_SIZE);
+    tlb_pte_fill(req->proc_id, req->addr, cycle_count);
+  }
 
   cycle_count = old_cycle_count;
   return SUCCESS;
@@ -877,6 +882,13 @@ static inline Dcache_Data* dcache_fill_get_cacheline(Mem_Req* req) {
     }
   }
 
+  if (tlb_enabled && repl_line_valid) {
+    Flag evicting_table = !!(repl_line_addr & (1ULL << 57));
+    if (req->type == MRT_PTW && !evicting_table)
+      STAT_EVENT(dc->proc_id, TLB_PTW_EVICTS_DATA);
+    if (req->type != MRT_PTW && evicting_table)
+      STAT_EVENT(dc->proc_id, TLB_DATA_EVICTS_PTW);
+  }
   // The victim is final past the writeback check (a failed writeback returns
   // NULL above and the fill retries). A prefetched line evicted with
   // HW_prefetch still set was never demand-used.
@@ -900,6 +912,8 @@ static inline Dcache_Data* dcache_fill_get_cacheline(Mem_Req* req) {
   ASSERT(dc->proc_id, ((int)req->mlc_hit + (int)req->l1_hit) < 2);
 
   STAT_EVENT(dc->proc_id, DCACHE_FILL);
+  if (req->type == MRT_PTW)
+    return data;
   INC_STAT_EVENT(dc->proc_id, DATA_LD_CYCLES_ONPATH + req->off_path, cycle_count - req->emitted_cycle);
   if (req->mlc_hit) {
     STAT_EVENT(dc->proc_id, DATA_LD_MLC_ACCESSES_ONPATH + req->off_path);
@@ -1007,4 +1021,18 @@ static inline void dcache_fill_process_cacheline(Mem_Req* req, Dcache_Data* data
 
   ASSERT(dc->proc_id, data->read_count[0] || data->read_count[1] || data->write_count[0] || data->write_count[1] ||
                           req->off_path || data->prefetch || data->HW_prefetch);
+}
+
+Ptw_Read_Result dcache_read_pte(uns core, Addr line) {
+  Dcache_Stage* stage = &cmp_model.dcache_stage[core];
+  uns bank = BANK(line, DCACHE_BANKS, DCACHE_LINE_SIZE);
+  if (!get_read_port_line(&stage->ports[bank], line))
+    return PTW_RETRY;
+  Addr base;
+  if (cache_access(&stage->dcache, line, &base, TRUE) || PERFECT_DCACHE)
+    return PTW_L1D_HIT;
+  if (!new_mem_req(MRT_PTW, core, line, DCACHE_LINE_SIZE, DCACHE_CYCLES - !!DCACHE_CYCLES, NULL, dcache_fill_line,
+                   unique_count, NULL))
+    return PTW_RETRY;
+  return PTW_ISSUED;
 }

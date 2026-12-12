@@ -34,6 +34,8 @@
 #include "globals/global_defs.h"
 #include "globals/global_types.h"
 
+#include "memory/tlb.h"
+
 #include "dyn_inst.h"
 #include "ft_info.h"
 #include "op_info.h"

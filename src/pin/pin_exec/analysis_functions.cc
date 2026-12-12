@@ -67,7 +67,7 @@ void app_image_load(IMG img, void*) {
     ADDRINT hi = (bias + p.p_vaddr + p.p_memsz + 0xFFF) & ~0xFFFUL;
     if (hi <= lo)
       continue;
-    if (p.p_flags & PF_X)
+    if (p.p_flags & PF_X)  // code segment
       app_images[lo] = hi - 1;
 #ifdef ENABLE_PINPLAY
     int prot = PROT_READ;

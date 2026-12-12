@@ -84,3 +84,9 @@ python3 src/test/check_tlb_legacy.py /path/to/original/run /path/to/disabled/run
 ```
 
 The exact-timing harness links the simulator's MMU and cache replacement code and substitutes a deterministic PTE memory adapter. The integrated tests use the real cache and Ramulator path. `src/test/tlb_frontends.s` runs as a static, freestanding Pin and DynamoRIO fixture. `src/test/tlb_pages.c` and `src/test/run_tlb_calibration.py` provide instruction-page rings, dependent data-page chases and mixed capacity sweeps. The calibration runner accepts `capture`, `simulate` and `native`. Supply the same compiled binary, iteration count and output directory to all three.
+
+EIP predicts virtual instruction lines and tracks their issue, fills and evictions by physical cache line. Core-sharded traces containing multiple processes exercise this distinction even when both processes use the same virtual addresses.
+
+To test FDIP, D-JOLT, FNL+MMA and EIP separately, run
+`python3 src/test/check_tlb_iprefetch.py /path/to/scarab /path/to/two-pid-trace.zip`.
+Supply a core-sharded memtrace that interleaves processes on overlapping virtual pages and exercises instruction-cache hits and fills.

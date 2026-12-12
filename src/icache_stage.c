@@ -458,7 +458,8 @@ void prefetcher_update_on_icache_access(Flag icache_hit) {
   if (tlb_enabled && ic->fetch_excluded)
     return;
   if (EIP_ENABLE)
-    eip_prefetch(ic->proc_id, ic->fetch_addr, icache_hit, 0, ic->off_path, op_count[ic->proc_id]);
+    eip_prefetch(ic->proc_id, ic->fetch_addr, icache_physical_fetch(), icache_hit, 0, ic->off_path,
+                 op_count[ic->proc_id]);
   if (DJOLT_ENABLE)
     djolt_prefetch(ic->proc_id, ic->fetch_addr, icache_hit, 0);
   if (FNLMMA_ENABLE)

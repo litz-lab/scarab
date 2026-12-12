@@ -40,6 +40,7 @@
 
 #include "libs/hash_lib.h"
 #include "libs/list_lib.h"
+#include "memory/tlb.h"
 #include "prefetcher/fdip.h"
 
 #include "statistics.h"
@@ -78,6 +79,7 @@ uint32_t L1I_WAY = 0;
 
 /* Timing entries of queued prefetches, recorded once they are sent (eip_pref_issued). */
 struct Eip_Timing {
+  uint64_t virtual_line;
   uint32_t source_set;
   uint32_t source_way;
 };
@@ -445,6 +447,7 @@ uint64_t l1i_get_src_entangled_hist_table(uint64_t line_addr, uint32_t pos_hist,
 
 // We do not have access to the MSHR, so we aproximate it using this structure
 typedef struct __l1i_timing_mshr_entry {
+  uint64_t virtual_line;  // correlation target in the virtual instruction stream
   bool valid;           // 1 bit
   uint64_t tag;         // L1I_TIMING_MSHR_TAG_BITS bits
   uint32_t source_set;  // 8 bits
@@ -457,6 +460,7 @@ typedef struct __l1i_timing_mshr_entry {
 
 // We do not have access to the cache, so we aproximate it using this structure
 typedef struct __l1i_timing_cache_entry {
+  uint64_t virtual_line;  // correlation target in the virtual instruction stream
   bool valid;           // 1 bit
   uint64_t tag;         // L1I_TIMING_CACHE_TAG_BITS bits
   uint32_t source_set;  // 8 bits
@@ -521,7 +525,7 @@ uint32_t l1i_get_invalid_timing_cache_entry(uint64_t line_addr) {
   return L1I_WAY;
 }
 
-void l1i_add_timing_entry(uint64_t line_addr, uint32_t source_set, uint32_t source_way) {
+void l1i_add_timing_entry(uint64_t line_addr, uint64_t virtual_line, uint32_t source_set, uint32_t source_way) {
   // First find for coalescing
   if (l1i_find_timing_mshr_entry(line_addr) < L1I_TIMING_MSHR_SIZE)
     return;
@@ -529,6 +533,7 @@ void l1i_add_timing_entry(uint64_t line_addr, uint32_t source_set, uint32_t sour
     return;
 
   uint32_t i = l1i_get_invalid_timing_mshr_entry();
+  l1i_timing_mshr_table[eip_proc_id][i].virtual_line = virtual_line;
   l1i_timing_mshr_table[eip_proc_id][i].valid = true;
   l1i_timing_mshr_table[eip_proc_id][i].tag = line_addr & L1I_TIMING_MSHR_TAG_MASK;
   l1i_timing_mshr_table[eip_proc_id][i].source_set = source_set;
@@ -551,6 +556,7 @@ void l1i_move_timing_entry(uint64_t line_addr) {
     uint32_t index_cache = l1i_get_invalid_timing_cache_entry(line_addr);
     l1i_timing_cache_table[eip_proc_id][set][index_cache].valid = true;
     l1i_timing_cache_table[eip_proc_id][set][index_cache].tag = (line_addr >> L1I_SET_BITS) & L1I_TIMING_CACHE_TAG_MASK;
+    l1i_timing_cache_table[eip_proc_id][set][index_cache].virtual_line = 0;  // no EIP source to train on eviction
     l1i_timing_cache_table[eip_proc_id][set][index_cache].source_way = L1I_ENTANGLED_TABLE_WAYS;
     l1i_timing_cache_table[eip_proc_id][set][index_cache].accessed = true;
     DEBUG(eip_proc_id, "fill timing_cache_entry at set %u index %u for 0x%lx icache_line_addr 0x%lx\n", set,
@@ -561,6 +567,8 @@ void l1i_move_timing_entry(uint64_t line_addr) {
   uint64_t index_cache = l1i_get_invalid_timing_cache_entry(line_addr);
   l1i_timing_cache_table[eip_proc_id][set][index_cache].valid = true;
   l1i_timing_cache_table[eip_proc_id][set][index_cache].tag = (line_addr >> L1I_SET_BITS) & L1I_TIMING_CACHE_TAG_MASK;
+  l1i_timing_cache_table[eip_proc_id][set][index_cache].virtual_line =
+      l1i_timing_mshr_table[eip_proc_id][index_mshr].virtual_line;
   l1i_timing_cache_table[eip_proc_id][set][index_cache].source_set =
       l1i_timing_mshr_table[eip_proc_id][index_mshr].source_set;
   l1i_timing_cache_table[eip_proc_id][set][index_cache].source_way =
@@ -573,13 +581,15 @@ void l1i_move_timing_entry(uint64_t line_addr) {
 }
 
 // returns if accessed
-bool l1i_invalid_timing_cache_entry(uint64_t line_addr, uint32_t &source_set, uint32_t &source_way) {
+bool l1i_invalid_timing_cache_entry(uint64_t line_addr, uint64_t &virtual_line, uint32_t &source_set,
+                                    uint32_t &source_way) {
   uint32_t set = line_addr % L1I_SET;
   uint32_t way = l1i_find_timing_cache_entry(line_addr);
   ASSERT(eip_proc_id, way < L1I_WAY);
   l1i_timing_cache_table[eip_proc_id][set][way].valid = false;
   DEBUG(eip_proc_id, "invalidate timing_cache_entry at set %u index %u for 0x%lx icache_line_addr 0x%lx\n", set, way,
         line_addr, line_addr << LOG2(ICACHE_LINE_SIZE));
+  virtual_line = l1i_timing_cache_table[eip_proc_id][set][way].virtual_line;
   source_set = l1i_timing_cache_table[eip_proc_id][set][way].source_set;
   source_way = l1i_timing_cache_table[eip_proc_id][set][way].source_way;
   return l1i_timing_cache_table[eip_proc_id][set][way].accessed;
@@ -638,12 +648,13 @@ bool l1i_ongoing_accessed_request(uint64_t line_addr) {
   return l1i_timing_mshr_table[eip_proc_id][index].accessed;
 }
 
-uint64_t l1i_get_latency_timing_mshr(uint64_t line_addr, uint32_t &pos_hist) {
+uint64_t l1i_get_latency_timing_mshr(uint64_t line_addr, uint32_t &pos_hist, uint64_t &virtual_line) {
   uint32_t index = l1i_find_timing_mshr_entry(line_addr);
   if (index == L1I_TIMING_MSHR_SIZE)
     return 0;
   if (!l1i_timing_mshr_table[eip_proc_id][index].accessed)
     return 0;
+  virtual_line = l1i_timing_mshr_table[eip_proc_id][index].virtual_line;
   pos_hist = l1i_timing_mshr_table[eip_proc_id][index].pos_hist;
   return l1i_get_latency(cycle_count, l1i_timing_mshr_table[eip_proc_id][index].timestamp);
 }
@@ -1008,26 +1019,41 @@ void init_eip(uns proc_id) {
   l1i_init_entangled_table();
 }
 
-void eip_prefetch(uns proc_id, uint64_t v_addr, uint8_t cache_hit, uint8_t prefetch_hit, Flag off_path,
-                  uint64_t op_num) {
+/* EIP learns virtual instruction sequences. Its timing table follows physical I-cache lines. */
+static void queue_eip_prefetch(uns proc_id, Addr va, Flag off_path, uint32_t source_set, uint32_t source_way) {
+  Addr pa = va;
+  if (tlb_enabled && !tlb_prefetch_addr(proc_id, tlb_current_asid(proc_id), TLB_FETCH, va, &pa))
+    return;
+  uint64_t physical_line = pa >> LOG2(ICACHE_LINE_SIZE);
+  if (l1i_ongoing_request(physical_line) ||
+      !pref_queue_icache_lines(proc_id, va, pa, EIP_PREF_ID, MRT_IPRF, off_path, FALSE, 0))
+    return;
+  DEBUG(proc_id, "queued EIP prefetch for VA %llx, physical line %lx\n", va, physical_line);
+  if (!off_path)
+    eip_queued[physical_line] = {va >> LOG2(ICACHE_LINE_SIZE), source_set, source_way};
+}
+
+void eip_prefetch(uns proc_id, uint64_t v_addr, Addr physical_addr, uint8_t cache_hit, uint8_t prefetch_hit,
+                  Flag off_path, uint64_t op_num) {
   l1i_current_op_num = op_num;
+  const uint64_t physical_line = physical_addr >> LOG2(ICACHE_LINE_SIZE);
   uint64_t line_addr = v_addr >> LOG2(ICACHE_LINE_SIZE);
   DEBUG(proc_id,
         "eip_prefetch 0x%lx, icache_line_addr 0x%lx line_addr 0x%lx, cache hit %d, prefetch_hit %d, "
         "l1i_find_timing_cache_entry %lu\n",
-        v_addr, v_addr & ~0x3F, line_addr, cache_hit, prefetch_hit, l1i_find_timing_cache_entry(line_addr));
+        v_addr, v_addr & ~0x3F, line_addr, cache_hit, prefetch_hit, l1i_find_timing_cache_entry(physical_line));
 
   if (!cache_hit)
     ASSERT(eip_proc_id, !prefetch_hit);
   if (!cache_hit)
-    ASSERT(eip_proc_id, l1i_find_timing_cache_entry(line_addr) == L1I_WAY);
+    ASSERT(eip_proc_id, l1i_find_timing_cache_entry(physical_line) == L1I_WAY);
   if (cache_hit)
-    ASSERT(eip_proc_id, l1i_find_timing_cache_entry(line_addr) < L1I_WAY);
+    ASSERT(eip_proc_id, l1i_find_timing_cache_entry(physical_line) < L1I_WAY);
 
   l1i_stats_table[proc_id][(line_addr & L1I_STATS_TABLE_MASK)].accesses++;
   if (!cache_hit) {
     l1i_stats_table[proc_id][(line_addr & L1I_STATS_TABLE_MASK)].misses++;
-    if (l1i_ongoing_request(line_addr) && !l1i_is_accessed_timing_entry(line_addr)) {
+    if (l1i_ongoing_request(physical_line) && !l1i_is_accessed_timing_entry(physical_line)) {
       l1i_stats_table[proc_id][(line_addr & L1I_STATS_TABLE_MASK)].late++;
     }
   }
@@ -1052,14 +1078,7 @@ void eip_prefetch(uns proc_id, uint64_t v_addr, uint8_t cache_hit, uint8_t prefe
     l1i_stats_basic_blocks[bb_size]++;
   for (uint32_t i = 1; i <= bb_size; i++) {
     uint64_t pf_addr = v_addr + i * (1 << LOG2(ICACHE_LINE_SIZE));
-    if (!l1i_ongoing_request(pf_addr >> LOG2(ICACHE_LINE_SIZE))) {
-      if (pref_addto_icache_queue(eip_proc_id, pf_addr, EIP_PREF_ID, MRT_IPRF, off_path, FALSE, 0)) {
-        DEBUG(proc_id, "queued (BB pref) for v_addr 0x%lx,line_addr 0x%lx  pf_addr 0x%lx, unique_count: %llu\n", v_addr,
-              v_addr & ~0x3F, pf_addr, unique_count);
-        if (!off_path)
-          eip_queued[pf_addr >> LOG2(ICACHE_LINE_SIZE)] = {0, L1I_ENTANGLED_TABLE_WAYS};
-      }
-    }
+    queue_eip_prefetch(proc_id, pf_addr, off_path, 0, L1I_ENTANGLED_TABLE_WAYS);
   }
 
   // Queue entangled and basic block of entangled prefetches
@@ -1075,15 +1094,8 @@ void eip_prefetch(uns proc_id, uint64_t v_addr, uint8_t cache_hit, uint8_t prefe
         l1i_stats_basic_blocks_ent[bb_size]++;
       for (uint32_t i = 0; i <= bb_size; i++) {
         uint64_t pf_line_addr = entangled_line_addr + i;
-        if (!l1i_ongoing_request(pf_line_addr)) {
-          if (pref_addto_icache_queue(eip_proc_id, pf_line_addr << LOG2(ICACHE_LINE_SIZE), EIP_PREF_ID, MRT_IPRF,
-                                      off_path, FALSE, 0)) {
-            DEBUG(proc_id, "queued (Entangled pref) for 0x%lx, unique_count: %llu\n",
-                  pf_line_addr << LOG2(ICACHE_LINE_SIZE), unique_count);
-            if (!off_path)
-              eip_queued[pf_line_addr] = {source_set, (i == 0) ? source_way : L1I_ENTANGLED_TABLE_WAYS};
-          }
-        }
+        queue_eip_prefetch(proc_id, pf_line_addr << LOG2(ICACHE_LINE_SIZE), off_path, source_set,
+                           i == 0 ? source_way : L1I_ENTANGLED_TABLE_WAYS);
       }
     }
   }
@@ -1122,20 +1134,20 @@ void eip_prefetch(uns proc_id, uint64_t v_addr, uint8_t cache_hit, uint8_t prefe
     if ((l1i_find_hist_entry(line_addr) == L1I_HIST_TABLE_ENTRIES)) {
       pos_hist = l1i_add_hist_table(line_addr);
     } else {
-      if (!cache_hit && !l1i_ongoing_accessed_request(line_addr)) {
+      if (!cache_hit && !l1i_ongoing_accessed_request(physical_line)) {
         pos_hist = l1i_add_hist_table(line_addr);
       }
     }
   }
 
   // Add miss in the latency table
-  if (!cache_hit && !l1i_ongoing_request(line_addr) && !off_path) {
-    l1i_add_timing_entry(line_addr, 0, L1I_ENTANGLED_TABLE_WAYS);
+  if (!cache_hit && !l1i_ongoing_request(physical_line) && !off_path) {
+    l1i_add_timing_entry(physical_line, line_addr, 0, L1I_ENTANGLED_TABLE_WAYS);
   }
 
   uint32_t source_set = 0;
   uint32_t source_way = L1I_ENTANGLED_TABLE_WAYS;
-  l1i_access_timing_entry(line_addr, pos_hist, source_set, source_way);
+  l1i_access_timing_entry(physical_line, pos_hist, source_set, source_way);
 
   // Update confidence if late
   if (source_way < L1I_ENTANGLED_TABLE_WAYS) {
@@ -1157,7 +1169,7 @@ void eip_pref_issued(Addr addr, Flag sent) {
   if (it == eip_queued.end())
     return;
   if (sent)
-    l1i_add_timing_entry(it->first, it->second.source_set, it->second.source_way);
+    l1i_add_timing_entry(it->first, it->second.virtual_line, it->second.source_set, it->second.source_way);
   eip_queued.erase(it);
 }
 
@@ -1185,31 +1197,33 @@ void eip_recover(uns proc_id, uint64_t recovery_op_num) {
   l1i_consecutive_count = 0;
 }
 
-void eip_cache_fill(uns proc_id, uint64_t v_addr, uint64_t evicted_v_addr) {
+void eip_cache_fill(uns proc_id, uint64_t fill_addr, uint64_t evicted_addr) {
   eip_proc_id = proc_id;
-  uint64_t line_addr = (v_addr >> LOG2(ICACHE_LINE_SIZE));
-  uint64_t evicted_line_addr = (evicted_v_addr >> LOG2(ICACHE_LINE_SIZE));
-  DEBUG(proc_id, "eip_cache_fill 0x%lx, icache_line_addr 0x%lx line_addr 0x%lx, evicted_v_addr 0x%lx\n", v_addr,
-        v_addr & ~0x3F, line_addr, evicted_v_addr);
+  uint64_t physical_line = (fill_addr >> LOG2(ICACHE_LINE_SIZE));
+  uint64_t evicted_line_addr = (evicted_addr >> LOG2(ICACHE_LINE_SIZE));
+  DEBUG(proc_id, "eip_cache_fill 0x%lx, icache_line_addr 0x%lx line_addr 0x%lx, evicted_addr 0x%lx\n", fill_addr,
+        fill_addr & ~0x3F, physical_line, evicted_addr);
 
   // Line is in cache
-  if (evicted_v_addr) {
+  if (evicted_addr) {
     uint32_t source_set = 0;
     uint32_t source_way = L1I_ENTANGLED_TABLE_WAYS;
-    bool accessed = l1i_invalid_timing_cache_entry(evicted_line_addr, source_set, source_way);
+    uint64_t evicted_virtual_line;
+    bool accessed = l1i_invalid_timing_cache_entry(evicted_line_addr, evicted_virtual_line, source_set, source_way);
     if (!accessed) {
-      l1i_stats_table[proc_id][(evicted_line_addr & L1I_STATS_TABLE_MASK)].wrong++;
+      l1i_stats_table[proc_id][(evicted_virtual_line & L1I_STATS_TABLE_MASK)].wrong++;
     }
     if (source_way < L1I_ENTANGLED_TABLE_WAYS) {
       // If accessed hit, but if not wrong
-      l1i_update_confidence_entangled_table(source_set, source_way, evicted_line_addr, accessed);
+      l1i_update_confidence_entangled_table(source_set, source_way, evicted_virtual_line, accessed);
     }
   }
 
   uint32_t pos_hist = L1I_HIST_TABLE_ENTRIES;
-  uint64_t latency = l1i_get_latency_timing_mshr(line_addr, pos_hist);
+  uint64_t line_addr = 0;  // virtual line that initiated the access
+  uint64_t latency = l1i_get_latency_timing_mshr(physical_line, pos_hist, line_addr);
 
-  l1i_move_timing_entry(line_addr);
+  l1i_move_timing_entry(physical_line);
 
   // Get and update entangled
   if (latency && pos_hist < L1I_HIST_TABLE_ENTRIES) {

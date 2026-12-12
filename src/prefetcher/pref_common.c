@@ -570,12 +570,17 @@ Flag pref_addto_icache_queue(uns8 proc_id, Addr line_addr, uns8 bp_id, Mem_Req_T
 
 Flag pref_addto_icache_queue_asid(uns8 proc_id, uns asid, Addr line_addr, uns8 bp_id, Mem_Req_Type type, Flag off_path,
                                   Flag conf_off_path, uns32 ghist) {
-  Addr virtual_line = line_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
-  if (tlb_enabled && !tlb_prefetch_addr(proc_id, asid, TLB_FETCH, line_addr, &line_addr))
+  Addr pa = line_addr;
+  if (tlb_enabled && !tlb_prefetch_addr(proc_id, asid, TLB_FETCH, line_addr, &pa))
     return TRUE;
+  return pref_queue_icache_lines(proc_id, line_addr, pa, bp_id, type, off_path, conf_off_path, ghist);
+}
+
+Flag pref_queue_icache_lines(uns8 proc_id, Addr va, Addr pa, uns8 bp_id, Mem_Req_Type type, Flag off_path,
+                             Flag conf_off_path, uns32 ghist) {
   Pref_Mem_Req req = {.proc_id = proc_id,
-                      .virtual_line = virtual_line,
-                      .line_addr = line_addr >> LOG2(ICACHE_LINE_SIZE) << LOG2(ICACHE_LINE_SIZE),
+                      .virtual_line = va & ~(Addr)(ICACHE_LINE_SIZE - 1),
+                      .line_addr = pa & ~(Addr)(ICACHE_LINE_SIZE - 1),
                       .global_hist = ghist,
                       .prefetcher_id = bp_id,
                       .rdy_cycle = cycle_count + ICACHE_LATENCY - 1,

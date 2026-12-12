@@ -104,6 +104,7 @@ void recover_ft_op_buffer(Icache_Stage* ic) {
   }
   buf->ops.swap(survivors);
   buf->head = 0;
+  ic->vnop_slots_left = 0;  // WPNM_WP_VNOP ops are all off the path
 
   if (buf->ops.size() && flushed) {
     Op* op = buf->ops[buf->ops.size() - 1];

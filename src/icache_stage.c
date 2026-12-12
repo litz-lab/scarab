@@ -640,6 +640,21 @@ Flag fill_icache_stage_data(int requested, Stage_Data* sd) {
   ASSERT(ic->proc_id, ft_op_buffer_can_fetch_op(ic));
 
   while (requested && ft_op_buffer_can_fetch_op(ic)) {
+    if (WP_VIRTUAL_NOPS && ft_op_buffer_peek(ic)->inst->fake_inst_reason == WPNM_WP_VNOP) {
+      // it takes this cycle's issue slots, one per DUMMY_NOP_SIZE bytes, and is dropped once they are all taken
+      ASSERT(ic->proc_id, sd == &ic->sd);
+      Op* op = ft_op_buffer_peek(ic);
+      if (!ic->vnop_slots_left)
+        ic->vnop_slots_left = (op->inst->size + DUMMY_NOP_SIZE - 1) / DUMMY_NOP_SIZE;
+      uns slots = MIN2(ic->vnop_slots_left, (uns)requested);
+      ic->vnop_slots_left -= slots;
+      sd->max_op_count -= slots;
+      requested -= slots;
+      INC_STAT_EVENT(ic->proc_id, WP_VNOPS_FETCHED, slots);
+      if (!ic->vnop_slots_left)
+        ft_free_op(ft_op_buffer_pop(ic));
+      continue;
+    }
     sd->ops[sd->op_count] = ft_op_buffer_pop(ic);
     sd->op_count++;
     requested--;
@@ -959,6 +974,8 @@ void update_icache_stage() {
   }
   ic->lookups_per_cycle_count = 0;
   ic->topdown_on_path_fetched = 0;
+  if (WP_VIRTUAL_NOPS)  // WPNM_WP_VNOP ops took slots off the last cycle's issue width
+    ic->sd.max_op_count = IC_ISSUE_WIDTH;
   if (UOP_CACHE_ENABLE) {
     uc->lookups_per_cycle_count = 0;
   }

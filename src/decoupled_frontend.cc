@@ -646,7 +646,7 @@ void Decoupled_FE::update() {
           return;
         current_ft_to_push = alloc_ft(proc_id, bp_id);
         ASSERT(proc_id, !current_ft_to_push->has_unread_ops());
-        while (current_ft_to_push->get_end_reason() == FT_NOT_ENDED) {
+        while (current_ft_to_push->open()) {
           auto build_event =
               current_ft_to_push->build([](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
                                         [](uns8 pid, uns8 bid, Op* op) -> bool {
@@ -1087,7 +1087,7 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
   // set the current op number as the beginning op count of this off-path divergence
   set_off_path_op_num(current_ft_to_push->get_last_op()->op_num + 1);
   // patching/modify the current FT with off-path op if current FT not ended
-  while (current_ft_to_push->get_end_reason() == FT_NOT_ENDED) {
+  while (current_ft_to_push->open()) {
     auto build_event =
         current_ft_to_push->build([](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
                                   [](uns8 pid, uns8 bid, Op* op) -> bool {
@@ -1107,5 +1107,5 @@ void Decoupled_FE::redirect_to_off_path(FT_PredictResult result) {
     next_state = INACTIVE;
     exit_on_off_path = true;
   }
-  ASSERT(proc_id, current_ft_to_push->get_end_reason() != FT_NOT_ENDED);
+  ASSERT(proc_id, !current_ft_to_push->open());
 }

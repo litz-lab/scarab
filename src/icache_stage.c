@@ -639,8 +639,9 @@ Flag fill_icache_stage_data(int requested, Stage_Data* sd) {
   ASSERT(ic->proc_id, requested && requested <= sd->max_op_count - sd->op_count);
   ASSERT(ic->proc_id, ft_op_buffer_can_fetch_op(ic));
 
+  const Flag vnops = WP_VIRTUAL_NOPS;  // a local, so the loop is unswitched on it
   while (requested && ft_op_buffer_can_fetch_op(ic)) {
-    if (WP_VIRTUAL_NOPS && ft_op_buffer_peek(ic)->inst->fake_inst_reason == WPNM_WP_VNOP) {
+    if (vnops && ft_op_buffer_peek(ic)->inst->fake_inst_reason == WPNM_WP_VNOP) {
       // it takes this cycle's issue slots, one per DUMMY_NOP_SIZE bytes, and is dropped once they are all taken
       ASSERT(ic->proc_id, sd == &ic->sd);
       Op* op = ft_op_buffer_peek(ic);

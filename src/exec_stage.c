@@ -52,6 +52,7 @@
 #include "cmp_model.h"
 #include "exec_ports.h"
 #include "issue_queue.h"
+#include "load_value_pred.h"
 #include "map.h"
 #include "map_rename.h"
 #include "statistics.h"
@@ -538,6 +539,8 @@ static inline void exec_stage_process_op(Op* op) {
   }
 
   op_set_exec_cycle(op, cycle_count + abs(op->uop->latency));
+  if ((LOAD_VALUE_PRED_SCHEME || LOAD_ADDR_PRED_SCHEME) && !op->off_path)
+    load_pred_note_consumer_issue(op);
   op->exec_count++;
   if (op->uop->mem_type == NOT_MEM)
     op_set_done_cycle(op, op_get_exec_cycle(op));

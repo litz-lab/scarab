@@ -170,6 +170,22 @@ void load_pred_retire_stats(Op* op) {
     STAT_EVENT(op->proc_id, LOAD_PRED_TIMELY);
     INC_STAT_EVENT(op->proc_id, LOAD_PRED_SAVED_CYCLES, real - pred);
   }
+  // realized benefit: the first consumer issued before the load's own result was ready
+  Counter first = op->load_pred_first_consumer_issue;
+  if (op->load_value_predicted && first && first < real) {
+    STAT_EVENT(op->proc_id, LOAD_PRED_CONSUMER_EARLY);
+    INC_STAT_EVENT(op->proc_id, LOAD_PRED_CONSUMER_EARLY_CYCLES, real - first);
+  }
+}
+
+void load_pred_note_consumer_issue(Op* op) {
+  for (uns i = 0; i < op->num_srcs; i++) {
+    Src_Info* src = &op->src_info[i];
+    Op* prod = src->op;
+    if (src->type == REG_DATA_DEP && prod && prod->unique_num == src->unique_num && prod->load_value_predicted &&
+        !prod->load_pred_first_consumer_issue)
+      prod->load_pred_first_consumer_issue = cycle_count;
+  }
 }
 
 /*

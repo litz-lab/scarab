@@ -118,6 +118,7 @@ void recover_load_predictors(void);
  */
 void predicted_load_schedule_recovery(Op* op, Counter recovery_cycle);
 void load_pred_retire_stats(Op* op);
+void load_pred_note_consumer_issue(Op* op);
 
 #ifdef __cplusplus
 }

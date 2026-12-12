@@ -21,7 +21,7 @@
 
 /***************************************************************************************
  * File         : prefetcher/pref_imp.h
- * Description  : Indirect Memory Prefetcher (Yu et al., MICRO 2015), A[B[i]] only.
+ * Description  : Indirect Memory Prefetcher (Yu et al., MICRO 2015): A[B[i]], A[B[C[i]]], ...
  ***************************************************************************************/
 #ifndef __PREF_IMP_H__
 #define __PREF_IMP_H__

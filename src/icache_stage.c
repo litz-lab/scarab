@@ -918,11 +918,13 @@ void execute_coupled_FSM() {
                  cur_data->max_op_count > cur_data->op_count ? cur_data->max_op_count - cur_data->op_count : 0);
   STAT_EVENT(ic->proc_id, FETCH_0_OPS + cur_data->op_count);
   STAT_EVENT(ic->proc_id, ST_BREAK_DONT + break_fetch);
-  if (!ic->off_path)
+  if (!ic->off_path) {
     STAT_EVENT(ic->proc_id, ICACHE_FTS_POPPED_0 + MIN2(fts_popped_this_cycle, 3));
+    STAT_EVENT(ic->proc_id, ST_BREAK_ONPATH_DONT + break_fetch);
+    if (break_fetch == BREAK_FT_UNAVAILABLE)
+      STAT_EVENT(ic->proc_id, FTQ_EMPTY_CYC_AFTER_L0_FTS_0 + decoupled_fe_last_redirect_bucket(ic->proc_id));
+  }
   fts_popped_this_cycle = 0;
-  if (break_fetch == BREAK_FT_UNAVAILABLE)
-    STAT_EVENT(ic->proc_id, FTQ_EMPTY_CYC_AFTER_L0_FTS_0 + decoupled_fe_last_redirect_bucket(ic->proc_id));
   if (!ic->off_path) {
     if (break_fetch == BREAK_UOP_CACHE_STALLED || break_fetch == BREAK_ICACHE_STALLED) {
       INC_STAT_EVENT(ic->proc_id, INST_LOST_FULL_WINDOW + inst_lost_get_full_window_reason(), cur_data->max_op_count);

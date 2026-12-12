@@ -51,6 +51,7 @@
 
 
 DEF_PARAM(  perfect_bp                , PERFECT_BP                , Flag    , Flag       , FALSE      ,        )
+DEF_PARAM(  perfect_main_bp           , PERFECT_MAIN_BP           , Flag    , Flag       , FALSE      ,        ) /* main (not L0) direction is the trace outcome when known */
 DEF_PARAM(  perfect_btb               , PERFECT_BTB               , Flag    , Flag       , FALSE      ,        )
 DEF_PARAM(  perfect_ibp               , PERFECT_IBP               , Flag    , Flag       , FALSE      ,        )
 DEF_PARAM(  perfect_crs               , PERFECT_CRS               , Flag    , Flag       , FALSE      ,        )

@@ -555,6 +555,8 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
       } else {
         ASSERT(op->proc_id, !PERFECT_NT_BTB);  // currently not supported
         bp_pred_info->pred = pred_bp->pred_func(op, pred_level);
+        if (PERFECT_MAIN_BP && pred_level == BP_PRED_MAIN)
+          bp_pred_info->pred = op_dir_or_pred(op, bp_pred_info->pred);
         bp_pred_info->pred_orig = bp_pred_info->pred;
       }
       // Update history used by the rest of Scarab.

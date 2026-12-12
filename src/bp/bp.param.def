@@ -66,6 +66,8 @@ DEF_PARAM(  bp_mech                   , BP_MECH                   , uns     , bp
 DEF_PARAM(  bp_mech_l0                , BP_MECH_L0                , uns     , bp_mech_l0 , BIMODAL_BP ,        )
 DEF_PARAM(  bp_l0_latency             , BP_L0_LATENCY             , uns     , uns        , 1          ,        )
 DEF_PARAM(  bp_main_latency           , BP_MAIN_LATENCY           , uns     , uns        , 3          ,        )
+DEF_PARAM(  l0_perfect                , L0_PERFECT                , Flag    , Flag       , FALSE      ,        ) /* never redirect on an L0 miss that main gets right (stats only) */
+DEF_PARAM(  l0_perfect_pc_file        , L0_PERFECT_PC_FILE        , char*   , string     , NULL       ,        ) /* same, only for the "<workload> <hex pc>" lines of this run's workload */
 DEF_PARAM(  bimodal_entries           , BIMODAL_ENTRIES           , uns     , uns        , (4 * 1024) ,        )
 DEF_PARAM(  hist_length               , HIST_LENGTH               , uns     , uns        , 16         ,        )
 DEF_PARAM(  pht_ctr_bits              , PHT_CTR_BITS              , uns     , uns        , 2          , const  ) /* const */

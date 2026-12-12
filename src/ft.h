@@ -135,6 +135,8 @@ struct FT {
   bool has_unread_ops() const { return ops.size() - op_pos != 0; }
   bool ended_by_exit() const { return ft_info.dynamic_info.ended_by == FT_APP_EXIT; }
   bool ended() const { return ft_info.dynamic_info.ended_by != FT_NOT_ENDED; }  // Check if FT is properly ended
+  // more ops may join: not ended, nor ended at a WPNM_WP_VNOP op
+  bool open() const { return ft_info.dynamic_info.ended_by != FT_WP_VNOP_BOUNDARY && get_end_reason() == FT_NOT_ENDED; }
   bool get_first_op_off_path() const { return ft_info.dynamic_info.first_op_off_path; }
   bool get_contains_fake_nop() const { return ft_info.dynamic_info.contains_fake_nop; }
   bool get_length() const { return ft_info.static_info.length; }

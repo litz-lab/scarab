@@ -204,7 +204,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
       DecodedInst* decoded = next_onpath_pi[proc_id].decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
       if (decoded)
-        decode_cache_note_fetch_entry(decoded, op->inst_uid);
+        decode_cache_note_fetch_entry(proc_id, decoded, op->inst_uid);
       else
         decode_cache_note_fetch(proc_id, pc, op->inst_uid);
     } else {

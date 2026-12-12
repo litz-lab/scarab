@@ -30,10 +30,13 @@
 #include "frontend/decode_cache.h"
 
 #include <cstddef>
+#include <map>
 #include <unordered_map>
 
 #include "globals/assert.h"
 #include "globals/utils.h"
+
+#include "core.param.h"
 
 #include "statistics.h"
 
@@ -59,6 +62,8 @@ struct PcEntry {
   uint64_t fetched_uid = 0;              // inst_uid of that first on-path fetch
 };
 static std::unordered_map<uint64_t, PcEntry> pcs[MAX_NUM_PROCS];
+// WP_VIRTUAL_NOPS: the PCs fetched on the path, ordered, for the next one after a never-fetched PC
+static std::map<uint64_t, const PcEntry*> fetched_pcs[MAX_NUM_PROCS];
 
 // pc's entry, from prev's successor links if pc followed prev before; links pc after prev otherwise
 static PcEntry* pc_entry_after(uns proc_id, DecodedInst* prev, uint64_t pc) {
@@ -84,22 +89,31 @@ DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
   return it == pcs[proc_id].end() ? nullptr : it->second.current;
 }
 
-static void note_fetch(PcEntry& e, uint64_t inst_uid) {
-  if (e.fetched != e.current) {
-    e.fetched = e.current;
-    e.fetched_uid = inst_uid;
-  }
+// true on the PC's first fetch (or first since its encoding changed)
+static bool note_fetch(PcEntry& e, uint64_t inst_uid) {
+  if (e.fetched == e.current)
+    return false;
+  e.fetched = e.current;
+  e.fetched_uid = inst_uid;
+  return true;
+}
+
+__attribute__((noinline)) static void index_fetched(uns proc_id, uint64_t pc, const PcEntry* e) {
+  if (fetched_pcs[proc_id].emplace(pc, e).second)
+    STAT_EVENT(proc_id, WP_VNOP_INDEX_INSERT);
 }
 
 void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid) {
   auto it = pcs[proc_id].find(pc);
   if (it == pcs[proc_id].end() || !it->second.current)  // a PT fake or trace patch decodes nothing
     return;
-  note_fetch(it->second, inst_uid);
+  if (note_fetch(it->second, inst_uid) && WP_VIRTUAL_NOPS)
+    index_fetched(proc_id, pc, &it->second);
 }
 
-void decode_cache_note_fetch_entry(const DecodedInst* decoded, uint64_t inst_uid) {
-  note_fetch(*decoded->pc_entry, inst_uid);
+void decode_cache_note_fetch_entry(uns proc_id, const DecodedInst* decoded, uint64_t inst_uid) {
+  if (note_fetch(*decoded->pc_entry, inst_uid) && WP_VIRTUAL_NOPS)
+    index_fetched(proc_id, decoded->trace_pc, decoded->pc_entry);
 }
 
 DecodedInst* decode_cache_current(const DecodedInst* decoded) {
@@ -112,6 +126,15 @@ DecodedInst* decode_cache_find_fetched(uns proc_id, DecodedInst* prev, uint64_t 
     return nullptr;
   const PcEntry& e = *ep;
   return e.current && e.fetched == e.current && e.fetched_uid <= inst_uid ? e.current : nullptr;
+}
+
+uint64_t decode_cache_next_fetched(uns proc_id, uint64_t pc, uint64_t end, uint64_t inst_uid) {
+  for (auto it = fetched_pcs[proc_id].lower_bound(pc); it != fetched_pcs[proc_id].end() && it->first < end; ++it) {
+    const PcEntry& e = *it->second;
+    if (e.current && e.fetched == e.current && e.fetched_uid <= inst_uid)
+      return it->first;
+  }
+  return end;
 }
 
 DecodedInst* decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, uint64_t msb, uint8_t size) {

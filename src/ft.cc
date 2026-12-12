@@ -245,6 +245,13 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
     }
     if (op->inst->fake_inst == 1) {
       ft_info.dynamic_info.contains_fake_nop = TRUE;
+      if (op->inst->fake_inst_reason == WPNM_WP_VNOP) {  // alone in its FT
+        if (collect_stats)
+          STAT_EVENT(proc_id, FTQ_FETCHED_INS_ONPATH + off_path);
+        generate_ft_info();
+        ft_info.dynamic_info.ended_by = FT_WP_VNOP_BOUNDARY;
+        return event;
+      }
     }
     if ((event == FT_EVENT_MISPREDICT || event == FT_EVENT_FETCH_BARRIER) && off_path) {
       generate_ft_info();

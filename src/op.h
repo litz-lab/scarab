@@ -225,7 +225,8 @@ struct Op_struct {
   uns8 pcprof_mem_level;      // level that filled this op's dcache miss: 2=MLC 3=LLC 4=DRAM (0=unknown)
   uns8 pcprof_tage_comp;      // TAGE-SC-L component that made the final direction prediction (tage_component)
   Flag pcprof_tage_used_alt;  // TAGE used the alternate prediction
-  uns8 pcprof_recov;          // bit0 recovered at exec, bit1 at decode, bit2 at fe, bit3 at fe with an empty FTQ
+  uns8 pcprof_recov;  // bit0 recovered at exec, bit1 at decode, bit2 at fe, bit3 at fe with an empty FTQ, bit4 at fe
+                      // with <= 1 FT queued at L0 prediction
   uns8 pcprof_misp;           // exec-recovery attribution (Pcprof_Misp_Src)
   Flag pcprof_misp_dir;       // exec recovery was a wrong direction (else wrong target)
   Flag pcprof_misp_btb_miss;  // BTB had no usable target at prediction time

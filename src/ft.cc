@@ -439,8 +439,11 @@ FT_PredictResult FT::predict_ft() {
       if (l0_wrong && !main_wrong) {
         STAT_EVENT(proc_id, DFE_L0_WRONG_MAIN_CORRECT);
         if (!op->off_path) {
-          if (bp_id == MAIN_BP)
+          if (bp_id == MAIN_BP) {
             STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AT_PRED_0 + MIN2(ftq_fts, (uint64_t)33));
+            if (ftq_fts <= 1)
+              op->pcprof_recov |= 16;
+          }
           if (ended_by_exit()) {
             op_select_bp_pred_info(op, BP_PRED_MAIN);
             event = FT_EVENT_NONE;

@@ -177,6 +177,14 @@ void decoupled_fe_set_ftq_num(uint64_t ftq_ft_num) {
   g_dfe->set_ftq_num(ftq_ft_num);
 }
 
+uns decoupled_fe_last_redirect_bucket(uns proc_id) {
+  return per_core_dfe[proc_id][MAIN_BP]->last_redirect_bucket;
+}
+
+uint64_t decoupled_fe_main_ftq_num_fts(uns proc_id) {
+  return per_core_dfe[proc_id][MAIN_BP]->ftq_num_fts();
+}
+
 uint64_t decoupled_fe_get_ftq_num() {
   ASSERT(0, g_dfe->get_bp_id() == MAIN_BP);
   return g_dfe->get_ftq_num();
@@ -360,6 +368,8 @@ void Decoupled_FE::dfe_recover_op() {
       free_ft(*it);
     ftq.erase(erase_from, ftq.end());
   }
+  if (bp_id == MAIN_BP)
+    last_redirect_bucket = l0_misp ? MIN2(ftq.size(), (size_t)9) : 10;
   if (l0_misp) {
     STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AFTER_0 + MIN2(ftq.size(), (size_t)33));
     if (ftq.empty())

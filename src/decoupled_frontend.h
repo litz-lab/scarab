@@ -180,6 +180,8 @@ void decoupled_fe_capture_main_pre_state(uns proc_id, Op* op);
 // FTQ API
 void decoupled_fe_set_ftq_num(uint64_t ftq_ft_num);
 uint64_t decoupled_fe_get_ftq_num();
+uns decoupled_fe_last_redirect_bucket(uns proc_id);
+uint64_t decoupled_fe_main_ftq_num_fts(uns proc_id);
 uint64_t decoupled_fe_get_next_on_path_op_num();
 uint64_t decoupled_fe_get_next_off_path_op_num();
 Op* decoupled_fe_get_cur_op();
@@ -283,6 +285,7 @@ struct Decoupled_FE {
   void retire(Op* op, int op_proc_id, uns64 inst_uid);
   void set_ftq_num(uint64_t set_ftq_ft_num) { ftq_ft_num = set_ftq_ft_num; }
   uint64_t get_ftq_num() { return ftq_ft_num; }
+  uns last_redirect_bucket = 10;  // FTs the last L0 redirect left (9 = 9+); 10 = last redirect was not L0
   uns get_proc_id() { return proc_id; }
   uns get_bp_id() { return bp_id; }
   Bp_Data* get_bp_data() { return bp_data; }

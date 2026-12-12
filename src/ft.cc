@@ -60,7 +60,7 @@ uint64_t FT_id_counter = 0;
 
 // L0_PERFECT / L0_PERFECT_PC_FILE: treat L0 as agreeing with main. The file holds "<workload> <hex pc>" lines;
 // the workload is the run directory's parent (sci runs in <workload>/<simpoint>).
-static bool l0_perfect_pc(Addr pc) {
+static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts) {
   static const std::unordered_set<Addr> pcs = [] {
     std::unordered_set<Addr> set;
     if (L0_PERFECT_PC_FILE) {
@@ -74,7 +74,7 @@ static bool l0_perfect_pc(Addr pc) {
     }
     return set;
   }();
-  return L0_PERFECT || pcs.count(pc);
+  return L0_PERFECT || (L0_PERFECT_FTQ_MAX >= 0 && ftq_fts <= (uint64_t)L0_PERFECT_FTQ_MAX) || pcs.count(pc);
 }
 
 static inline const Bp_Pred_Info* ft_active_or_main_bp_pred_info(const Op* op) {
@@ -428,8 +428,9 @@ FT_PredictResult FT::predict_ft() {
       INC_STAT_EVENT(proc_id, DFE_L0_ENABLED_PREDICTIONS, 1);
 
       const FT_Event l0_event = predict_op_ft_event(op, BP_PRED_L0);
-      const Flag l0_wrong =
-          op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE && !l0_perfect_pc(op->inst->instruction_addr);
+      const uint64_t ftq_fts = bp_id == MAIN_BP ? decoupled_fe_main_ftq_num_fts(proc_id) : UINT64_MAX;
+      const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
+                            !l0_perfect_pc(op->inst->instruction_addr, ftq_fts);
 
       const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
       const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||
@@ -438,6 +439,8 @@ FT_PredictResult FT::predict_ft() {
       if (l0_wrong && !main_wrong) {
         STAT_EVENT(proc_id, DFE_L0_WRONG_MAIN_CORRECT);
         if (!op->off_path) {
+          if (bp_id == MAIN_BP)
+            STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AT_PRED_0 + MIN2(ftq_fts, (uint64_t)33));
           if (ended_by_exit()) {
             op_select_bp_pred_info(op, BP_PRED_MAIN);
             event = FT_EVENT_NONE;

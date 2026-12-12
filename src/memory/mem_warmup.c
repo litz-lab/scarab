@@ -27,22 +27,29 @@
  * writeback files; warmup has no time, so this file applies the same placement rules
  * directly to the caches. Each rule names the code it mirrors -- change them together.
  *
+ * Each level is exclusive or not on its own (#749): the MLC of the dcache
+ * (mem_exclusive_mlc_dcache), the MLC of the icache (mem_exclusive_mlc_icache) and the LLC
+ * of the MLC (mem_exclusive_l1); --exclusive_caches sets all three.
+ *
  * Demand miss at L0 (icache/dcache), looked up MLC then LLC:
- *  - Non-exclusive: the fill inserts at every level it came through, LLC first
- *    (fill_inserts_at_l1/fill_inserts_at_mlc are TRUE), and an LLC hit fills the MLC too
- *    (fill_mlc in mem_process_l1_hit_access).
- *  - Exclusive: the fill inserts only at the L0 that asked (EXCL_FILL_SKIPPED_LLC/_MLC).
- *    A hit below L0 takes the line away and its dirty bit moves up, except that a dirty
- *    line going to the icache keeps its lower copy (mem_invalidate_on_promote).
- * L0 victim: the dcache writes back a dirty victim, and when exclusive a clean one too
- *   (dcache_fill_get_cacheline); the icache demotes a victim only when exclusive
- *   (icache_demote_victim). Both go to the MLC, or to the LLC without one
- *   (new_mem_dc_wb_req, mem_ic_wb_file).
- * MLC victim: a dirty one, or any one when exclusive, goes to the LLC (mlc_fill_line).
+ *  - A level that is not exclusive inserts the fill (fill_inserts_at_l1/fill_inserts_at_mlc),
+ *    LLC first, and an LLC hit fills a non-exclusive MLC too (fill_mlc in
+ *    mem_process_l1_hit_access). An exclusive level inserts nothing on the way up
+ *    (EXCL_FILL_SKIPPED_LLC/_MLC).
+ *  - A hit at an exclusive level takes the line away and its dirty bit moves up, except
+ *    that a dirty line going to the icache keeps its lower copy (mem_invalidate_on_promote).
+ *  - An exclusive LLC that holds the line keeps it rather than the MLC gaining a copy
+ *    (EXCL_FILL_DUP_SKIPPED_MLC in mlc_fill_line): only the kept dirty icache case.
+ * L0 victim: the dcache writes back a dirty victim, and a clean one too when the MLC is
+ *   exclusive of it (dcache_fill_get_cacheline); the icache demotes a victim only when the
+ *   MLC is exclusive of it (icache_demote_victim). Both go to the MLC, or to the LLC
+ *   without one (new_mem_dc_wb_req, mem_ic_wb_file).
+ * MLC victim: a dirty one, or any one when the LLC is exclusive, goes to the LLC
+ *   (mlc_fill_line).
  * LLC victim: leaves the chip; nothing to warm.
  * Writeback arriving at a level: a hit marks the line dirty (mem_process_*_hit_access);
- *   a miss inserts it, unless, when exclusive, the other uncore level holds it, which
- *   then takes the dirty bit (the dup checks in mlc_fill_line/l1_fill_line).
+ *   a miss inserts it, unless, with an exclusive LLC, the other uncore level holds it,
+ *   which then takes the dirty bit (the dup checks in mlc_fill_line/l1_fill_line).
  *
  * Replacement state: the MLC and LLC count demand misses at lookup (mem_report_miss), as
  *   DRRIP's PSEL needs; inserts there do not count as misses (repl_miss_by_report).
@@ -84,6 +91,13 @@ static inline Warm_Level warm_below_l0(void) {
   return MLC_PRESENT ? WARM_MLC : WARM_LLC;
 }
 
+/* Whether a level is exclusive of the level above it for this kind of line. */
+static inline Flag warm_exclusive(Warm_Level level, Flag is_inst) {
+  if (level == WARM_LLC)
+    return mem_exclusive_l1();
+  return is_inst ? mem_exclusive_mlc_icache() : mem_exclusive_mlc_dcache();
+}
+
 static void warm_writeback(uns proc_id, Warm_Level level, Addr addr, Flag dirty);
 
 /* Insert a line that is not at this level, sending its victim down first. */
@@ -111,7 +125,7 @@ static void warm_uncore_insert(uns proc_id, Warm_Level level, Addr addr, Flag di
   /* Send the MLC victim down only now that it has left the MLC: memory.c queues it as a writeback
      request that reaches the LLC after the fill, and warm_writeback's exclusive duplicate check
      would otherwise find the victim itself still in the MLC and drop it. */
-  if (repl_line_valid && level == WARM_MLC && (victim_dirty || EXCLUSIVE_CACHES))
+  if (repl_line_valid && level == WARM_MLC && (victim_dirty || mem_exclusive_l1()))
     warm_writeback(repl_proc_id, WARM_LLC, victim_addr, victim_dirty);
 }
 
@@ -125,7 +139,7 @@ static void warm_writeback(uns proc_id, Warm_Level level, Addr addr, Flag dirty)
     line->dirty |= dirty;
     return;
   }
-  if (EXCLUSIVE_CACHES && MLC_PRESENT) {
+  if (mem_exclusive_l1() && MLC_PRESENT) {
     Warm_Level other = level == WARM_MLC ? WARM_LLC : WARM_MLC;
     L1_Data* dup = (L1_Data*)cache_access(warm_cache(proc_id, other), addr, &line_addr, FALSE);
     if (dup) {
@@ -138,7 +152,7 @@ static void warm_writeback(uns proc_id, Warm_Level level, Addr addr, Flag dirty)
 
 /* A demand hit below L0. Returns the dirty bit the line brings up. */
 static Flag warm_promote(uns proc_id, Warm_Level level, L1_Data* line, Addr addr, Flag is_inst) {
-  if (!EXCLUSIVE_CACHES || !EXCLUSIVE_PROMOTE_INVALIDATE)
+  if (!warm_exclusive(level, is_inst) || !EXCLUSIVE_PROMOTE_INVALIDATE)
     return FALSE;
   Flag dirty = line->dirty;
   if (dirty && is_inst)
@@ -162,16 +176,17 @@ static Flag warm_uncore_demand(uns proc_id, Addr addr, Flag is_inst) {
   L1_Data* llc_line = (L1_Data*)cache_access(warm_cache(proc_id, WARM_LLC), addr, &line_addr, TRUE);
   if (llc_line) {
     Flag dirty = warm_promote(proc_id, WARM_LLC, llc_line, addr, is_inst);
-    if (!EXCLUSIVE_CACHES && MLC_PRESENT)
+    /* A copy the exclusive LLC kept (a dirty line going to the icache) stays the only one below. */
+    if (MLC_PRESENT && !warm_exclusive(WARM_MLC, is_inst) &&
+        !(mem_exclusive_l1() && cache_access(warm_cache(proc_id, WARM_LLC), addr, &line_addr, FALSE)))
       warm_uncore_insert(proc_id, WARM_MLC, addr, FALSE);
     return dirty;
   }
   cache_report_miss(warm_cache(proc_id, WARM_LLC), proc_id, addr);
-  if (!EXCLUSIVE_CACHES) {
+  if (!warm_exclusive(WARM_LLC, is_inst))
     warm_uncore_insert(proc_id, WARM_LLC, addr, FALSE);
-    if (MLC_PRESENT)
-      warm_uncore_insert(proc_id, WARM_MLC, addr, FALSE);
-  }
+  if (MLC_PRESENT && !warm_exclusive(WARM_MLC, is_inst))
+    warm_uncore_insert(proc_id, WARM_MLC, addr, FALSE);
   return FALSE;
 }
 
@@ -187,7 +202,7 @@ Flag mem_warmup_icache(uns proc_id, Addr ia, Addr* line_addr) {
     return TRUE;
 
   warm_uncore_demand(proc_id, ia, TRUE);
-  if (EXCLUSIVE_CACHES) {
+  if (mem_exclusive_mlc_icache()) {
     Flag repl_line_valid;
     get_next_repl_line(icache, proc_id, ia, &repl_line_addr, &repl_line_valid);
     if (repl_line_valid)
@@ -212,7 +227,7 @@ void mem_warmup_dcache(uns proc_id, Addr va, Flag is_store) {
   Flag dirty_up = warm_uncore_demand(proc_id, va, FALSE);
   Flag repl_line_valid;
   Dcache_Data* victim = (Dcache_Data*)get_next_repl_line(dcache, proc_id, va, &repl_line_addr, &repl_line_valid);
-  if (repl_line_valid && (victim->dirty || EXCLUSIVE_CACHES))
+  if (repl_line_valid && (victim->dirty || mem_exclusive_mlc_dcache()))
     warm_writeback(get_proc_id_from_cmp_addr(repl_line_addr), warm_below_l0(), repl_line_addr, victim->dirty);
   data = (Dcache_Data*)cache_insert(dcache, proc_id, va, &line_addr, &repl_line_addr);
   memset(data, 0, sizeof(Dcache_Data));
@@ -242,19 +257,32 @@ static uns count_shared_lines(Cache* src, Cache* dst, Flag src_is_icache) {
   return shared;
 }
 
+/* The pairs of levels that may not share a line: a level exclusive of the one above, and an
+   L0 and the LLC when every level between them is exclusive. A clean MLC victim demoted
+   into an exclusive LLC can still sit in a dcache the MLC is not exclusive of
+   (EXCL_FILL_DUP_L0_LLC), so that pair is checked only when both levels are exclusive. */
 void mem_warmup_check(void) {
-  if (!EXCLUSIVE_CACHES || !EXCLUSIVE_PROMOTE_INVALIDATE)
+  if (!EXCLUSIVE_PROMOTE_INVALIDATE)
     return;
   for (uns proc_id = 0; proc_id < NUM_CORES; proc_id++) {
     Cache* dcache = &cmp_model.dcache_stage[proc_id].dcache;
     Cache* icache = &cmp_model.icache_stage[proc_id].icache;
     Cache* llc = warm_cache(proc_id, WARM_LLC);
-    uns shared = count_shared_lines(dcache, llc, FALSE) + count_shared_lines(icache, llc, TRUE);
-    if (MLC_PRESENT) {
-      Cache* mlc = warm_cache(proc_id, WARM_MLC);
-      shared += count_shared_lines(dcache, mlc, FALSE) + count_shared_lines(icache, mlc, TRUE) +
-                count_shared_lines(mlc, llc, FALSE);
+    Cache* mlc = MLC_PRESENT ? warm_cache(proc_id, WARM_MLC) : NULL;
+    const Flag excl_d = mem_exclusive_mlc_dcache(), excl_i = mem_exclusive_mlc_icache(), excl_l1 = mem_exclusive_l1();
+    uns shared = 0;
+    if (mlc) {
+      if (excl_d)
+        shared += count_shared_lines(dcache, mlc, FALSE);
+      if (excl_i)
+        shared += count_shared_lines(icache, mlc, TRUE);
+      if (excl_l1)
+        shared += count_shared_lines(mlc, llc, FALSE);
     }
+    if (excl_l1 && (!mlc || excl_d))
+      shared += count_shared_lines(dcache, llc, FALSE);
+    if (excl_l1 && (!mlc || excl_i))
+      shared += count_shared_lines(icache, llc, TRUE);
     ASSERTM(proc_id, shared == 0, "Exclusive hierarchy: %u lines at two levels after warmup\n", shared);
   }
 }

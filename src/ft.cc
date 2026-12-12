@@ -429,8 +429,8 @@ FT_PredictResult FT::predict_ft() {
 
       const FT_Event l0_event = predict_op_ft_event(op, BP_PRED_L0);
       const uint64_t ftq_fts = bp_id == MAIN_BP ? decoupled_fe_main_ftq_num_fts(proc_id) : UINT64_MAX;
-      const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
-                            !l0_perfect_pc(op->inst->instruction_addr, ftq_fts);
+      const Flag l0_wrong =
+          op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE && !l0_perfect_pc(op->inst->instruction_addr, ftq_fts);
 
       const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
       const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||

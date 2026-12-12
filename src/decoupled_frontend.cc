@@ -1048,6 +1048,8 @@ void Decoupled_FE::check_consecutivity_and_push_to_ftq() {
         bp_id, (unsigned long long)current_ft_to_push->get_ft_info().dynamic_info.FT_id, current_ft_to_push->ops.size(),
         current_ft_to_push->get_ft_info().dynamic_info.first_op_off_path, (int)current_ft_to_push->get_end_reason(),
         ftq.size(), ftq.size() + 1);
+  if (bp_id == MAIN_BP && !current_ft_to_push->get_ft_info().dynamic_info.first_op_off_path)
+    STAT_EVENT(proc_id, DFE_FT_ENDED_BY_NOT_ENDED + current_ft_to_push->get_end_reason());
   ftq.emplace_back(std::move(current_ft_to_push));
 }
 

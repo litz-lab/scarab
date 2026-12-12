@@ -507,6 +507,8 @@ Flag mem_req_on_icache_miss() {
   return TRUE;
 }
 
+static uns fts_popped_this_cycle;  // stats only
+
 FT_Arbitration_Result ft_arbitration() {
   ASSERT(ic->proc_id, !ft_op_buffer_can_fetch_op(ic));
 
@@ -518,6 +520,7 @@ FT_Arbitration_Result ft_arbitration() {
   if (!ft) {
     return FT_UNAVAILABLE;
   } else {
+    fts_popped_this_cycle++;
     FT_Info ft_info = ft_get_ft_info(ft);
     ASSERT(ic->proc_id, ft_info.dynamic_info.FT_id == lookup->ft_id);
     dl_list_remove_head(&ic->lookups);
@@ -915,6 +918,9 @@ void execute_coupled_FSM() {
                  cur_data->max_op_count > cur_data->op_count ? cur_data->max_op_count - cur_data->op_count : 0);
   STAT_EVENT(ic->proc_id, FETCH_0_OPS + cur_data->op_count);
   STAT_EVENT(ic->proc_id, ST_BREAK_DONT + break_fetch);
+  if (!ic->off_path)
+    STAT_EVENT(ic->proc_id, ICACHE_FTS_POPPED_0 + MIN2(fts_popped_this_cycle, 3));
+  fts_popped_this_cycle = 0;
   if (break_fetch == BREAK_FT_UNAVAILABLE)
     STAT_EVENT(ic->proc_id, FTQ_EMPTY_CYC_AFTER_L0_FTS_0 + decoupled_fe_last_redirect_bucket(ic->proc_id));
   if (!ic->off_path) {

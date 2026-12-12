@@ -233,6 +233,8 @@ void free_op(Op* op) {
   if (PIPEVIEW)
     pipeview_print_op(op);
 
+  if (tlb_enabled)
+    tlb_cancel(op->proc_id, &op->dtlb_access);
   op->op_pool_valid = FALSE;
   op_pool_active_ops--;
   ASSERTM(0, op_pool_active_ops >= 0, "op_pool_active_ops:%u\n", op_pool_active_ops);
@@ -284,6 +286,7 @@ void op_pool_setup_op(uns proc_id, Op* op) {
   memset((char*)op + clear_off, 0, sizeof(*op) - clear_off);
   op->op_num = op_count[proc_id];
   op->unique_num = unique_count++;
+  op->tlb_asid = proc_id;
   op->unique_num_per_proc = unique_count_per_core[proc_id]++;
   op->proc_id = proc_id;
   op->state = OS_FETCHED;

@@ -37,6 +37,8 @@
 #include <stdio.h>
 #include <string>
 
+#include "memory/tlb.h"
+
 extern "C" {
 #include "globals/assert.h"
 
@@ -443,11 +445,13 @@ static void power_print_core_predictor(std::ofstream& out, uint32_t core_id) {
 static void power_print_core_itlb(std::ofstream& out, uint32_t core_id) {
   std::string header = "\t\t";
   ADD_XML_COMPONENT(out, header, "system.core" + std::to_string(core_id) + ".itlb", "itlb", );
-  ADD_XML_PARAM(out, header, "number_entries", 128,
-                "Scarab: models perfect tlb, this number is hard coded in the power file");
-
-  ADD_XML_CORE_STAT(out, header, core_id, "total_accesses", POWER_ITLB_ACCESS, );
-  ADD_XML_STAT(out, header, "total_misses", 0, "Scarab: perfect TLB");
+  bool modeled = std::string(TLB_MODE) != "perfect";
+  Counter accesses =
+      modeled ? GET_TOTAL_STAT_EVENT(core_id, TLB_FETCH_LOOKUP) : GET_TOTAL_STAT_EVENT(core_id, POWER_ITLB_ACCESS);
+  Counter hits = modeled ? GET_TOTAL_STAT_EVENT(core_id, TLB_FETCH_L1_HIT) : accesses;
+  ADD_XML_PARAM(out, header, "number_entries", modeled ? ITLB_ENTRIES : 128, );
+  ADD_XML_STAT(out, header, "total_accesses", accesses, );
+  ADD_XML_STAT(out, header, "total_misses", accesses - hits, );
   /* Note: conflicts parameter is not used in McPat anywhere, although some of
    * the predefined descriptor files have non-zero values. */
   ADD_XML_STAT(out, header, "conflicts", 0, );
@@ -492,9 +496,16 @@ static void power_print_core_icache(std::ofstream& out, uint32_t core_id) {
 static void power_print_core_dtlb(std::ofstream& out, uint32_t core_id) {
   std::string header = "\t\t";
   ADD_XML_COMPONENT(out, header, "system.core" + std::to_string(core_id) + ".dtlb", "dtlb", );
-  ADD_XML_PARAM(out, header, "number_entries", 128, "dual threads");
-  ADD_XML_CORE_STAT(out, header, core_id, "total_accesses", POWER_DTLB_ACCESS, );
-  ADD_XML_STAT(out, header, "total_misses", 0, "Scarab: perfect DTLB");
+  bool modeled = std::string(TLB_MODE) != "perfect";
+  Counter accesses =
+      modeled ? GET_TOTAL_STAT_EVENT(core_id, TLB_LOAD_LOOKUP) + GET_TOTAL_STAT_EVENT(core_id, TLB_STORE_LOOKUP)
+              : GET_TOTAL_STAT_EVENT(core_id, POWER_DTLB_ACCESS);
+  Counter hits = modeled
+                     ? GET_TOTAL_STAT_EVENT(core_id, TLB_LOAD_L1_HIT) + GET_TOTAL_STAT_EVENT(core_id, TLB_STORE_L1_HIT)
+                     : accesses;
+  ADD_XML_PARAM(out, header, "number_entries", modeled ? DTLB_ENTRIES : 128, );
+  ADD_XML_STAT(out, header, "total_accesses", accesses, );
+  ADD_XML_STAT(out, header, "total_misses", accesses - hits, );
   /* Note: conflicts parameter is not used in McPat anywhere, although some of
    * the predefined descriptor files have non-zero values. */
   ADD_XML_STAT(out, header, "conflicts", 0, );

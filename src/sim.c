@@ -55,6 +55,7 @@
 #include "frontend/frontend.h"
 #include "frontend/frontend_intf.h"
 #include "frontend/pin_trace_fe.h"
+#include "memory/tlb.h"
 #include "power/power_intf.h"
 #include "prefetcher/eip.h"
 #include "prefetcher/fdip.h"
@@ -515,6 +516,8 @@ void init_global(char* argv[], char* envp[]) {
     init_global_stats(proc_id);
   process_params();
   stat_trace_init();
+  if (SIM_MODEL == CMP_MODEL)
+    tlb_init(NUM_CORES);
   if (SIM_MODEL != DUMB_MODEL)
     frontend_init();
   power_intf_init();

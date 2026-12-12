@@ -246,6 +246,9 @@ void cmp_cores(void) {
       cmp_set_all_stages(proc_id);
       cmp_set_all_data(proc_id, 0);
 
+      if (tlb_enabled)
+        tlb_begin_cycle(proc_id, cycle_count);
+
       /* Back-end pipeline */
       update_dcache_stage(&exec->sd);
       update_exec_stage(&node->sd);
@@ -265,6 +268,8 @@ void cmp_cores(void) {
       }
       update_decode_stage(&ic->sd);
       update_icache_stage();
+      if (tlb_enabled)
+        tlb_end_cycle(proc_id, cycle_count);
 
       /* Decoupled branch prediction and prefetching */
       for (uns8 bp_id = 0; bp_id < NUM_BPS; bp_id++) {
@@ -318,6 +323,12 @@ void cmp_done() {
     dvfs_done();
 
   finalize_memory();
+  for (uns core = 0; tlb_enabled && core < NUM_CORES; ++core) {
+    destroy_list(&cmp_model.dcache_stage[core].translation_wait);
+    if (TLB_SHADOW_L1D)
+      cache_release_translation_array(&cmp_model.dcache_stage[core].translation_shadow);
+  }
+  tlb_done();
   for (uns proc_id = 0; proc_id < NUM_CORES; proc_id++) {
     cmp_set_all_stages(proc_id);
   }
@@ -479,6 +490,16 @@ void cmp_warmup(Op* op) {
   // Set FDIP for this core before calling FDIP functions
   set_fdip(proc_id, 0);
 
+  if (tlb_enabled) {
+    if (op->bom)
+      tlb_warm(proc_id, op->tlb_asid, TLB_FETCH, ia, op->inst->size, ia);
+    if (op->uop->mem_type == MEM_LD || op->uop->mem_type == MEM_ST) {
+      tlb_warm(proc_id, op->tlb_asid, op->uop->mem_type == MEM_ST ? TLB_STORE : TLB_LOAD, va, op->oracle_info.mem_size,
+               ia);
+      va = tlb_cache_addr(proc_id, op->tlb_asid, va);
+    }
+    ia = tlb_cache_addr(proc_id, op->tlb_asid, ia);
+  }
   // Warmup caches for instructions
   Icache_Stage* ic = &(cmp_model.icache_stage[proc_id]);
   Cache* icache = &(ic->icache);
@@ -509,6 +530,11 @@ void cmp_warmup(Op* op) {
   Flag is_load = op->uop->mem_type == MEM_LD;
   Flag is_store = op->uop->mem_type == MEM_ST;
   if (is_load || is_store) {
+    if (tlb_enabled && TLB_SHADOW_L1D) {
+      Cache* shadow = &cmp_model.dcache_stage[proc_id].translation_shadow;
+      if (!cache_access(shadow, va, &dummy_line_addr, TRUE))
+        cache_insert(shadow, proc_id, va, &dummy_line_addr, &dummy_line_addr2);
+    }
     Cache* dcache = &(cmp_model.dcache_stage[proc_id].dcache);
     Dcache_Data* dc_data = cache_access(dcache, va, &dummy_line_addr, TRUE);
     if (dc_data) {
@@ -535,9 +561,9 @@ void cmp_warmup(Op* op) {
     op->btb_pred_info = NULL;  // reset so bp_predict_btb() can set it (op may be reused)
     bp_predict_btb(bp_data, op);
     if (bp_l0_enabled())
-      bp_predict_op(bp_data, op, MAIN_BP, 1, ia, BP_PRED_L0);
+      bp_predict_op(bp_data, op, MAIN_BP, 1, op->inst->instruction_addr, BP_PRED_L0);
     op_select_bp_pred_info(op, BP_PRED_MAIN);
-    bp_predict_op(bp_data, op, MAIN_BP, 1, ia, BP_PRED_MAIN);
+    bp_predict_op(bp_data, op, MAIN_BP, 1, op->inst->instruction_addr, BP_PRED_MAIN);
     bp_btb_post_bp_predict(bp_data, op);  // for next BTB access
     bp_target_known_op(bp_data, op);
     bp_resolve_op(bp_data, op);

@@ -33,6 +33,7 @@
 
 #include "libs/cache_lib.h"
 #include "libs/list_lib.h"
+#include "memory/tlb.h"
 
 #include "decoupled_frontend.h"
 #include "stage_data.h"
@@ -95,6 +96,9 @@ typedef struct Icache_Stage_struct {
   /* two data paths: */
   /* uops fetched from uop cache go to uopc_sd, otherwise sd */
   Stage_Data sd; /* stage interface data */
+  Addr fetch_pa;
+  uns fetch_asid;
+  Flag fetch_excluded;
   List lookups;  /* FTs whose icache lookup is in flight, oldest first (Icache_Lookup) */
   Decoupled_FE* dfe; /* the FTQ the icache follows to start lookups */
   uns ftq_iter;      /* first op of the next FT to start its lookup */
@@ -131,6 +135,11 @@ typedef struct Icache_Lookup_struct {
   uint64_t ft_id;
   Counter done;  /* cycle the lookup completes */
   Flag off_path; /* the FT has off-path ops */
+  Tlb_Access translation;
+  uns64 demand_bytes;
+  Flag uop_hit;
+  Addr start, length;
+  uns asid;
 } Icache_Lookup;
 
 typedef struct Icache_Data_struct {

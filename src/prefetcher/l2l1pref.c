@@ -225,12 +225,13 @@ void l2l1pref_dcache(Addr line_addr, Op* op) {
 }
 
 Dcache_Data* dc_pref_cache_access(Op* op) {
+  Addr physical = tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va);
   Addr pref_line_addr, repl_line_addr;
   Flag pref_cache_hit = FALSE;
   Flag data_hit = FALSE;
   Dcache_Data* old_data = NULL;
 
-  Dcache_Data* data = (Dcache_Data*)cache_access(&dc->pref_dcache, op->oracle_info.va, &pref_line_addr, FALSE);
+  Dcache_Data* data = (Dcache_Data*)cache_access(&dc->pref_dcache, physical, &pref_line_addr, FALSE);
 
   if (data && (!PREF_CACHE_USE_RDY_CYCLE || (data->rdy_cycle <= cycle_count)))
     data_hit = TRUE;
@@ -263,7 +264,7 @@ Dcache_Data* dc_pref_cache_access(Op* op) {
 
   if (DC_PREF_ONLY_L1HIT) {
     Addr line_addr;
-    L1_Data* l1_data = (L1_Data*)cache_access(l1_cache, op->oracle_info.va, &line_addr, FALSE);
+    L1_Data* l1_data = (L1_Data*)cache_access(l1_cache, physical, &line_addr, FALSE);
     if (!l1_data) {
       pref_cache_hit = FALSE;
       if (data_hit)
@@ -287,12 +288,11 @@ Dcache_Data* dc_pref_cache_access(Op* op) {
 
   if (PREF_INSERT_DCACHE_IMM && pref_cache_hit) {
     Addr dcache_line_addr;
-    old_data =
-        (Dcache_Data*)cache_insert(&dc->dcache, dc->proc_id, op->oracle_info.va, &dcache_line_addr, &repl_line_addr);
+    old_data = (Dcache_Data*)cache_insert(&dc->dcache, dc->proc_id, physical, &dcache_line_addr, &repl_line_addr);
 
     STAT_EVENT(0, DC_PREF_MOVE_DC);
-    DEBUG(dc->proc_id, "pref_dcache fill dcache  addr:0x%s  :%7s index:%7s\n", hexstr64s(op->oracle_info.va),
-          unsstr64(op->oracle_info.va), unsstr64((op->oracle_info.va) >> LOG2(DCACHE_LINE_SIZE)));
+    DEBUG(dc->proc_id, "pref_dcache fill dcache  addr:0x%s  :%7s index:%7s\n", hexstr64s(physical), unsstr64(physical),
+          unsstr64((physical) >> LOG2(DCACHE_LINE_SIZE)));
 
     if (old_data->dirty) {
       DEBUG(dc->proc_id, "Scheduling writeback of addr:0x%s\n", hexstr64s(repl_line_addr));
@@ -313,20 +313,19 @@ Dcache_Data* dc_pref_cache_access(Op* op) {
     // prefetcher if old_HW_prefetch is true
     old_data->HW_prefetch = data->HW_prefetch;
     /* line is invalidate */
-    cache_invalidate(&dc->pref_dcache, op->oracle_info.va, &pref_line_addr);
+    cache_invalidate(&dc->pref_dcache, physical, &pref_line_addr);
 
     if (PREF_DCACHE_HIT_FILL_L1) {
       if (model->mem == MODEL_MEM) {
         Addr line_addr;
-        L1_Data* l1_data = (L1_Data*)cache_access(l1_cache, op->oracle_info.va, &line_addr, TRUE);
+        L1_Data* l1_data = (L1_Data*)cache_access(l1_cache, physical, &line_addr, TRUE);
         if (!l1_data) {
           Mem_Req tmp_req;
-          tmp_req.addr = op->oracle_info.va;
+          tmp_req.addr = physical;
           tmp_req.op_count = 0;
           tmp_req.off_path = FALSE;
-          DEBUG(dc->proc_id, "pref_dcache request fill l1cache  addr:0x%s  :%7s index:%7s\n",
-                hexstr64s(op->oracle_info.va), unsstr64(op->oracle_info.va),
-                unsstr64((op->oracle_info.va) >> LOG2(DCACHE_LINE_SIZE)));
+          DEBUG(dc->proc_id, "pref_dcache request fill l1cache  addr:0x%s  :%7s index:%7s\n", hexstr64s(physical),
+                unsstr64(physical), unsstr64((physical) >> LOG2(DCACHE_LINE_SIZE)));
 
           FATAL_ERROR(0, "This fill code is wrong. Writebacks may be lost.");
           l1_fill_line(&tmp_req);
@@ -336,7 +335,7 @@ Dcache_Data* dc_pref_cache_access(Op* op) {
     }
   }
   if (pref_cache_hit) {
-    DEBUG(dc->proc_id, "pref_dcache hit addr:0x%s \n", hexstr64s(op->oracle_info.va));
+    DEBUG(dc->proc_id, "pref_dcache hit addr:0x%s \n", hexstr64s(physical));
     STAT_EVENT(0, DC_PREF_CACHE_HIT_PER + op->off_path);
     STAT_EVENT(0, DC_PREF_CACHE_HIT + op->off_path);
   }
@@ -395,18 +394,18 @@ void dc_pref_cache_insert(Addr addr) {
 }
 
 void ideal_l2l1_prefetcher(Op* op) {
+  Addr physical = tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va);
   Addr line_addr;
-  Dcache_Data* line = (Dcache_Data*)cache_access(&dc->dcache, op->oracle_info.va, &line_addr, FALSE);
+  Dcache_Data* line = (Dcache_Data*)cache_access(&dc->dcache, physical, &line_addr, FALSE);
 
   if (!line) {  // dcache miss
-    L1_Data* data = (L1_Data*)cache_access(l1_cache, op->oracle_info.va, &line_addr,
+    L1_Data* data = (L1_Data*)cache_access(l1_cache, physical, &line_addr,
                                            TRUE);  // update the replacement policy
 
     if (data) {  // l1 hit
       Addr repl_line_addr;
       Dcache_Data* dcache_data;
-      dcache_data =
-          (Dcache_Data*)cache_insert(&dc->dcache, dc->proc_id, op->oracle_info.va, &line_addr, &repl_line_addr);
+      dcache_data = (Dcache_Data*)cache_insert(&dc->dcache, dc->proc_id, physical, &line_addr, &repl_line_addr);
       STAT_EVENT(0, L2_IDEAL_FILL_L1);
       // need to do a write-back
       if (dcache_data->dirty) {

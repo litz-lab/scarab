@@ -100,6 +100,7 @@ typedef struct Op_Cycles_struct {
     elem(TENTATIVE)    /* op has been scheduled, but may fail and have to be rescheduled */ \
     elem(SCHEDULED)    /* op has been scheduled and will complete */                        \
     elem(MISS)         /* op has missed in the dcache */                                    \
+    elem(WAIT_TLB)                                                                          \
     elem(WAIT_DCACHE)  /* op is waiting for a dcache port */                                \
     elem(WAIT_MEM)     /* op is waiting for a miss_buffer entry */                          \
     elem(DONE)         /* op is finished executing, awaiting retirement */
@@ -194,6 +195,13 @@ struct Op_struct {
   const ctype_pin_inst_static* inst;  // the decoded instruction (shared), or the op's own for fakes/patches
   Static_Op_Info* uop;          // per-uop static info
   Dynamic_Inst* dyn_inst;       // this op's dynamic macro instance (its sibling uop ops)
+  uns tlb_asid;
+  Tlb_Access dtlb_access;
+  Addr split_cursor;  // next physical-cache access on a subsequent virtual page
+  Addr split_pending_line;
+  Counter split_ready;
+  Flag split_pending;
+  Counter translation_poll_cycle;
   Op_Info oracle_info;          // information about the execution of the op in the oracle
   Op_Pred_State* pred;          // prediction/recovery state (the shared zero instance if unused)
   Bp_Pred_Info* bp_pred_info;    // selected/active branch prediction info

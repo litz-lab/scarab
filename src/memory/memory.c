@@ -49,6 +49,7 @@
 
 #include "bp/bp.h"
 #include "dvfs/perf_pred.h"
+#include "memory/tlb.h"
 #include "prefetcher//pref_stream.h"
 #include "prefetcher/fdip.h"
 #include "prefetcher/l2l1pref.h"
@@ -2425,7 +2426,7 @@ static void mem_init_new_req(Mem_Req* new_req, Mem_Req_Type type, uns8 proc_id, 
   mem_req_set_types(new_req, type);
   new_req->proc_id = proc_id;
   new_req->addr = addr;
-  new_req->phys_addr = addr_translate(addr);
+  new_req->phys_addr = tlb_enabled ? (addr & ((1ULL << 58) - 1)) : addr_translate(addr);
 
   if (MEMORY_RANDOM_ADDR)
     new_req->phys_addr = convert_to_cmp_addr(proc_id, rand() * VA_PAGE_SIZE_BYTES);
@@ -2524,7 +2525,7 @@ static void mem_init_new_req(Mem_Req* new_req, Mem_Req_Type type, uns8 proc_id, 
 
   // if this is a valid right path request, we check that the addr bits we're
   // masking out are actually all 0s (or 1s)
-  if (!new_req->off_path && mem_req_type_is_demand(new_req->type)) {
+  if (!tlb_enabled && !new_req->off_path && mem_req_type_is_demand(new_req->type)) {
     check_and_remove_addr_sign_extended_bits(addr, NUM_ADDR_NON_SIGN_EXTEND_BITS, TRUE);
   }
 
@@ -3563,7 +3564,8 @@ L1_Data* do_l1_access(Op* op) {
   L1_Data* hit;
   Addr line_addr;
 
-  hit = (L1_Data*)cache_access(&L1(op->proc_id)->cache, op->oracle_info.va, &line_addr, FALSE);
+  hit = (L1_Data*)cache_access(&L1(op->proc_id)->cache, tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va),
+                               &line_addr, FALSE);
 
   return hit;
 }
@@ -3575,7 +3577,8 @@ MLC_Data* do_mlc_access(Op* op) {
   MLC_Data* hit;
   Addr line_addr;
 
-  hit = (MLC_Data*)cache_access(&MLC(op->proc_id)->cache, op->oracle_info.va, &line_addr, FALSE);
+  hit = (MLC_Data*)cache_access(&MLC(op->proc_id)->cache, tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va),
+                                &line_addr, FALSE);
 
   return hit;
 }

@@ -50,6 +50,7 @@
 #include "libs/hash_lib.h"
 #include "libs/list_lib.h"
 #include "memory/memory.h"
+#include "memory/tlb.h"
 #include "prefetcher//pref_stream.h"
 #include "prefetcher//pref_stride.h"
 #include "prefetcher//pref_stridepc.h"
@@ -563,7 +564,17 @@ Flag pref_addto_dl0req_queue(uns8 proc_id, Addr line_index, uns8 prefetcher_id) 
    the tags, without the data read, so its lookup takes one cycle less than a demand's. */
 Flag pref_addto_icache_queue(uns8 proc_id, Addr line_addr, uns8 bp_id, Mem_Req_Type type, Flag off_path,
                              Flag conf_off_path, uns32 ghist) {
+  return pref_addto_icache_queue_asid(proc_id, tlb_enabled ? tlb_current_asid(proc_id) : 0, line_addr, bp_id, type,
+                                      off_path, conf_off_path, ghist);
+}
+
+Flag pref_addto_icache_queue_asid(uns8 proc_id, uns asid, Addr line_addr, uns8 bp_id, Mem_Req_Type type, Flag off_path,
+                                  Flag conf_off_path, uns32 ghist) {
+  Addr virtual_line = line_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
+  if (tlb_enabled && !tlb_prefetch_addr(proc_id, asid, TLB_FETCH, line_addr, &line_addr))
+    return TRUE;
   Pref_Mem_Req req = {.proc_id = proc_id,
+                      .virtual_line = virtual_line,
                       .line_addr = line_addr >> LOG2(ICACHE_LINE_SIZE) << LOG2(ICACHE_LINE_SIZE),
                       .global_hist = ghist,
                       .prefetcher_id = bp_id,
@@ -829,7 +840,7 @@ static void pref_drain_queue(uns proc_id, List* q, Destination dest) {
     if (icache && pf->prefetcher_id == EIP_PREF_ID)
       eip_pref_issued(pf->line_addr, result == PREF_ISSUE_NEW || result == PREF_ISSUE_MERGED);
     else if (icache)
-      fdip_pref_issued(pf_proc_id, pf->prefetcher_id, pf->line_addr, pf->off_path, pf->conf_off_path, result);
+      fdip_pref_issued(pf_proc_id, pf->prefetcher_id, pf->virtual_line, pf->off_path, pf->conf_off_path, result);
     q->current = e;
     dl_list_remove_current(q);
   }
@@ -1403,4 +1414,10 @@ void pref_req_drop_process(uns8 proc_id, uns8 prefetcher_id) {
 
   if (pref_table[prefetcher_id].hwp_info->curr_sent_core != 0)
     pref_table[prefetcher_id].hwp_info->curr_sent_core[proc_id]--;
+}
+
+void tlb_direct_iprefetch(uns core, Addr va) {
+  Addr pa = va;
+  if (!tlb_enabled || tlb_prefetch_addr(core, tlb_current_asid(core), TLB_FETCH, va, &pa))
+    new_mem_req(MRT_IPRF, core, pa, ICACHE_LINE_SIZE, 0, NULL, instr_fill_line, unique_count, 0);
 }

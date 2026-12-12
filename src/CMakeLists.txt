@@ -9,6 +9,14 @@ project(scarab C CXX ASM)
 # Cost is a single JSON file; does not affect compilation.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Compiler cache where installed (scarab-infra's build images); keyed on content, so checkouts share it.
+# Not for in_pin: ccache's preprocessor run fails under the Pin kit's gcc specs (stddef.h not found).
+find_program(SCARAB_CCACHE ccache)
+if(SCARAB_CCACHE AND NOT SCARAB_IN_PIN)
+  set(CMAKE_C_COMPILER_LAUNCHER ${SCARAB_CCACHE})
+  set(CMAKE_CXX_COMPILER_LAUNCHER ${SCARAB_CCACHE})
+endif()
+
 option(SCARAB_ENABLE_LTO "Link-time optimization for the scarab executable" ON)
 # Scarab linked into the PIN tool (pin/pin_exec/in_pin.cc, make in_pin): a static library of
 # position-independent code, built with the Pin kit's runtime compilers, instead of the executable.

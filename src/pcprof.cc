@@ -121,17 +121,19 @@ enum Col {
   C_ST_FE,
   C_ST_OTHER,
   C_RECOV_FE_FTQ_EMPTY,
+  C_RECOV_FE_FTQ_LE1,
   NUM_COLS
 };
 
 const char* col_names[NUM_COLS] = {
-    "insts",         "uops",         "taken",          "misp_exec",     "misp_dir",    "misp_tgt",
-    "misp_btb_miss", "misp_bim",     "misp_tage_prov", "misp_tage_alt", "misp_loop",   "misp_sc",
-    "misp_itt_prov", "misp_itt_alt", "misp_itt_base",  "misp_btb_tgt",  "misp_no_tgt", "misp_ras",
-    "misp_other",    "recov_decode", "recov_fe",       "loads",         "stores",      "l1d_miss",
-    "mlc_miss",      "llc_miss",     "ld_miss_cycles", "st_l1d_miss",   "ft_fetch",    "ft_uc_miss",
-    "ft_ic_miss",    "st_bmisp",     "st_resteer",     "st_l1d",        "st_mlc",      "st_llc",
-    "st_dram",       "st_mem_unk",   "st_exec",        "st_fe",         "st_other",    "recov_fe_ftq_empty"};
+    "insts",           "uops",         "taken",          "misp_exec",     "misp_dir",    "misp_tgt",
+    "misp_btb_miss",   "misp_bim",     "misp_tage_prov", "misp_tage_alt", "misp_loop",   "misp_sc",
+    "misp_itt_prov",   "misp_itt_alt", "misp_itt_base",  "misp_btb_tgt",  "misp_no_tgt", "misp_ras",
+    "misp_other",      "recov_decode", "recov_fe",       "loads",         "stores",      "l1d_miss",
+    "mlc_miss",        "llc_miss",     "ld_miss_cycles", "st_l1d_miss",   "ft_fetch",    "ft_uc_miss",
+    "ft_ic_miss",      "st_bmisp",     "st_resteer",     "st_l1d",        "st_mlc",      "st_llc",
+    "st_dram",         "st_mem_unk",   "st_exec",        "st_fe",         "st_other",    "recov_fe_ftq_empty",
+    "recov_fe_ftq_le1"};
 
 // exec-recovery source (Op::pcprof_misp)
 enum Misp_Src {
@@ -571,6 +573,8 @@ extern "C" void pcprof_retire(Op* op) {
       r.add(C_RECOV_FE);
     if (op->pcprof_recov & 8)
       r.add(C_RECOV_FE_FTQ_EMPTY);
+    if (op->pcprof_recov & 16)
+      r.add(C_RECOV_FE_FTQ_LE1);
   }
 
   const Mem_Type mt = op->uop->mem_type;
@@ -1019,6 +1023,7 @@ extern "C" void pcprof_dump(uns proc_id) {
   coverage(f, "recov_decode", all, C_RECOV_DECODE, f_all);
   coverage(f, "recov_fe", all, C_RECOV_FE, f_all);
   coverage(f, "recov_fe_ftq_empty", all, C_RECOV_FE_FTQ_EMPTY, f_all);
+  coverage(f, "recov_fe_ftq_le1", all, C_RECOV_FE_FTQ_LE1, f_all);
   coverage(f, "l1d_miss", all, C_L1D_MISS, f_all);
   coverage(f, "mlc_miss", all, C_MLC_MISS, f_all);
   coverage(f, "llc_miss", all, C_LLC_MISS, f_all);

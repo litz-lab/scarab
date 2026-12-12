@@ -77,6 +77,8 @@ static void init_reg_scarab_to_pin_map() {
     reg_scarab_to_pin_map[reg_compress_map[(int)x]] = reg_xed_to_pin_map[x];
 }
 
+static uint64_t read_ld_data(ADDRINT addr, UINT32 size);
+
 /********************* Private Functions Prototypes ***************************/
 void insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
 void print_err_if_invalid(ctype_pin_inst* info, const INS& ins);
@@ -309,8 +311,6 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
   glb_actually_taken = 0;
 }
 
-static uint64_t read_ld_data(ADDRINT addr, UINT32 size);
-
 void get_gather_scatter_eas(bool is_gather, const CONTEXT* ctxt, PIN_MULTI_MEM_ACCESS_INFO* mem_access_info) {
   const vector<PIN_MEM_ACCESS_INFO> gather_scatter_mem_access_infos =
     get_gather_scatter_mem_access_infos_from_gather_scatter_info(
@@ -356,6 +356,11 @@ static uint64_t read_ld_data(ADDRINT addr, UINT32 size) {
   if (size && size <= 8)
     PIN_SafeCopy(&val, (const void*)addr, size);
   return val;
+}
+
+// IMP (scarab_in_pin): scarab reads application memory, B[i + dist] and level-2 pointers
+extern "C" uint64_t imp_read_mem(uint64_t va, uint32_t size) {
+  return read_ld_data(va, size);
 }
 
 void get_ld_ea(ADDRINT addr, UINT32 size) {

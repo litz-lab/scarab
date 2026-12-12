@@ -185,6 +185,16 @@ jobs:
           PT_WORKLOAD: ${{ inputs.pt_workload }}
         run: ./sci --fetch-traces "datacenter.datacenter.${PT_WORKLOAD}.pt"
 
+      # scarab-infra's build container keeps ccache's cache in its home, the workspace here
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.cache/ccache
+          key: ccache-${{ inputs.sci_id }}-${{ github.base_ref || github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ inputs.sci_id }}-${{ github.base_ref || github.ref_name }}-
+            ccache-${{ inputs.sci_id }}-main-
+
       - name: Build Scarab
         working-directory: infra
         env:

@@ -208,12 +208,13 @@ void FT::remove_op_after_exec_recover() {
 FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,
                    bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats) {
   FT_Event event = FT_EVENT_NONE;
-  if (WP_VIRTUAL_NOPS && off_path && !ops.empty() && ext_trace_next_is_vnop(proc_id, bp_id)) {
-    generate_ft_info();
-    ft_info.dynamic_info.ended_by = FT_WP_VNOP_BOUNDARY;  // a WPNM_WP_VNOP op gets an FT of its own
-    return event;
-  }
+  const bool vnops = WP_VIRTUAL_NOPS && off_path;
   do {
+    if (vnops && !ops.empty() && ext_trace_next_is_vnop(proc_id, bp_id)) {
+      generate_ft_info();
+      ft_info.dynamic_info.ended_by = FT_WP_VNOP_BOUNDARY;  // a WPNM_WP_VNOP op gets an FT of its own
+      return event;
+    }
     if (!can_fetch_op_fn(proc_id, bp_id)) {
       std::cout << "Warning could not fetch inst from frontend" << std::endl;
       free_ft(this);
@@ -234,9 +235,6 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
     add_op(op);
     if (MAP_LOOKAHEAD && bp_id == MAIN_BP && !off_path)
       thread_map_op_lookahead(op);
-    if (op->inst->fake_inst == 1) {
-      ft_info.dynamic_info.contains_fake_nop = TRUE;
-    }
     if (off_path) {
       bp_predict_btb(g_bp_data, op);
       if (bp_l0_enabled())
@@ -244,9 +242,10 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
       event = predict_op_ft_event(op, BP_PRED_MAIN);
       op_select_bp_pred_info(op, BP_PRED_MAIN);
       bp_btb_post_bp_predict(g_bp_data, op);  // for next BTB access
-      if (WP_VIRTUAL_NOPS && event != FT_EVENT_MISPREDICT && event != FT_EVENT_FETCH_BARRIER &&
-          (op->inst->fake_inst_reason == WPNM_WP_VNOP ||
-           (get_end_reason() == FT_NOT_ENDED && ext_trace_next_is_vnop(proc_id, bp_id)))) {
+    }
+    if (op->inst->fake_inst == 1) {
+      ft_info.dynamic_info.contains_fake_nop = TRUE;
+      if (op->inst->fake_inst_reason == WPNM_WP_VNOP) {  // alone in its FT
         if (collect_stats)
           STAT_EVENT(proc_id, FTQ_FETCHED_INS_ONPATH + off_path);
         generate_ft_info();

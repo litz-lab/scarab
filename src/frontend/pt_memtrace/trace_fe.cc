@@ -95,6 +95,19 @@ void buf_map_remove(uns proc_id) {
   state.rdptr = (state.rdptr + 1) % TRACE_BUF_SIZE;
 }
 
+// WP_VIRTUAL_NOPS: inst becomes one op up to the next fetched instruction or the line end; returns its size
+__attribute__((noinline)) static uint64_t vnop_run(uns proc_id, uint64_t inst_uid, uint64_t pc, ctype_pin_inst* inst) {
+  const uint64_t line_end = (pc | (ICACHE_LINE_SIZE - 1)) + 1;
+  const uint64_t next = decode_cache_next_fetched(proc_id, pc + 1, line_end, inst_uid);
+  inst->st.size = next - pc;
+  inst->st.fake_inst_reason = WPNM_WP_VNOP;
+  STAT_EVENT(proc_id, WP_VNOP_RUN);
+  if (next < line_end)
+    STAT_EVENT(proc_id, WP_VNOP_EXIT);
+  INC_STAT_EVENT(proc_id, WP_VNOP_BYTES, next - pc);
+  return next - pc;
+}
+
 // A wrong-path instruction at the PC, built from the PC's decode-cache entry if the core had fetched
 // it on the path by inst_uid: branches keep their static target, and memory addresses are poisoned.
 // inst is next_offpath_pi, whose value fields (srcs, dests, ld_data) only ever hold zero, so only the
@@ -112,20 +125,10 @@ void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_a
   inst->last_inst_from_trace = 0;
   inst->fetched_instruction = 1;
   if (!d) {
-    uint64_t next = pc + DUMMY_NOP_SIZE;
-    if (WP_VIRTUAL_NOPS) {  // one op up to the next fetched instruction or the line end
-      const uint64_t line_end = (pc | (ICACHE_LINE_SIZE - 1)) + 1;
-      next = decode_cache_next_fetched(proc_id, pc + 1, line_end, inst_uid);
-      inst->st.size = next - pc;
-      inst->st.fake_inst_reason = WPNM_WP_VNOP;
-      STAT_EVENT(proc_id, WP_VNOP_RUN);
-      if (next < line_end)
-        STAT_EVENT(proc_id, WP_VNOP_EXIT);
-      INC_STAT_EVENT(proc_id, WP_VNOP_BYTES, next - pc);
-    }
+    const uint64_t size = WP_VIRTUAL_NOPS ? vnop_run(proc_id, inst_uid, pc, inst) : DUMMY_NOP_SIZE;
     inst->actually_taken = 0;
-    inst->instruction_next_addr = next;
-    *off_path_addr = next;
+    inst->instruction_next_addr = pc + size;
+    (*off_path_addr) += size;
     return;
   }
   // unconditional direct branches are always taken; everything else falls through

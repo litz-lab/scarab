@@ -69,6 +69,8 @@ typedef enum Repl_Policy_enum {
   REPL_DRRIP,   /* dynamic re-reference interval prediction */
   REPL_SHIP,    /* signature-based hit predictor */
 
+  REPL_TREE_PLRU,
+  REPL_ITP,
   NUM_REPL
 } Repl_Policy;
 
@@ -203,6 +205,18 @@ static inline void cache_line_changed(Cache* cache, uns set, const Cache_Entry* 
   cache->way_valid[idx] = line->valid;
   cache->way_tag[idx] = line->tag;
 }
+typedef struct Cache_Request_Context_struct {
+  Addr pc;
+  uns asid;
+  Flag instruction;
+  Flag store;
+  Flag prefetch;
+  Flag pc_valid;
+} Cache_Request_Context;
+
+void* cache_lookup_ctx(Cache*, Addr, Addr*, Flag, Cache_Request_Context*);
+void* cache_insert_ctx(Cache*, uns8, Addr, Addr*, Addr*, Cache_Request_Context*);
+void cache_report_miss_ctx(Cache*, uns8, Addr, Cache_Request_Context*);
 void cache_report_miss(Cache* cache, uns8 proc_id, Addr addr);
 
 const static Flag CACHE_DEBUG_ENABLE = FALSE;  // To be Changed into DEBUG_PARA
@@ -210,6 +224,7 @@ const static Flag CACHE_DEBUG_ENABLE = FALSE;  // To be Changed into DEBUG_PARA
 /**************************************************************************************/
 /* prototypes */
 
+void cache_release_translation_array(Cache*);
 void init_cache(Cache*, const char*, uns, uns, uns, uns, Repl_Policy);
 void init_cache_impl(Cache*, const char*, uns, uns, uns, uns, uns, Repl_Policy, Cache_Index_Config);
 void* cache_access(Cache*, Addr, Addr*, Flag);

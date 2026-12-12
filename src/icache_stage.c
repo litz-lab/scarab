@@ -111,7 +111,7 @@ static inline void log_stats_mshr_hit(Addr line_addr);
 static inline FT_Arbitration_Result ft_arbitration(void);
 static inline Icache_State icache_mem_req_actions(Break_Reason*);
 static inline Icache_State icache_wait_for_miss_actions(Break_Reason*);
-__attribute__((noinline)) static Flag fill_icache_stage_data(int requested, Stage_Data* sd);  // as on main: not inlined
+static inline Flag fill_icache_stage_data(int requested, Stage_Data* sd);
 static inline void icache_serve_ops(void);
 static inline Icache_State icache_serving_actions(Break_Reason*);
 static inline void uop_cache_serve_ops(void);

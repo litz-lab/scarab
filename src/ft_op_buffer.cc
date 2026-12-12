@@ -32,7 +32,6 @@ void ft_op_buffer_reset(Icache_Stage* ic) {
   FT_Op_Buffer_Cpp* buf = (FT_Op_Buffer_Cpp*)ic->ft_op_buffer;
   buf->ops.clear();
   buf->head = 0;
-  ic->vnop_pending = 0;
 }
 
 void ft_op_buffer_fill_from_ft(Icache_Stage* ic, FT* ft) {
@@ -52,7 +51,7 @@ void ft_op_buffer_fill_from_ft(Icache_Stage* ic, FT* ft) {
 Flag ft_op_buffer_can_fetch_op(Icache_Stage* ic) {
   ASSERT(0, ic && ic->ft_op_buffer);
   FT_Op_Buffer_Cpp* buf = (FT_Op_Buffer_Cpp*)ic->ft_op_buffer;
-  return buf->head < buf->ops.size() || ic->vnop_pending;
+  return buf->head < buf->ops.size();
 }
 
 uns ft_op_buffer_count(Icache_Stage* ic) {
@@ -105,7 +104,7 @@ void recover_ft_op_buffer(Icache_Stage* ic) {
   }
   buf->ops.swap(survivors);
   buf->head = 0;
-  ic->vnop_pending = 0;  // WPNM_WP_VNOP ops are all off the path
+  ic->vnop_slots_left = 0;  // WPNM_WP_VNOP ops are all off the path
 
   if (buf->ops.size() && flushed) {
     Op* op = buf->ops[buf->ops.size() - 1];

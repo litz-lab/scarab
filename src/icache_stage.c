@@ -324,11 +324,10 @@ void recover_icache_stage() {
   if (EIP_ENABLE)
     eip_recover(ic->proc_id, bp_recovery_info->recovery_op_num);
 
-  // Do not signal resteer if a fetch barrier is still pending: the icache must
-  // remain STALLED until icache_resolve_fetch_barrier() is called at ROB
-  // retirement.  Setting the signal here would cause execute_coupled_FSM() to
-  // override the STALLED state and skip the barrier wait.
-  ic->icache_stage_resteer_signaled = !ft_op_buffer_can_fetch_op(ic) && !ic->fetch_barrier_pending;
+  // Recovery runs before this cycle's icache stage, so arbitrate the next FT this cycle. A pending
+  // fetch barrier keeps the icache STALLED until icache_resolve_fetch_barrier().
+  if (!ft_op_buffer_can_fetch_op(ic) && !ic->fetch_barrier_pending)
+    ic->next_state = ICACHE_STAGE_RESTEER;
 }
 
 /**************************************************************************************/
@@ -857,11 +856,7 @@ void execute_coupled_FSM() {
   Break_Reason break_fetch = BREAK_DONT;
   ic->state = ic->next_state;
   DEBUG(ic->proc_id, "Icache state: %i\n", ic->state);
-  if (ic->icache_stage_resteer_signaled) {
-    ic->icache_stage_resteer_signaled = FALSE;
-    ic->next_state = ICACHE_STAGE_RESTEER;
-    break_fetch = BREAK_ICACHE_STAGE_RESTEER;
-  } else if (ic->state == ICACHE_STAGE_RESTEER) {
+  if (ic->state == ICACHE_STAGE_RESTEER) {
     ASSERT(ic->proc_id, !ft_op_buffer_can_fetch_op(ic));
 
     FT_Arbitration_Result result = ft_arbitration();

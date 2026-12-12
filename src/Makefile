@@ -14,7 +14,7 @@ CC = gcc
 endif
 CXX ?= g++
 
-TARGETS := opt opt-avx dbg vgr gpf
+TARGETS := opt opt-avx opt-nolto dbg vgr gpf
 
 .PHONY: all default clean clean_pin_exec pin_exec in_pin $(TARGETS) $(subst %, clean%, $(TARGETS))
 
@@ -27,6 +27,10 @@ opt: $(BUILD_DIR_PREFIX)/opt/scarab_phony ## Build Scarab optimized (-O3 -g3), p
 
 opt-avx: BUILD_TYPE = OPT_AVX
 opt-avx: $(BUILD_DIR_PREFIX)/opt-avx/scarab_phony ## Same as opt with -march=haswell (256-bit AVX2; runs on Intel and AMD)
+
+opt-nolto: BUILD_TYPE = SCARABOPT
+opt-nolto: CMAKE_ARGS = -DSCARAB_ENABLE_LTO=OFF
+opt-nolto: $(BUILD_DIR_PREFIX)/opt-nolto/scarab_phony ## Same as opt without link-time optimization: same results, faster to build
 
 dbg: BUILD_TYPE := Debug
 dbg: $(BUILD_DIR_PREFIX)/dbg/scarab_phony ## Build Scarab in debug mode
@@ -104,4 +108,4 @@ $(BUILD_DIR_PREFIX)/%/Makefile:
 	  CC=$(CC)      \
 	  CXX=$(CXX)     \
 	  ASM=$(AS)   \
-	  $(CMAKE) ../.. -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+	  $(CMAKE) ../.. -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(CMAKE_ARGS)

@@ -245,6 +245,7 @@ void init_mem_req_type_priorities() {
       case MRT_IFETCH:
         priority = MEM_PRIORITY_IFETCH;
         break;
+      case MRT_PTW:
       case MRT_DFETCH:
         priority = MEM_PRIORITY_DFETCH;
         break;
@@ -1611,16 +1612,17 @@ static void mem_complete_l1_access(Mem_Req* req) {
             // req will be ready to be sent to memory in the next cycle */
 
             // cmp FIXME
-            if (STREAM_PREFETCH_ON)
+            if (STREAM_PREFETCH_ON && req->type != MRT_PTW)
               stream_ul1_miss(req);
 
             STAT_EVENT(req->proc_id, SEND_MISS_REQ_QUEUE);
             // return TRUE;
 
             ASSERTM(0,
-                    req->type == MRT_DSTORE || req->type == MRT_IFETCH || req->type == MRT_DFETCH ||
-                        req->type == MRT_IPRF || req->type == MRT_DPRF || req->type == MRT_UOCPRF ||
-                        req->type == MRT_FDIPPRFON || req->type == MRT_FDIPPRFOFF || req->type == MRT_FDIPPRFALT,
+                    req->type == MRT_PTW || req->type == MRT_DSTORE || req->type == MRT_IFETCH ||
+                        req->type == MRT_DFETCH || req->type == MRT_IPRF || req->type == MRT_DPRF ||
+                        req->type == MRT_UOCPRF || req->type == MRT_FDIPPRFON || req->type == MRT_FDIPPRFOFF ||
+                        req->type == MRT_FDIPPRFALT,
                     "ERROR: Issuing a currently unhandled request type (%s) to "
                     "Ramulator\n",
                     Mem_Req_Type_str(req->type));
@@ -4046,6 +4048,7 @@ static void update_mem_req_occupancy_counter(Mem_Req_Type type, int delta) {
   uns* counter;
   switch (type) {
     case MRT_IFETCH:
+    case MRT_PTW:
     case MRT_DFETCH:
     case MRT_DSTORE:
       counter = &mem_req_demand_entries;

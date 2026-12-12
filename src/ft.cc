@@ -28,8 +28,11 @@
 #include "ft.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <unordered_set>
 
 #include "globals/assert.h"
 #include "globals/utils.h"
@@ -54,6 +57,25 @@ extern "C" {
 #define DEBUG(proc_id, args...) _DEBUG(proc_id, DEBUG_DECOUPLED_FE, ##args)
 
 uint64_t FT_id_counter = 0;
+
+// L0_PERFECT / L0_PERFECT_PC_FILE: treat L0 as agreeing with main. The file holds "<workload> <hex pc>" lines;
+// the workload is the run directory's parent (sci runs in <workload>/<simpoint>).
+static bool l0_perfect_pc(Addr pc) {
+  static const std::unordered_set<Addr> pcs = [] {
+    std::unordered_set<Addr> set;
+    if (L0_PERFECT_PC_FILE) {
+      const std::string wl = std::filesystem::current_path().parent_path().filename();
+      std::ifstream f(L0_PERFECT_PC_FILE);
+      ASSERTM(0, f.good(), "cannot open l0_perfect_pc_file %s\n", L0_PERFECT_PC_FILE);
+      for (std::string w, s; f >> w >> s;)
+        if (w == wl)
+          set.insert(std::stoull(s, nullptr, 16));
+      printf("l0_perfect_pc_file: %zu PCs for %s\n", set.size(), wl.c_str());
+    }
+    return set;
+  }();
+  return L0_PERFECT || pcs.count(pc);
+}
 
 static inline const Bp_Pred_Info* ft_active_or_main_bp_pred_info(const Op* op) {
   return op->bp_pred_info ? op->bp_pred_info : &op->pred->bp_pred_main;
@@ -406,7 +428,8 @@ FT_PredictResult FT::predict_ft() {
       INC_STAT_EVENT(proc_id, DFE_L0_ENABLED_PREDICTIONS, 1);
 
       const FT_Event l0_event = predict_op_ft_event(op, BP_PRED_L0);
-      const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE;
+      const Flag l0_wrong =
+          op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE && !l0_perfect_pc(op->inst->instruction_addr);
 
       const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
       const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||

@@ -176,6 +176,27 @@ void load_pred_retire_stats(Op* op) {
     STAT_EVENT(op->proc_id, LOAD_PRED_CONSUMER_EARLY);
     INC_STAT_EVENT(op->proc_id, LOAD_PRED_CONSUMER_EARLY_CYCLES, real - first);
   }
+  if (!op->load_value_predicted)
+    return;
+  // why the first consumer did (not) issue before the load's own data returned
+  if (!first) {
+    STAT_EVENT(op->proc_id, LOAD_PRED_CONS_NONE);
+    return;
+  }
+  Counter disp = op->load_pred_cons_disp, rdy = MAX2(op->load_pred_cons_rdy, disp);
+  if (op->load_pred_cons_map >= real)
+    STAT_EVENT(op->proc_id, LOAD_PRED_CONS_LATE_MAP);
+  else if (disp >= real)
+    STAT_EVENT(op->proc_id, LOAD_PRED_CONS_LATE_DISPATCH);
+  else if (rdy >= real)
+    STAT_EVENT(op->proc_id, LOAD_PRED_CONS_OTHER_SRC);
+  else if (first >= real)
+    STAT_EVENT(op->proc_id, LOAD_PRED_CONS_SCHED);
+  STAT_EVENT(op->proc_id, LOAD_PRED_CONS_HAS);
+  INC_STAT_EVENT(op->proc_id, LOAD_PRED_CONS_POTENTIAL_CYC, real > pred ? real - pred : 0);
+  INC_STAT_EVENT(op->proc_id, LOAD_PRED_CONS_DISPATCH_GAP_CYC, disp > pred ? disp - pred : 0);
+  INC_STAT_EVENT(op->proc_id, LOAD_PRED_CONS_SRC_GAP_CYC, rdy - disp);
+  INC_STAT_EVENT(op->proc_id, LOAD_PRED_CONS_SCHED_GAP_CYC, first > rdy ? first - rdy : 0);
 }
 
 void load_pred_note_consumer_issue(Op* op) {
@@ -183,8 +204,12 @@ void load_pred_note_consumer_issue(Op* op) {
     Src_Info* src = &op->src_info[i];
     Op* prod = src->op;
     if (src->type == REG_DATA_DEP && prod && prod->unique_num == src->unique_num && prod->load_value_predicted &&
-        !prod->load_pred_first_consumer_issue)
+        !prod->load_pred_first_consumer_issue) {
       prod->load_pred_first_consumer_issue = cycle_count;
+      prod->load_pred_cons_map = op_get_map_cycle(op);
+      prod->load_pred_cons_disp = op_get_dispatch_cycle(op);
+      prod->load_pred_cons_rdy = op_get_rdy_cycle(op);
+    }
   }
 }
 

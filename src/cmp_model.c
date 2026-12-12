@@ -500,7 +500,7 @@ void cmp_warmup(Op* op) {
 
   // Warmup caches for data
   if (op->uop->mem_type == MEM_LD || op->uop->mem_type == MEM_ST)
-    mem_warmup_dcache(proc_id, va, op->uop->mem_type == MEM_ST);
+    mem_warmup_dcache(proc_id, va, op->uop->mem_type == MEM_ST, ia);
 
   // Warmup BP for CF instructions
   if (op->uop->cf_type != NOT_CF) {
@@ -526,6 +526,7 @@ void cmp_warmup(Op* op) {
 
 void cmp_warmup_done(void) {
   mem_warmup_check();
+  pref_warmup_done();
 }
 
 static void cmp_measure_chip_util() {

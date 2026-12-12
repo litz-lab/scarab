@@ -18,6 +18,7 @@
 typedef struct FT_Op_Buffer_Cpp_struct {
   std::vector<Op*> ops;
   size_t head = 0;
+  std::vector<Op*> dropped;  // WP_VIRTUAL_NOPS: dropped ops that are their FT's last op, freed when flushed
 } FT_Op_Buffer_Cpp;
 
 void ft_op_buffer_init(Icache_Stage* ic) {
@@ -76,6 +77,18 @@ Op* ft_op_buffer_pop(Icache_Stage* ic) {
   return buf->ops[buf->head++];
 }
 
+void ft_op_buffer_drop(Icache_Stage* ic) {
+  FT_Op_Buffer_Cpp* buf = (FT_Op_Buffer_Cpp*)ic->ft_op_buffer;
+  Op* op = ft_op_buffer_pop(ic);
+  ASSERT(ic->proc_id, op->off_path && op->parent_FT && !op->parent_FT_off_path);
+  if (op != op->parent_FT->get_last_op())  // its FT frees it with the rest
+    return;
+  if (op->parent_FT->get_ops().size() == 1)
+    ft_free_op(op);
+  else
+    buf->dropped.push_back(op);  // the ops ahead of it still need its FT
+}
+
 void recover_ft_op_buffer(Icache_Stage* ic) {
   ASSERT(0, ic && ic->ft_op_buffer);
   Flag flushed = FALSE;
@@ -104,6 +117,15 @@ void recover_ft_op_buffer(Icache_Stage* ic) {
   }
   buf->ops.swap(survivors);
   buf->head = 0;
+  ic->vnop_slots_left = 0;  // WPNM_WP_VNOP ops are all off the path
+  size_t kept = 0;
+  for (Op* op : buf->dropped) {
+    if (FLUSH_OP(op))
+      ft_free_op(op);
+    else
+      buf->dropped[kept++] = op;
+  }
+  buf->dropped.resize(kept);
 
   if (buf->ops.size() && flushed) {
     Op* op = buf->ops[buf->ops.size() - 1];

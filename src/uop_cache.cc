@@ -547,6 +547,14 @@ void generate_uop_cache_data_from_FT(FT* ft, std::vector<Uop_Cache_Data>& out) {
   ASSERT(uc->proc_id, !line_started && is_ft_end);
 }
 
+// WP_VIRTUAL_NOPS: a WPNM_WP_VNOP op's bytes were never decoded, so its FT stays out of the uop cache
+__attribute__((noinline)) static bool ft_has_wp_vnop(FT* ft) {
+  for (Op* op : ft->get_ops())
+    if (op->inst->fake_inst_reason == WPNM_WP_VNOP)
+      return true;
+  return false;
+}
+
 void uop_cache_insert_FT(FT* ft) {
   ASSERT(uc->proc_id, ft);
   std::vector<Uop_Cache_Data> buffer;
@@ -566,7 +574,8 @@ void uop_cache_insert_FT(FT* ft) {
   UNUSED(last);
 
   // the entire buffer is inserted into the uop cache when the FT has ended
-  Flag if_insertable = !ft_info.dynamic_info.contains_rep_repeat && uop_cache_FT_if_insertable(buffer, ft_info);
+  Flag if_insertable = !ft_info.dynamic_info.contains_rep_repeat && !(WP_VIRTUAL_NOPS && ft_has_wp_vnop(ft)) &&
+                       uop_cache_FT_if_insertable(buffer, ft_info);
   if (if_insertable) {
     // inserting an FT entirely avoids corner cases, but is not the most accurate
     uop_cache_insert_FT(buffer, ft_info);

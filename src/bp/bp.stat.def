@@ -1205,7 +1205,7 @@ DEF_STAT(  L0_MISP_FTQ_FTS_AFTER_31, COUNT, NO_RATIO )
 DEF_STAT(  L0_MISP_FTQ_FTS_AFTER_32, COUNT, NO_RATIO )
 DEF_STAT(  L0_MISP_FTQ_FTS_AFTER_33, DIST, NO_RATIO )
 
-// Icache cycles with an empty FTQ, by the FTs the last redirect left (an L0 redirect: 0..9, 9 = 9+; else OTHER)
+// On-path icache cycles with an empty FTQ, by the FTs the last redirect left (an L0 redirect: 0..9, 9 = 9+; else OTHER)
 DEF_STAT(  FTQ_EMPTY_CYC_AFTER_L0_FTS_0, DIST, NO_RATIO )
 DEF_STAT(  FTQ_EMPTY_CYC_AFTER_L0_FTS_1, COUNT, NO_RATIO )
 DEF_STAT(  FTQ_EMPTY_CYC_AFTER_L0_FTS_2, COUNT, NO_RATIO )

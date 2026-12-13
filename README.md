@@ -30,7 +30,7 @@ Scarab builds a sparse radix page table on demand and keeps page-table frames in
 
 ### Workload averages by suite
 
-The Golden Cove memtrace campaign compared `perfect` and `timed_walk` on **8,162 paired windows across 4,344 workloads** (campaign base `28faed3`). We excluded 410 AgentCPU Rust-tool windows from both modes. In 409, replay fell short of the target instruction count and logged a missing second memory record. All six traces inspected at instruction level showed this at `XSAVE`. The remaining window recorded one more load STLB hit than lookup during measurement. For each workload, IPC is the inverse of weighted cycles per instruction, with SimPoint weights renormalized over the retained pairs. [Window exclusions](https://github.com/litz-lab/scarab/blob/tlb-pr-materials/PR-description.md#workload-results)
+The Golden Cove memtrace campaign compared `perfect` and `timed_walk` on **8,162 paired windows across 4,344 workloads** (campaign base `28faed3`). Both modes exclude the same 410 AgentCPU Rust-tool windows that failed validation. For each workload, we renormalized the SimPoint weights over the retained windows and calculated IPC from weighted cycles per instruction.
 
 | Suite | Workloads | IPC, legacy → timed | IPC change | ITLB miss % / MPKI | DTLB miss % / MPKI | STLB miss % / MPKI | Walks / 1k inst. |
 |---|---:|---:|---:|---:|---:|---:|---:|

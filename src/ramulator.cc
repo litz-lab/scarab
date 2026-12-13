@@ -120,9 +120,9 @@ int ramulator_send(Mem_Req* scarab_req) {
   bool is_write = false;
   if (scarab_req->type == MRT_WB)
     is_write = true;
-  else if (scarab_req->type == MRT_DFETCH || scarab_req->type == MRT_DSTORE || scarab_req->type == MRT_IFETCH ||
-           scarab_req->type == MRT_IPRF || scarab_req->type == MRT_DPRF || scarab_req->type == MRT_UOCPRF ||
-           scarab_req->type == MRT_FDIPPRFON || scarab_req->type == MRT_FDIPPRFOFF ||
+  else if (scarab_req->type == MRT_PTW || scarab_req->type == MRT_DFETCH || scarab_req->type == MRT_DSTORE ||
+           scarab_req->type == MRT_IFETCH || scarab_req->type == MRT_IPRF || scarab_req->type == MRT_DPRF ||
+           scarab_req->type == MRT_UOCPRF || scarab_req->type == MRT_FDIPPRFON || scarab_req->type == MRT_FDIPPRFOFF ||
            scarab_req->type == MRT_FDIPPRFALT)
     is_write = false;
   else
@@ -236,8 +236,8 @@ int ramulator_get_chip_row_buffer_size() {
 
 Mem_Req* ramulator_search_queue(long phys_addr, Mem_Req_Type type) {
   ASSERTM(0,
-          (type == MRT_IFETCH) || (type == MRT_DFETCH) || (type == MRT_IPRF) || (type == MRT_DPRF) ||
-              (type == MRT_DSTORE) || (type == MRT_MIN_PRIORITY) || (type == MRT_FDIPPRFON) ||
+          (type == MRT_PTW) || (type == MRT_IFETCH) || (type == MRT_DFETCH) || (type == MRT_IPRF) ||
+              (type == MRT_DPRF) || (type == MRT_DSTORE) || (type == MRT_MIN_PRIORITY) || (type == MRT_FDIPPRFON) ||
               (type == MRT_FDIPPRFOFF) || (type == MRT_FDIPPRFALT) || (type == MRT_UOCPRF),
           "Ramulator: Cannot search write requests in Ramulator request queue\n");
   auto it_req = inflight_read_reqs.find(phys_addr);

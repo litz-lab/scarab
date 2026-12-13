@@ -47,12 +47,14 @@ typedef struct Dcache_Stage_struct {
   uns8 proc_id;
   Stage_Data sd; /* stage interface data */
 
+  Cache translation_shadow;
   Cache dcache;      /* the data cache */
   Ports* ports;      /* read and write ports to the data cache (per bank) */
   Cache pref_dcache; /* prefetcher cache for data cache */
 
   Counter idle_cycle; /* Cycle the cache will be idle */
   Flag mem_blocked;   /* Are memory request buffers (aka MSHRs) full? */
+  List translation_wait;
   List miss_queue;    /* missed accesses waiting out the lookup before they go down */
 
   char rand_wb_state[31]; /* state of random number generator for random writebacks */

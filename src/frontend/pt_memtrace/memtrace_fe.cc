@@ -35,6 +35,8 @@ extern "C" {
 
 #include "debug/debug.param.h"
 #include "debug/debug_macros.h"
+
+#include "memory/tlb.h"
 }
 
 #include "bp/bp.param.h"
@@ -78,7 +80,19 @@ uint64_t prior_pid[MAX_NUM_PROCS] = {0};
 /**************************************************************************************/
 /* Private Functions */
 
+/* The current on-path instruction stays here until the frontend consumes its EOM.
+   Keep per-operand sizes out of the Pin messaging and old trace formats. */
+static uns load_bytes[MAX_NUM_PROCS][MAX_LD_NUM], store_bytes[MAX_NUM_PROCS][MAX_ST_NUM];
+
+uns memtrace_operand_bytes(uns proc, Flag store, uns index) {
+  return store ? store_bytes[proc][index] : load_bytes[proc][index];
+}
+
 void fill_in_dynamic_info(uns proc_id, ctype_pin_inst* info, const InstInfo* insi) {
+  if (tlb_enabled) {
+    memset(load_bytes[proc_id], 0, sizeof(load_bytes[proc_id]));
+    memset(store_bytes[proc_id], 0, sizeof(store_bytes[proc_id]));
+  }
   uint8_t ld = 0;
   uint8_t st = 0;
 
@@ -108,6 +122,8 @@ void fill_in_dynamic_info(uns proc_id, ctype_pin_inst* info, const InstInfo* ins
     info->st.branch_target = insi->target;
   }
   info->inst_uid = ins_id[proc_id];
+  if (tlb_enabled)
+    tlb_trace_pid(proc_id, info->inst_uid, insi->pid);
   info->last_inst_from_trace = insi->last_inst_from_trace;
   info->fetched_instruction = insi->fetched_instruction;
 
@@ -139,8 +155,12 @@ void fill_in_dynamic_info(uns proc_id, ctype_pin_inst* info, const InstInfo* ins
     if (!insi->mem_used[op])
       continue;
     if (insi->mem_is_rd[op]) {
+      if (tlb_enabled)
+        load_bytes[proc_id][ld] = insi->recorded_mem_size[op];
       info->ld_vaddr[ld++] = insi->mem_addr[op];
     } else if (insi->mem_is_wr[op]) {
+      if (tlb_enabled)
+        store_bytes[proc_id][st] = insi->recorded_mem_size[op];
       info->st_vaddr[st++] = insi->mem_addr[op];
     }
   }

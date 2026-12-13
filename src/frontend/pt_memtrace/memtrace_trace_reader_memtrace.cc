@@ -31,8 +31,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <set>
 
 #include "frontend/decode_cache.h"
+#include "memory/page_table.h"
+#include "memory/tlb.h"
 #include "pin/pin_lib/gather_scatter_addresses.h"
 #include "pin/pin_lib/x86_decoder.h"
 
@@ -419,6 +423,31 @@ bool TraceReaderMemtrace::initTrace() {
   // Scarab then simulates the whole core, including the context switches,
   // rather than filtering the file down to the first thread it sees.
   is_core_sharded_ = type & dynamorio::drmemtrace::OFFLINE_FILE_TYPE_CORE_SHARDED;
+  if (is_core_sharded_ && tlb_enabled) {
+    /* This reader reserves frame numbers only. The timed reader still has to
+       materialize each mapping on demand before the MMU can discover it. */
+    auto layout = create_trace_reader(trace_, 0);
+    ASSERT(proc_id_, layout && layout->init());
+    std::map<uint64_t, std::set<Addr>> ranges;
+    for (; *layout != *reader_end_; ++*layout) {
+      const auto& item = **layout;
+      auto t = item.data.type;
+      if (!type_is_instr(t) && t != TRACE_TYPE_INSTR_NO_FETCH && t != TRACE_TYPE_READ && t != TRACE_TYPE_WRITE)
+        continue;
+      const bool inst = type_is_instr(t) || t == TRACE_TYPE_INSTR_NO_FETCH;
+      Addr addr = inst ? item.instr.addr : item.data.addr;
+      size_t size = inst ? item.instr.size : item.data.size;
+      auto& pages = ranges[item.data.pid];
+      for (Addr v = page_table_vpn(addr), last = page_table_vpn(addr + (size ? size - 1 : 0)); v <= last; ++v)
+        pages.insert(v);
+    }
+    for (const auto& space : ranges) {
+      uns asid = tlb_asid(proc_id_, space.first);
+      if (ranges.size() > 1)
+        for (Addr vpn : space.second)
+          page_table_reserve(asid, vpn);
+    }
+  }
   if (is_core_sharded_) {
     warn("Core-sharded trace (filetype 0x%lx): simulating all threads on this core.\n", (unsigned long)type);
   }
@@ -526,6 +555,7 @@ bool TraceReaderMemtrace::getNextInstruction__(InstInfo* _info, InstInfo* _prior
           if (((uint32_t)_info->pid == mt_ref_.data.pid) && ((uint32_t)_info->tid == mt_ref_.data.tid) &&
               (_info->pc == mt_ref_.data.pc)) {
             _info->mem_addr[0] = mt_ref_.data.addr;
+            _info->recorded_mem_size[0] = mt_ref_.data.size;
             _info->mem_used[0] = true;
             _info->mem_is_rd[0] = mt_ref_.data.type == dynamorio::drmemtrace::TRACE_TYPE_READ;
             _info->mem_is_wr[0] = mt_ref_.data.type == dynamorio::drmemtrace::TRACE_TYPE_WRITE;
@@ -556,6 +586,7 @@ bool TraceReaderMemtrace::getNextInstruction__(InstInfo* _info, InstInfo* _prior
           if (((uint32_t)_info->pid == mt_ref_.data.pid) && ((uint32_t)_info->tid == mt_ref_.data.tid) &&
               (_info->pc == mt_ref_.data.pc)) {
             _info->mem_addr[1] = mt_ref_.data.addr;
+            _info->recorded_mem_size[1] = mt_ref_.data.size;
             _info->mem_used[1] = true;
             _info->mem_is_rd[1] = mt_ref_.data.type == dynamorio::drmemtrace::TRACE_TYPE_READ;
             _info->mem_is_wr[1] = mt_ref_.data.type == dynamorio::drmemtrace::TRACE_TYPE_WRITE;

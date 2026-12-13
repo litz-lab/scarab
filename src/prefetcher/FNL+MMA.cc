@@ -13,6 +13,7 @@
 #include "debug/debug_macros.h"
 #include "debug/debug_print.h"
 
+#include "memory/tlb.h"
 #include "prefetcher/FNL+MMA.h"
 
 extern "C" {
@@ -232,9 +233,7 @@ class PredictMiss {
 
 PredictMiss AHEAD, AHEADphist;
 
-#define PrefCodeBlock(X)                                                                                         \
-  new_mem_req(MRT_IPRF, fnlmma_proc_id, X << LOG2(ICACHE_LINE_SIZE), ICACHE_LINE_SIZE, 0, NULL, instr_fill_line, \
-              unique_count, 0)
+#define PrefCodeBlock(X) tlb_direct_iprefetch(fnlmma_proc_id, (X) << LOG2(ICACHE_LINE_SIZE))
 // prefetch  works on  blocks
 
 /////////////////////////////////

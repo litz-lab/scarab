@@ -14,7 +14,7 @@ CC = gcc
 endif
 CXX ?= g++
 
-TARGETS := opt opt-avx dbg vgr gpf
+TARGETS := opt opt-avx opt-nolto dbg vgr gpf
 
 .PHONY: all default clean clean_pin_exec pin_exec in_pin $(TARGETS) $(subst %, clean%, $(TARGETS))
 
@@ -28,6 +28,10 @@ opt: $(BUILD_DIR_PREFIX)/opt/scarab_phony ## Build Scarab optimized (-O3 -g3), p
 opt-avx: BUILD_TYPE = OPT_AVX
 opt-avx: $(BUILD_DIR_PREFIX)/opt-avx/scarab_phony ## Same as opt with -march=haswell (256-bit AVX2; runs on Intel and AMD)
 
+opt-nolto: BUILD_TYPE = SCARABOPT
+opt-nolto: CMAKE_ARGS = -DSCARAB_ENABLE_LTO=OFF
+opt-nolto: $(BUILD_DIR_PREFIX)/opt-nolto/scarab_phony ## Same as opt without link-time optimization: same results, faster to build
+
 dbg: BUILD_TYPE := Debug
 dbg: $(BUILD_DIR_PREFIX)/dbg/scarab_phony ## Build Scarab in debug mode
 
@@ -38,7 +42,7 @@ gpf: BUILD_TYPE := Gprof
 gpf: $(BUILD_DIR_PREFIX)/gpf/scarab_phony ## Build Scarab in Gprof mode
 
 pin_exec:
-	make SCARAB_DIR=$(SRCPWD) pin_exec --directory pin/pin_exec	 --no-print-directory
+	$(MAKE) SCARAB_DIR=$(SRCPWD) pin_exec --directory pin/pin_exec	 --no-print-directory
 
 # Scarab linked into the PIN tool (pin/pin_exec/in_pin.cc): scarab as a library built with the Pin 4 kit's
 # runtime compilers (PIN_ROOT), then pin_exec.so with it in pin/pin_exec/obj-in-pin/.
@@ -48,7 +52,7 @@ in_pin: gitrev ## Build the PIN tool with scarab inside it (needs a Pin 4 kit in
 	cd $(BUILD_DIR_PREFIX)/in_pin && CC=$(PINRT_BIN)/pin-gcc CXX=$(PINRT_BIN)/pin-g++ \
 	  $(CMAKE) ../.. -DCMAKE_BUILD_TYPE=SCARABOPT -DSCARAB_IN_PIN=ON
 	make -j --no-print-directory -C $(BUILD_DIR_PREFIX)/in_pin scarab
-	make SCARAB_DIR=$(SRCPWD) SCARAB_IN_PIN_LIB=$(SRCPWD)/$(BUILD_DIR_PREFIX)/in_pin OBJDIR=obj-in-pin/ pin_exec \
+	$(MAKE) SCARAB_DIR=$(SRCPWD) SCARAB_IN_PIN_LIB=$(SRCPWD)/$(BUILD_DIR_PREFIX)/in_pin OBJDIR=obj-in-pin/ pin_exec \
 	  --directory pin/pin_exec --no-print-directory
 
 clean_pin_exec:
@@ -104,4 +108,4 @@ $(BUILD_DIR_PREFIX)/%/Makefile:
 	  CC=$(CC)      \
 	  CXX=$(CXX)     \
 	  ASM=$(AS)   \
-	  $(CMAKE) ../.. -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+	  $(CMAKE) ../.. -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(CMAKE_ARGS)

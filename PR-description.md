@@ -60,21 +60,36 @@ Both modes use the same validated windows for each workload. We renormalize thei
 
 The suite table includes workloads with partial coverage. AgentCPU’s **−9.8%** is the geometric-mean IPC change across 4,246 measured process workloads, of which 4,066 are Rust-tool workloads. Restricting the calculation to the 4,041 workloads with full listed weight gives **−10.2%**. These are process-level results for this inventory. Estimating session slowdown also requires process frequencies and the session critical path. Isolating page-walk cost requires a matched control that holds address layout and cache-prefetch handling fixed.
 
-| Suite | Workloads with IPC / listed | Paired / eligible windows | Legacy IPC | Timed IPC | IPC change¹ | L1 ITLB miss % / MPKI | L1 DTLB miss % / MPKI | Unified STLB miss % / MPKI | Walks / kI | Walker service cycles / completed walk | Logical PTE reads / completed walk |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| SPECint 2017 | 20 / 20 | 156 / 156 | 2.282 | 2.209 | -4.5% | 0.06% / 0.16 | 3.02% / 12.24 | 18.97% / 1.05 | 1.05 | 37.3 | 1.28 |
-| SPECfp 2017 | 16 / 16 | 164 / 164 | 1.873 | 1.838 | -2.2% | <0.01% / <0.01 | 2.33% / 12.04 | 32.17% / 0.45 | 0.45 | 46.8 | 1.08 |
-| Datacenter | 7 / 7 | 110 / 110 | 1.558 | 1.431 | -9.4% | 5.10% / 20.50 | 2.45% / 12.54 | 34.28% / 5.92 | 5.92 | 27.6 | 1.14 |
-| Google | 12 / 12 | 119 / 119 | 1.837 | 1.558 | -16.7% | 0.46% / 0.81 | 5.80% / 21.07 | 28.00% / 2.19 | 2.19 | 80.2 | 1.67 |
-| Geekbench | 13 / 13 | 352 / 352 | 1.940 | 1.891 | -3.0% | 0.11% / 0.26 | 2.19% / 7.79 | 11.02% / 0.46 | 0.46 | 48.0 | 1.06 |
-| AgentCPU | 4,246 / 4,285 | 7,069 / 7,479 | 1.494 | 1.407 | -9.8% | 0.63% / 3.39 | 1.39% / 5.50 | 41.85% / 1.70 | 1.70 | 71.0 | 1.12 |
-| GAP | 30 / 30 | 192 / 192 | 0.671 | 0.620 | -12.0% | <0.01% / <0.01 | 14.05% / 44.95 | 68.60% / 30.67 | 30.67 | 54.7 | 1.42 |
+| Suite | Workloads with IPC / listed | Paired / eligible windows | Legacy IPC | Timed IPC | IPC change¹ | Δ core cycles / 1k inst. | L1 ITLB miss % / MPKI | L1 DTLB miss % / MPKI | Unified STLB miss % / MPKI | Walks / kI | Walker service cycles / completed walk | Logical PTE reads / completed walk |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| SPECint 2017 | 20 / 20 | 156 / 156 | 2.282 | 2.209 | -4.5% | +34.5 | 0.06% / 0.16 | 3.02% / 12.24 | 18.97% / 1.05 | 1.05 | 37.3 | 1.28 |
+| SPECfp 2017 | 16 / 16 | 164 / 164 | 1.873 | 1.838 | -2.2% | +15.4 | <0.01% / <0.01 | 2.33% / 12.04 | 32.17% / 0.45 | 0.45 | 46.8 | 1.08 |
+| Datacenter | 7 / 7 | 110 / 110 | 1.558 | 1.431 | -9.4% | +257.4 | 5.10% / 20.50 | 2.45% / 12.54 | 34.28% / 5.92 | 5.92 | 27.6 | 1.14 |
+| Google | 12 / 12 | 119 / 119 | 1.837 | 1.558 | -16.7% | +124.3 | 0.46% / 0.81 | 5.80% / 21.07 | 28.00% / 2.19 | 2.19 | 80.2 | 1.67 |
+| Geekbench | 13 / 13 | 352 / 352 | 1.940 | 1.891 | -3.0% | +19.4 | 0.11% / 0.26 | 2.19% / 7.79 | 11.02% / 0.46 | 0.46 | 48.0 | 1.06 |
+| AgentCPU | 4,246 / 4,285 | 7,069 / 7,479 | 1.494 | 1.407 | -9.8% | +270.6 | 0.63% / 3.39 | 1.39% / 5.50 | 41.85% / 1.70 | 1.70 | 71.0 | 1.12 |
+| GAP | 30 / 30 | 192 / 192 | 0.671 | 0.620 | -12.0% | +394.0 | <0.01% / <0.01 | 14.05% / 44.95 | 68.60% / 30.67 | 30.67 | 54.7 | 1.42 |
 
 Each timed TLB cell gives **local miss rate / MPKI**. Local miss rate divides misses by lookups at that TLB. MPKI divides misses by measured instructions and multiplies by 1,000. DTLB pools load and store events before division. STLB pools fetch, load and store events that reach the shared level after same-page merging. Legacy `perfect` bypasses the TLBs and walker, so a legacy TLB miss rate has no denominator.
 
 **Logical PTE reads per completed walk** measures the radix entries still read after probing the page-walk caches. The deepest prefix hit leaves one leaf read and a full prefix-cache miss leaves four reads. Reading an entry that hits L1D or joins an outstanding line request still counts.
 
 ¹ Suite IPCs are arithmetic means across workloads with a valid pair. Suite IPC change is 100 × (geometric mean of the workload timed/legacy IPC ratios − 1). Each workload counts once. Other suite columns are arithmetic means of defined workload metrics. Walker service cycles run from walker allocation through leaf consumption. The L1/STLB lookup and waiting for a free walker occur before that interval. A workload with zero completed walks contributes to walks/kI and has undefined service cycles and PTE reads per completed walk. DTLB MPKI combines loads and stores. The local STLB miss percentage is 100 × (issued STLB lookups − resolved STLB hits) / issued STLB lookups. Events crossing a window boundary can make its numerator differ from the count of resolved misses. The PTE-reads-per-walk column divides logical PTE reads issued in the interval by walks completed in the interval. MPKI and kI use 1,000 measured instructions.
+
+### Core cycles and page-walk time
+
+**Δ core cycles / 1k inst.** is the mean of the paired workload differences, each computed as `1,000 × (timed CPI − legacy CPI)`. It measures the net change in execution time, including changes in physical address placement and cache-prefetch behavior. To isolate the cost of enabling demand translation under the same layout, the comparison would use `timed_walk` with `--tlb_ideal_side both` as the control. The all-suite campaign ran legacy and timed modes.
+
+Walker service time covers allocation through completion. Walks can overlap one another and useful core work. For Google, the sum of service cycles across completed walks averaged 171.3 per 1,000 instructions, and at least one walker was active for 132.3 cycles per 1,000 instructions. For GAP the corresponding values were 1,512.0 and 685.2. A matched ideal-translation run would show how much of that work extended execution time.
+
+Two full-coverage workloads illustrate why walk frequency and percentage IPC change can rank workloads differently.
+
+| Workload | Walks / 1k inst. | Cycles / walk | Legacy core cycles / 1k inst. | Δ core cycles / 1k inst. | IPC change |
+|---|---:|---:|---:|---:|---:|
+| `sierra.a.4` | 1.24 | 101.1 | 514.0 | +110.4 | -17.7% |
+| `bfs_urand` | 18.80 | 21.1 | 3,095.4 | +224.9 | -6.8% |
+
+The GAP workload adds more cycles per 1,000 instructions, but it also starts from a much longer baseline execution time. Google’s workload has the larger proportional IPC loss. The suite IPC changes are geometric means of the individual workload IPC ratios.
 
 ### Ordinary cache misses and page-table traffic
 

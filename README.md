@@ -12,7 +12,7 @@ This PR adds a two-level TLB and a page-table walker to Scarab’s memtrace and 
 | Page-walk caches | Three fully associative LRU caches with 4, 8, and 16 entries. Parallel probes take two cycles |
 | Walkers | Four per core, with up to one new walk per cycle |
 
-Each TLB uses LRU replacement by default, and its policy can be configured independently. For a fixed-latency comparison, `--tlb_mode fixed_walk` assigns a cost of 150 cycles to each walk once a walker is available. [Configuration options](https://github.com/litz-lab/scarab/blob/8c1e51b2a1d9626ead4df1adc9df5f1147cbfa32/docs/tlb.md#reference-configuration)
+Each TLB uses LRU replacement by default, and its policy can be configured independently. Scarab also supports fixed page-walk latency (`--tlb_mode fixed_walk`). When a request misses both TLB levels, it waits for a walker. The walker then spends a fixed number of cycles on the translation (150 by default, configurable with `--tlb_fixed_walk_cycles`) and fills the TLBs. TLB lookups and time spent waiting for a walker add to this delay. The `timed_walk` mode used for the suite results below instead determines walk latency from page-walk cache probes and the PTE reads that remain. [Configuration options](https://github.com/litz-lab/scarab/blob/8c1e51b2a1d9626ead4df1adc9df5f1147cbfa32/docs/tlb.md#reference-configuration)
 
 ## Design
 

@@ -26,23 +26,23 @@ Scarab builds a sparse radix page table on demand and keeps page-table frames in
 
 ## Data
 
-[Download workload results (CSV, 13 MB)](https://raw.githubusercontent.com/litz-lab/scarab/608b81fb3fbb2ce6a7446fe9c0e16dbe28137062/weighted-by-workload.csv) · [Download suite averages (CSV)](https://raw.githubusercontent.com/litz-lab/scarab/608b81fb3fbb2ce6a7446fe9c0e16dbe28137062/suite-averages.csv)
+[Download workload results (CSV, 13 MB)](https://raw.githubusercontent.com/litz-lab/scarab/608b81fb3fbb2ce6a7446fe9c0e16dbe28137062/weighted-by-workload.csv) · [Download suite averages (CSV)](https://raw.githubusercontent.com/litz-lab/scarab/c5a2ad4a5703d8c2e449f7d105165cef3f04b9b0/suite-averages.csv)
 
 ### Workload averages by suite
 
 The Golden Cove memtrace campaign compared `perfect` and `timed_walk` on **8,162 paired windows across 4,344 workloads** (campaign base `28faed3`). Both modes exclude the same 410 AgentCPU Rust-tool windows that failed validation. For each workload, we renormalized the SimPoint weights over the retained windows and calculated IPC from weighted cycles per instruction.
 
-| Suite | Workloads | IPC, legacy → timed | IPC change | ITLB miss % / MPKI | DTLB miss % / MPKI | STLB miss % / MPKI | Walks / 1k inst. |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| SPECint 2017 | 20 | 2.282 → 2.209 | -4.5% | 0.06% / 0.16 | 3.02% / 12.24 | 18.97% / 1.05 | 1.05 |
-| SPECfp 2017 | 16 | 1.873 → 1.838 | -2.2% | &lt;0.01% / &lt;0.01 | 2.33% / 12.04 | 32.17% / 0.45 | 0.45 |
-| Datacenter | 7 | 1.558 → 1.431 | -9.4% | 5.10% / 20.50 | 2.45% / 12.54 | 34.28% / 5.92 | 5.92 |
-| Google | 12 | 1.837 → 1.558 | -16.7% | 0.46% / 0.81 | 5.80% / 21.07 | 28.00% / 2.19 | 2.19 |
-| Geekbench | 13 | 1.940 → 1.891 | -3.0% | 0.11% / 0.26 | 2.19% / 7.79 | 11.02% / 0.46 | 0.46 |
-| AgentCPU | 4,246 | 1.494 → 1.407 | -9.8% | 0.63% / 3.39 | 1.39% / 5.50 | 41.85% / 1.70 | 1.70 |
-| GAP | 30 | 0.671 → 0.620 | -12.0% | &lt;0.01% / &lt;0.01 | 14.05% / 44.95 | 68.60% / 30.67 | 30.67 |
+| Suite | Workloads | IPC, legacy → timed | IPC change | Δ core cycles / 1k inst. | ITLB miss % / MPKI | DTLB miss % / MPKI | STLB miss % / MPKI | Walks / 1k inst. | Cycles / walk |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| SPECint 2017 | 20 | 2.282 → 2.209 | -4.5% | +34.5 | 0.06% / 0.16 | 3.02% / 12.24 | 18.97% / 1.05 | 1.05 | 37.3 |
+| SPECfp 2017 | 16 | 1.873 → 1.838 | -2.2% | +15.4 | &lt;0.01% / &lt;0.01 | 2.33% / 12.04 | 32.17% / 0.45 | 0.45 | 46.8 |
+| Datacenter | 7 | 1.558 → 1.431 | -9.4% | +257.4 | 5.10% / 20.50 | 2.45% / 12.54 | 34.28% / 5.92 | 5.92 | 27.6 |
+| Google | 12 | 1.837 → 1.558 | -16.7% | +124.3 | 0.46% / 0.81 | 5.80% / 21.07 | 28.00% / 2.19 | 2.19 | 80.2 |
+| Geekbench | 13 | 1.940 → 1.891 | -3.0% | +19.4 | 0.11% / 0.26 | 2.19% / 7.79 | 11.02% / 0.46 | 0.46 | 48.0 |
+| AgentCPU | 4,246 | 1.494 → 1.407 | -9.8% | +270.6 | 0.63% / 3.39 | 1.39% / 5.50 | 41.85% / 1.70 | 1.70 | 71.0 |
+| GAP | 30 | 0.671 → 0.620 | -12.0% | +394.0 | &lt;0.01% / &lt;0.01 | 14.05% / 44.95 | 68.60% / 30.67 | 30.67 | 54.7 |
 
-Suite IPCs are arithmetic means. IPC change uses the geometric mean of workload timed/legacy ratios and includes differences in address placement and cache-prefetch behavior. The TLB columns give local miss rate and misses per 1,000 instructions (MPKI). AgentCPU’s −9.8% summarizes IPC across 4,246 separately replayed traces. A single agent task can contribute many of them, including shell invocations and compiler threads. [Walk latency and PTE reads](https://github.com/litz-lab/scarab/blob/ace9fbd7488a1e37505b3baec1ff61fc16610fa5/PR-description.md#workload-averages-by-suite) · [Data-cache comparisons](https://github.com/litz-lab/scarab/blob/ace9fbd7488a1e37505b3baec1ff61fc16610fa5/PR-description.md#ordinary-cache-misses-and-page-table-traffic)
+Suite IPCs are arithmetic means. IPC change uses the geometric mean of the workload timed/legacy ratios. **Δ core cycles / 1k inst.** is the mean of `1,000 × (timed CPI − legacy CPI)` across paired workloads. It includes changes in physical placement and cache-prefetch behavior. **Cycles / walk** measures walker service time, which can overlap useful execution. Isolating the execution cost of translation requires a matched ideal-translation run. The TLB columns give local miss rate and misses per 1,000 instructions (MPKI). AgentCPU’s −9.8% summarizes IPC across 4,246 separately replayed traces. A single agent task can contribute many of them, including shell invocations and compiler threads. [Core cycles and page-walk time](https://github.com/litz-lab/scarab/blob/c5a2ad4a5703d8c2e449f7d105165cef3f04b9b0/PR-description.md#core-cycles-and-page-walk-time) · [Data-cache comparisons](https://github.com/litz-lab/scarab/blob/ace9fbd7488a1e37505b3baec1ff61fc16610fa5/PR-description.md#ordinary-cache-misses-and-page-table-traffic)
 
 ## Implementation details
 

@@ -55,7 +55,7 @@ struct Mem_Req_struct;
 
 /* name strings are in debug/debug_print.c */
 typedef enum Icache_State_enum {
-  ICACHE_STAGE_RESTEER,
+  ICACHE_ARBITRATE,  // op buffer empty: take the next FT from the FTQ
   ICACHE_MEM_REQ,
   ICACHE_WAIT_FOR_MISS,
   ICACHE_SERVING,
@@ -66,7 +66,7 @@ typedef enum Icache_State_enum {
 // don't change this order without fixing stats in fetch.stat.def
 typedef enum Break_Reason_enum {
   BREAK_DONT,  // don't break fetch yet
-  BREAK_ICACHE_STAGE_RESTEER,
+  BREAK_ICACHE_BARRIER_RELEASED,  // break because the stalled icache saw its fetch barrier released
   BREAK_FT_UNAVAILABLE,           // break because the ft queue of the decoupled front-end is empty
   BREAK_ICACHE_MISS_REQ_SUCCESS,  // break because of an icache miss where the mem req succeeds
   BREAK_ICACHE_MISS_REQ_FAILURE,  // break because of an icache miss where the mem req fails

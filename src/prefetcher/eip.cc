@@ -581,8 +581,8 @@ void l1i_move_timing_entry(uint64_t line_addr) {
 }
 
 // returns if accessed
-bool l1i_invalid_timing_cache_entry(uint64_t line_addr, uint64_t &virtual_line, uint32_t &source_set,
-                                    uint32_t &source_way) {
+bool l1i_invalid_timing_cache_entry(uint64_t line_addr, uint64_t& virtual_line, uint32_t& source_set,
+                                    uint32_t& source_way) {
   uint32_t set = line_addr % L1I_SET;
   uint32_t way = l1i_find_timing_cache_entry(line_addr);
   ASSERT(eip_proc_id, way < L1I_WAY);
@@ -648,7 +648,7 @@ bool l1i_ongoing_accessed_request(uint64_t line_addr) {
   return l1i_timing_mshr_table[eip_proc_id][index].accessed;
 }
 
-uint64_t l1i_get_latency_timing_mshr(uint64_t line_addr, uint32_t &pos_hist, uint64_t &virtual_line) {
+uint64_t l1i_get_latency_timing_mshr(uint64_t line_addr, uint32_t& pos_hist, uint64_t& virtual_line) {
   uint32_t index = l1i_find_timing_mshr_entry(line_addr);
   if (index == L1I_TIMING_MSHR_SIZE)
     return 0;

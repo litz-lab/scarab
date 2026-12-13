@@ -656,7 +656,7 @@ FT* ft_warmup_alloc(uns proc_id) {
   return alloc_ft(proc_id, MAIN_BP);
 }
 
-void ft_warmup_add_op(FT* ft, Op* op) {
+static void ft_warmup_setup_op(Op* op) {
   op->off_path = FALSE;
   op->conf_off_path = FALSE;
   op_pred_attach(op);
@@ -665,7 +665,22 @@ void ft_warmup_add_op(FT* ft, Op* op) {
     op->pred->bp_pred_main.pred_npc = op->oracle_info.npc;
     op->pred->bp_pred_main.pred = op->oracle_info.dir;
   }
+}
+
+void ft_warmup_add_op(FT* ft, Op* op) {
+  ft_warmup_setup_op(op);
   ft->add_op(op);
+}
+
+void ft_warmup_attach_op(FT* ft, Op* op) {
+  ft_warmup_setup_op(op);
+  op->parent_FT = ft;
+}
+
+void ft_warmup_free_empty(FT* ft) {
+  ASSERT(ft->proc_id, ft->ops.empty());
+  ft->pool_next = ft_free_list;
+  ft_free_list = ft;
 }
 
 bool ft_warmup_ended(FT* ft) {

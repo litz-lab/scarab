@@ -660,7 +660,47 @@ void uop_sim() {
    ops then retire and are freed with the FT. The ops come from the op pool and have a
    parent FT, as in simulation: the branch predictors and BTB read it. Warmup stops
    once core 0 has fetched WARMUP instructions, cutting the FT in progress there so no
-   instruction past the boundary is consumed. */
+   instruction past the boundary is consumed.
+
+   With one core, once the first FT holding a branch has been warmed, the FTs are no
+   longer built: each op is fetched, warmed, retired and freed on its own, with one
+   empty FT as its parent (see ft_warmup_attach_op). The FT boundaries then matter only
+   to the order in which cores take turns, so with several cores every op stays in an FT. */
+
+static Op* warmup_fetch_op(uns proc_id) {
+  Op* op = alloc_op(proc_id);
+  frontend_fetch_op(proc_id, 0, op);
+  if (op->uop->mem_type != NOT_MEM && op->oracle_info.va == 0)
+    FATAL_ERROR(proc_id, "Access to 0x0\n");
+  if (DUMP_TRACE && DEBUG_RANGE_COND(proc_id))
+    print_func_op(op);
+  return op;
+}
+
+/* Counts the fetched op; returns whether it is the last warmup instruction. */
+static Flag warmup_count_op(uns proc_id, Op* op) {
+  op_count[proc_id]++;
+  if (op->eom)
+    inst_count[proc_id]++;
+  if (op->exit)
+    retired_exit[proc_id] = TRUE;
+  ASSERTM(proc_id, !op->exit, "Program ended before start of simulation\n");
+  return proc_id == 0 && op->eom && inst_count[0] == WARMUP;
+}
+
+static void warmup_op(uns proc_id, Op* op) {
+  model->warmup_func(op);
+  if (op->eom) {
+    frontend_retire(proc_id, op->inst_uid);
+    // HACK that ensures that cache replacement works in warmup: one time step per instruction.
+    // The caches stamp each access with sim_time, so it must move with the clock; frozen,
+    // every line has the same time and true LRU evicts way 0 every time.
+    do {
+      freq_advance_time();
+    } while (!freq_is_ready(FREQ_DOMAIN_L1));
+    sim_time = freq_time();
+  }
+}
 
 static void warmup_sim(void) {
   ASSERTM(0, model->warmup_func, "Model %s does not have a warmup function\n", model->name);
@@ -677,40 +717,32 @@ static void warmup_sim(void) {
 
       FT* ft = ft_warmup_alloc(proc_id);
       Flag cut = FALSE;
+      Flag has_cf = FALSE;
       do {
-        Op* op = alloc_op(proc_id);
-        frontend_fetch_op(proc_id, 0, op);
-        if (op->uop->mem_type != NOT_MEM && op->oracle_info.va == 0)
-          FATAL_ERROR(proc_id, "Access to 0x0\n");
-        if (DUMP_TRACE && DEBUG_RANGE_COND(proc_id))
-          print_func_op(op);
+        Op* op = warmup_fetch_op(proc_id);
         ft_warmup_add_op(ft, op);
-
-        op_count[proc_id]++;
-        if (op->eom)
-          inst_count[proc_id]++;
-        if (op->exit)
-          retired_exit[proc_id] = TRUE;
-        ASSERTM(proc_id, !op->exit, "Program ended before start of simulation\n");
-        cut = proc_id == 0 && op->eom && inst_count[0] == WARMUP;
+        has_cf |= op->uop->cf_type != NOT_CF;
+        cut = warmup_count_op(proc_id, op);
       } while (!cut && !ft_warmup_ended(ft));
       ft_warmup_finish(ft);
 
-      while (ft_can_fetch_op(ft)) {
-        Op* op = ft_fetch_op(ft);
-        model->warmup_func(op);
-        if (op->eom) {
-          frontend_retire(proc_id, op->inst_uid);
-          // HACK that ensures that cache replacement works in warmup: one time step per instruction.
-          // The caches stamp each access with sim_time, so it must move with the clock; frozen,
-          // every line has the same time and true LRU evicts way 0 every time.
-          do {
-            freq_advance_time();
-          } while (!freq_is_ready(FREQ_DOMAIN_L1));
-          sim_time = freq_time();
-        }
-      }
+      while (ft_can_fetch_op(ft))
+        warmup_op(proc_id, ft_fetch_op(ft));
       ft_warmup_free(ft);
+
+      if (!cut && NUM_CORES == 1 && has_cf) {
+        // The rest of the warmup, op by op (see above).
+        FT* empty_ft = ft_warmup_alloc(proc_id);
+        do {
+          Op* op = warmup_fetch_op(proc_id);
+          ft_warmup_attach_op(empty_ft, op);
+          cut = warmup_count_op(proc_id, op);
+          warmup_op(proc_id, op);
+          op->parent_FT = NULL;
+          free_op(op);
+        } while (!cut);
+        ft_warmup_free_empty(empty_ft);
+      }
 
       if (cut)
         warmup_done = TRUE;

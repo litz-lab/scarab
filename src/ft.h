@@ -77,6 +77,11 @@ void ft_warmup_add_op(FT* ft, Op* op);  // as FT::build adds an on-path op
 bool ft_warmup_ended(FT* ft);           // the op just added ends the FT
 void ft_warmup_finish(FT* ft);          // the FT is complete (or cut at the warmup end): fill its info
 void ft_warmup_free(FT* ft);            // frees the FT and its ops
+/* Once a core's first branch has been warmed, warmup gives each op one empty FT as its parent
+   instead of building FTs: in warmup only the predictors' bp_id and the block BTB's very first
+   index (the start of the FT holding the core's first branch, a real FT) read the parent FT. */
+void ft_warmup_attach_op(FT* ft, Op* op);  // ft_warmup_add_op without adding the op to the FT
+void ft_warmup_free_empty(FT* ft);         // returns an FT that never held ops to the pool
 
 #ifdef __cplusplus
 }  // extern "C"
@@ -127,6 +132,7 @@ struct FT {
   friend void generate_uop_cache_data_from_FT(FT* ft, std::vector<Uop_Cache_Data>& out);
   friend void ft_free_op(Op* op);
   friend void ft_warmup_finish(FT* ft);  // calls generate_ft_info()
+  friend void ft_warmup_free_empty(FT* ft);
 
   // Change return type to FT_BuildResult
   FT_Event build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::function<bool(uns8, uns8, Op*)> fetch_op_fn,

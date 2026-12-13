@@ -186,6 +186,8 @@ static inline void map_dep_remove_store_from(Op* op, Hash_Table* mem_hash) {
   Mem_Map_Traversal traversal;
 
   ASSERT(map_data->proc_id, map_data->proc_id == op->proc_id);
+  if (!mem_hash->count)  // nothing to remove (functional warmup never maps stores)
+    return;
 
   /* Iterate through each entry that was written to by the op */
   for (mem_map_entry_traversal_init(&traversal, va, op->oracle_info.mem_size);

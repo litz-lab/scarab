@@ -185,14 +185,18 @@ jobs:
           PT_WORKLOAD: ${{ inputs.pt_workload }}
         run: ./sci --fetch-traces "datacenter.datacenter.${PT_WORKLOAD}.pt"
 
-      # scarab-infra's build container keeps ccache's cache in its home, the workspace here
+      # scarab-infra's build container keeps ccache's cache in its home, the workspace here.
+      # The PT job builds the same descriptor as the opt memtrace job, so it gets its own key
+      # ("-pt"): with one shared key the job that finishes second fails to save ("Unable to
+      # reserve cache"). Its cache holds the same opt objects, so it may start from opt's main cache.
       - name: Restore compiler cache
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.cache/ccache
-          key: ccache-${{ inputs.sci_id }}-${{ github.base_ref || github.ref_name }}-${{ github.sha }}
+          key: ccache-${{ inputs.sci_id }}${{ inputs.pt_workload && '-pt' || '' }}-${{ github.base_ref || github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ inputs.sci_id }}-${{ github.base_ref || github.ref_name }}-
+            ccache-${{ inputs.sci_id }}${{ inputs.pt_workload && '-pt' || '' }}-${{ github.base_ref || github.ref_name }}-
+            ccache-${{ inputs.sci_id }}${{ inputs.pt_workload && '-pt' || '' }}-main-
             ccache-${{ inputs.sci_id }}-main-
 
       - name: Build Scarab
@@ -224,6 +228,8 @@ jobs:
         working-directory: infra
         env:
           trace_home: ${{ github.workspace }}/traces_top_simpoint
+          # main's dbg run keeps the stack use-after-return check that PR runs leave off (#849)
+          ASAN_OPTIONS: ${{ github.event_name == 'push' && 'detect_stack_use_after_return=true' || '' }}
         run: ./sci --sim ${{ inputs.sci_id }}
 
       - name: Verify simulation status

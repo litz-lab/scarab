@@ -49,6 +49,7 @@ extern "C" {
 
 void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_addr, ctype_pin_inst* inst);
 Flag buf_map_find(uns proc_id, Addr line_addr);
+Flag ext_trace_next_is_vnop(uns proc_id, uns bp_id);
 
 /* Implementing the frontend interface */
 Addr ext_trace_next_fetch_addr(uns proc_id);

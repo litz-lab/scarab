@@ -24,7 +24,10 @@ env:
 ############################################################
 jobs:
   build-and-run-scarab-dbg:
-    if: github.event_name == 'pull_request'
+    # Also on push to main, though nothing there reads its IPC: GitHub lets a PR restore
+    # only caches saved by its own ref or by main, so without a dbg run on main every PR's
+    # first dbg build compiles from scratch (issue #714).
+    if: github.event_name == 'pull_request' || github.repository == 'litz-lab/scarab'
     uses: ./.github/workflows/scarab-sim.yml
     with:
       sci_id: top_simpoint_dbg

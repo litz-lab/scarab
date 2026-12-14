@@ -324,11 +324,10 @@ void recover_icache_stage() {
   if (EIP_ENABLE)
     eip_recover(ic->proc_id, bp_recovery_info->recovery_op_num);
 
-  // Do not signal resteer if a fetch barrier is still pending: the icache must
-  // remain STALLED until icache_resolve_fetch_barrier() is called at ROB
-  // retirement.  Setting the signal here would cause execute_coupled_FSM() to
-  // override the STALLED state and skip the barrier wait.
-  ic->icache_stage_resteer_signaled = !ft_op_buffer_can_fetch_op(ic) && !ic->fetch_barrier_pending;
+  // Drop any miss or barrier wait for a flushed FT; recovery runs before this cycle's icache stage,
+  // so the next FT is arbitrated this cycle. A pending on-path barrier keeps the icache STALLED.
+  if (!ft_op_buffer_can_fetch_op(ic) && !ic->fetch_barrier_pending)
+    ic->next_state = ICACHE_ARBITRATE;
 }
 
 /**************************************************************************************/
@@ -723,10 +722,10 @@ Icache_State icache_serving_actions(Break_Reason* break_fetch) {
       switch (result) {
         case FT_UNAVAILABLE:
           *break_fetch = BREAK_FT_UNAVAILABLE;
-          return ICACHE_STAGE_RESTEER;
+          return ICACHE_ARBITRATE;
         case FT_IC_PIPE_FILLING:
           *break_fetch = BREAK_ICACHE_PIPE_FILL;
-          return ICACHE_STAGE_RESTEER;
+          return ICACHE_ARBITRATE;
         case FT_MISS_BOTH:
           return icache_mem_req_actions(break_fetch);
         case FT_HIT_ICACHE:
@@ -740,7 +739,7 @@ Icache_State icache_serving_actions(Break_Reason* break_fetch) {
       }
     } else {
       *break_fetch = BREAK_ICACHE_READ_LIMIT;
-      return ICACHE_STAGE_RESTEER;
+      return ICACHE_ARBITRATE;
     }
   }
 
@@ -754,7 +753,7 @@ Icache_State icache_serving_actions(Break_Reason* break_fetch) {
   } else {
     ASSERT(ic->proc_id, ic->sd.op_count + ic->vnop_slots == ic->sd.max_op_count);
     *break_fetch = BREAK_ICACHE_ISSUE_WIDTH;
-    return ICACHE_STAGE_RESTEER;
+    return ICACHE_ARBITRATE;
   }
 }
 
@@ -825,10 +824,10 @@ Icache_State uop_cache_serving_actions(Break_Reason* break_fetch) {
       switch (result) {
         case FT_UNAVAILABLE:
           *break_fetch = BREAK_FT_UNAVAILABLE;
-          return ICACHE_STAGE_RESTEER;
+          return ICACHE_ARBITRATE;
         case FT_IC_PIPE_FILLING:
           *break_fetch = BREAK_ICACHE_PIPE_FILL;
-          return ICACHE_STAGE_RESTEER;
+          return ICACHE_ARBITRATE;
         case FT_MISS_BOTH:
           return icache_mem_req_actions(break_fetch);
         case FT_HIT_ICACHE:
@@ -842,7 +841,7 @@ Icache_State uop_cache_serving_actions(Break_Reason* break_fetch) {
       }
     } else {
       *break_fetch = BREAK_UOP_CACHE_READ_LIMIT;
-      return ICACHE_STAGE_RESTEER;
+      return ICACHE_ARBITRATE;
     }
   }
 
@@ -856,7 +855,7 @@ Icache_State uop_cache_serving_actions(Break_Reason* break_fetch) {
   } else {
     ASSERT(ic->proc_id, uc->sd.op_count == uc->sd.max_op_count);
     *break_fetch = BREAK_UOP_CACHE_ISSUE_WIDTH;
-    return ICACHE_STAGE_RESTEER;
+    return ICACHE_ARBITRATE;
   }
 }
 
@@ -873,21 +872,17 @@ void execute_coupled_FSM() {
   Break_Reason break_fetch = BREAK_DONT;
   ic->state = ic->next_state;
   DEBUG(ic->proc_id, "Icache state: %i\n", ic->state);
-  if (ic->icache_stage_resteer_signaled) {
-    ic->icache_stage_resteer_signaled = FALSE;
-    ic->next_state = ICACHE_STAGE_RESTEER;
-    break_fetch = BREAK_ICACHE_STAGE_RESTEER;
-  } else if (ic->state == ICACHE_STAGE_RESTEER) {
+  if (ic->state == ICACHE_ARBITRATE) {
     ASSERT(ic->proc_id, !ft_op_buffer_can_fetch_op(ic));
 
     FT_Arbitration_Result result = ft_arbitration();
     switch (result) {
       case FT_UNAVAILABLE:
-        ic->next_state = ICACHE_STAGE_RESTEER;
+        ic->next_state = ICACHE_ARBITRATE;
         break_fetch = BREAK_FT_UNAVAILABLE;
         break;
       case FT_IC_PIPE_FILLING:
-        ic->next_state = ICACHE_STAGE_RESTEER;
+        ic->next_state = ICACHE_ARBITRATE;
         break_fetch = BREAK_ICACHE_PIPE_FILL;
         break;
       case FT_MISS_BOTH:
@@ -911,8 +906,8 @@ void execute_coupled_FSM() {
   } else if (ic->state == UOP_CACHE_SERVING) {
     ic->next_state = uop_cache_serving_actions(&break_fetch);
   } else if (ic->state == ICACHE_STALLED) {
-    ic->next_state = ic->fetch_barrier_pending ? ICACHE_STALLED : ICACHE_STAGE_RESTEER;
-    break_fetch = ic->fetch_barrier_pending ? BREAK_ICACHE_STALLED : BREAK_ICACHE_STAGE_RESTEER;
+    ic->next_state = ic->fetch_barrier_pending ? ICACHE_STALLED : ICACHE_ARBITRATE;
+    break_fetch = ic->fetch_barrier_pending ? BREAK_ICACHE_STALLED : BREAK_ICACHE_BARRIER_RELEASED;
   } else {
     ASSERT(ic->proc_id, 0);
   }

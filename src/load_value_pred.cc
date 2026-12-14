@@ -213,6 +213,20 @@ void load_pred_retire_chain_stats(Op* op) {
   static const uns base[] = {LP_RET_LOAD, LP_RET_C1, LP_RET_C2, LP_RET_C3};
   Counter to_done = op_get_done_cycle(op) - op_get_fetch_cycle(op), to_ret = cycle_count - op_get_done_cycle(op);
   STAT_EVENT(op->proc_id, LP_RET_ALL);
+  if (op_inst_eom(op)->uop->cf_type == CF_REP) {  // a REP string iteration's uop
+    STAT_EVENT(op->proc_id, REP_RET_UOPS);
+    if (op->uop->cf_type == CF_REP) {
+      STAT_EVENT(op->proc_id, REP_RET_ITERS);
+      if (op->fetched_instruction)
+        STAT_EVENT(op->proc_id, REP_RET_INSTS);
+    }
+    if (op->uop->mem_type == MEM_LD || op->uop->mem_type == MEM_ST) {
+      uns sz = op->uop->mem_size;
+      STAT_EVENT(op->proc_id, REP_RET_MEM_UOPS);
+      INC_STAT_EVENT(op->proc_id, REP_RET_MEM_BYTES, sz);
+      STAT_EVENT(op->proc_id, sz == 1 ? REP_RET_ELEM_1 : sz == 2 ? REP_RET_ELEM_2 : sz == 4 ? REP_RET_ELEM_4 : sz == 8 ? REP_RET_ELEM_8 : REP_RET_ELEM_OTHER);
+    }
+  }
   INC_STAT_EVENT(op->proc_id, LP_FETCH_TO_DONE_ALL, to_done);
   INC_STAT_EVENT(op->proc_id, LP_DONE_TO_RET_ALL, to_ret);
   INC_STAT_EVENT(op->proc_id, LP_FETCH_TO_MAP_ALL, op_get_map_cycle(op) - op_get_fetch_cycle(op));

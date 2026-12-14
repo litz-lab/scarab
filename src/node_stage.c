@@ -101,6 +101,15 @@ void node_precommit_retire(Op* op);
 
 void node_fuse_op(Op* op);
 
+// With --micro_fusion, a fused op (macro-fused branch, micro-fused load) rides in its partner's precommit
+// and retire slot; a macro-fused branch, which follows its partner, may exceed the width with it.
+static inline Flag op_takes_ret_slot(const Op* op) {
+  return !MICRO_FUSION || op_has_rob_entry(op);
+}
+static inline Flag ret_slot_left(const Op* op, uns count) {
+  return count < NODE_RET_WIDTH || (MICRO_FUSION && op->macro_fused);
+}
+
 /**************************************************************************************/
 /* set_node_stage:*/
 
@@ -226,7 +235,7 @@ void flush_window() {
       DEBUG(node->proc_id, "Node window flushing op_num:%llu off_path:%u\n", (unsigned long long)op->op_num,
             op->off_path);
       ASSERT(node->proc_id, op->off_path);
-      if (!op->macro_fused)
+      if (op_has_rob_entry(op))
         flush_ops++;
       ASSERT(node->proc_id, op->off_path);
       ASSERT(node->proc_id, op->op_num > bp_recovery_info->recovery_op_num);
@@ -243,7 +252,7 @@ void flush_window() {
         op->recovery_scheduled = FALSE;
       }
       DEBUG(node->proc_id, "Node keeping  op:%s node_id:%llu\n", unsstr64(op->op_num), op->node_id);
-      if (!op->macro_fused)
+      if (op_has_rob_entry(op))
         keep_ops++;
       last = &op->next_node;
       node->node_tail = op;
@@ -281,7 +290,7 @@ void debug_print_node_table() {
     ASSERT(node->proc_id, temp[slot_num] == NULL);
     temp[slot_num] = op;
     printed_all++;
-    if (!op->macro_fused)
+    if (op_has_rob_entry(op))
       printed_non_fused++;
     empty = FALSE;
 
@@ -408,7 +417,7 @@ void node_fill_rob(Stage_Data* src_sd) {
 
     // Jump uop after CMP or TEST will be fused into one uop
     node_fuse_op(op);
-    if (!op->macro_fused)
+    if (op_has_rob_entry(op))
       node->node_count++;
 
     ASSERTM(node->proc_id, node->node_count <= NODE_TABLE_SIZE,
@@ -445,7 +454,7 @@ void node_retire() {
   // Iterate through the first NODE_RET_WIDTH number of ops and try to retire them.
   // Advance with a saved next_node: ft_free_op() may delete the FT and free this op when it
   // is get_last_op(), so we must not read op->next_node after free.
-  for (op = node->node_head; op && ret_count < NODE_RET_WIDTH;) {
+  for (op = node->node_head; op && ret_slot_left(op, ret_count);) {
     ASSERT(node->proc_id, node->proc_id == op->proc_id);
 
     // check to see if the head of the node table is ready to retire
@@ -464,7 +473,8 @@ void node_retire() {
 
     /**op is ready to retire**/
     ASSERTM(node->proc_id, op->state != OS_TENTATIVE, "op_num: %llu\n", op->op_num);
-    ret_count++;
+    if (op_takes_ret_slot(op))
+      ret_count++;
     DEBUG(node->proc_id, "Retiring op:%llu\n", op->op_num);
 
     // Debug prints mainly used for testing the uop generation of PIN frontend
@@ -566,7 +576,7 @@ void node_retire() {
     }
 
     Op* next_retired = op->next_node;
-    Flag macro_fused_saved = op->macro_fused;
+    Flag has_rob_entry = op_has_rob_entry(op);
 
     if (model->op_retired_hook)
       model->op_retired_hook(op);
@@ -574,8 +584,8 @@ void node_retire() {
       printf("[ft_free_op] stage=node_stage:retire op_num=%llu op=%p\n", (unsigned long long)op->op_num, (void*)op);
       ft_free_op(op);
     }
-    // the fused op does not occupy the ROB entry
-    if (!macro_fused_saved)
+    // a fused op does not occupy a ROB entry
+    if (has_rob_entry)
       node->node_count--;
 
     ASSERT(node->proc_id, node->node_count >= 0);
@@ -632,7 +642,7 @@ Flag op_not_ready_for_retire(Op* op) {
 Flag is_node_table_empty() {
   if (node->node_count == 0) {
     if (node->node_head != NULL) {
-      ASSERT(node->proc_id, node->node_head->macro_fused);
+      ASSERT(node->proc_id, !op_has_rob_entry(node->node_head));
       return FALSE;
     }
 
@@ -713,7 +723,7 @@ void node_precommit_update(void) {
 
   // scan the node table to update the precommit pointer
   uns precommit_count = 0;
-  for (; op != NULL && precommit_count < NODE_RET_WIDTH; op = op->next_node) {
+  for (; op != NULL && ret_slot_left(op, precommit_count); op = op->next_node) {
     // wait until the results usable for branches
     if (op->uop->cf_type && op_get_exec_cycle(op) > cycle_count)
       return;
@@ -729,7 +739,8 @@ void node_precommit_update(void) {
     if (op->precommitted)
       continue;
 
-    precommit_count++;
+    if (op_takes_ret_slot(op))
+      precommit_count++;
     node->node_precommit = op;
     op->precommitted = TRUE;
     op_set_precommit_cycle(op, cycle_count);

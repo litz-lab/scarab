@@ -61,7 +61,7 @@ uint64_t FT_id_counter = 0;
 
 // L0_PERFECT / L0_PERFECT_PC_FILE: treat L0 as agreeing with main. The file holds "<workload> <hex pc>" lines;
 // the workload is the run directory's parent (sci runs in <workload>/<simpoint>).
-static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts) {
+static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts, uint64_t unstarted) {
   static const std::unordered_set<Addr> pcs = [] {
     std::unordered_set<Addr> set;
     if (L0_PERFECT_PC_FILE) {
@@ -75,10 +75,6 @@ static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts) {
     }
     return set;
   }();
-  // FTs the icache has started looking up stay in the FTQ until ft_arbitration pops them.
-  const uint64_t lookups = list_get_count(&ic->lookups);
-  ASSERT(ic->proc_id, ftq_fts >= lookups);
-  const uint64_t unstarted = ftq_fts - lookups;
   return L0_PERFECT || (L0_PERFECT_FTQ_MAX >= 0 && ftq_fts <= (uint64_t)L0_PERFECT_FTQ_MAX) ||
          (L0_PERFECT_FTQ_UNSTARTED_MAX >= 0 && unstarted <= (uint64_t)L0_PERFECT_FTQ_UNSTARTED_MAX) || pcs.count(pc);
 }
@@ -435,8 +431,12 @@ FT_PredictResult FT::predict_ft() {
 
       const FT_Event l0_event = predict_op_ft_event(op, BP_PRED_L0);
       const uint64_t ftq_fts = bp_id == MAIN_BP ? decoupled_fe_main_ftq_num_fts(proc_id) : UINT64_MAX;
-      const Flag l0_wrong =
-          op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE && !l0_perfect_pc(op->inst->instruction_addr, ftq_fts);
+      // FTs the icache has started looking up stay in the FTQ until ft_arbitration pops them.
+      const uint64_t lookups = list_get_count(&ic->lookups);
+      ASSERT(proc_id, ftq_fts >= lookups);
+      const uint64_t unstarted = ftq_fts - lookups;
+      const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
+                            !l0_perfect_pc(op->inst->instruction_addr, ftq_fts, unstarted);
 
       const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
       const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||
@@ -447,8 +447,8 @@ FT_PredictResult FT::predict_ft() {
         if (!op->off_path) {
           if (bp_id == MAIN_BP) {
             STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AT_PRED_0 + MIN2(ftq_fts, (uint64_t)33));
-            if (ftq_fts <= 1)
-              op->pcprof_recov |= 16;
+            op->pcprof_recov |= (ftq_fts <= 1 ? 16 : 0) | (ftq_fts == 0 ? 32 : 0) | (ftq_fts <= 2 ? 64 : 0) |
+                                (ftq_fts <= 3 ? 128 : 0) | (unstarted == 0 ? 256 : 0);
           }
           if (ended_by_exit()) {
             op_select_bp_pred_info(op, BP_PRED_MAIN);

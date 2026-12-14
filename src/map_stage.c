@@ -50,6 +50,7 @@
 #include "map.h"
 #include "map_rename.h"
 #include "model.h"
+#include "load_value_pred.h"
 #include "op_pool.h"
 #include "statistics.h"
 #include "thread.h"
@@ -259,6 +260,8 @@ static inline void stage_process_op(Op* op) {
 
   /* setting wake up lists */
   map_wakeup_list_add(op, model->wake_hook);
+  if (LOAD_VALUE_PRED_SCHEME)
+    load_pred_note_rename(op);
 
   /* Value/RFP prediction: the predicted result is produced into the phys reg at
    * rename (here, not at FT) and wakes dependents now; ready_delay defers

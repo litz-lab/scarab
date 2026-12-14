@@ -199,6 +199,30 @@ void load_pred_retire_stats(Op* op) {
   INC_STAT_EVENT(op->proc_id, LOAD_PRED_CONS_SCHED_GAP_CYC, first > rdy ? first - rdy : 0);
 }
 
+void load_pred_note_rename(Op* op) {
+  for (uns i = 0; i < op->num_srcs; i++) {
+    Src_Info* src = &op->src_info[i];
+    Op* prod = src->op;
+    if (src->type == REG_DATA_DEP && prod && prod->unique_num == src->unique_num && prod->lp_chain &&
+        prod->lp_chain < 4 && (!op->lp_chain || prod->lp_chain + 1 < op->lp_chain))
+      op->lp_chain = prod->lp_chain + 1;
+  }
+}
+
+void load_pred_retire_chain_stats(Op* op) {
+  static const uns base[] = {LP_RET_LOAD, LP_RET_C1, LP_RET_C2, LP_RET_C3};
+  Counter to_done = op_get_done_cycle(op) - op_get_fetch_cycle(op), to_ret = cycle_count - op_get_done_cycle(op);
+  STAT_EVENT(op->proc_id, LP_RET_ALL);
+  INC_STAT_EVENT(op->proc_id, LP_FETCH_TO_DONE_ALL, to_done);
+  INC_STAT_EVENT(op->proc_id, LP_DONE_TO_RET_ALL, to_ret);
+  if (!op->lp_chain)
+    return;
+  uns s = base[op->lp_chain - 1];
+  STAT_EVENT(op->proc_id, s);
+  INC_STAT_EVENT(op->proc_id, s + 1, to_done);
+  INC_STAT_EVENT(op->proc_id, s + 2, to_ret);
+}
+
 void load_pred_note_consumer_issue(Op* op) {
   for (uns i = 0; i < op->num_srcs; i++) {
     Src_Info* src = &op->src_info[i];
@@ -841,6 +865,12 @@ Flag load_pred_predict_op(Op* op) {
   if (v_entry) {
     is_mispred |= active->value_pred->infer(op, v_entry);
     active->value_pred->train(op, v_entry);
+  }
+  if (op->load_value_predicted)
+    op->lp_chain = 1;
+  if (LOAD_VALUE_PRED_SHADOW && op->load_value_predicted) {
+    ASSERT(op->proc_id, !is_mispred);
+    op->load_value_predicted = FALSE;
   }
 
   // Address category. Always train, but only apply its effect if the value

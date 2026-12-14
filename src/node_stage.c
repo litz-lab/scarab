@@ -554,6 +554,8 @@ void node_retire() {
     STAT_EVENT(op->proc_id, RET_OP_EXEC_COUNT_0 + MIN2(32, op->exec_count));
     if (op->uop->mem_type == MEM_LD && (LOAD_VALUE_PRED_SCHEME || LOAD_ADDR_PRED_SCHEME))
       load_pred_retire_stats(op);
+    if (LOAD_VALUE_PRED_SCHEME)
+      load_pred_retire_chain_stats(op);
 
     op_set_retire_cycle(op, cycle_count);
 

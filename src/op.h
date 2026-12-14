@@ -226,6 +226,7 @@ struct Op_struct {
   Counter load_pred_ready_delay;  // produce->availability latency (0 value pred; DCACHE_CYCLES RFP), applied at rename
   Counter load_pred_first_consumer_issue;  // value/RFP-pred load: cycle its first consumer issued (0 = none)
   Counter load_pred_cons_map, load_pred_cons_disp, load_pred_cons_rdy;  // that consumer's map/dispatch/all-srcs-ready
+  uns8 lp_chain;  // 1 = value-predicted (or shadow) load, k = its depth-(k-1) consumer, 0 = none
   Counter load_pred_addr_known_cycle;  // early-AGEN: cycle the last address operand was produced (timeliness)
   Flag load_pred_mispredicted;         // the load's value/address prediction was wrong
   Flag replay;                  // is the op waiting to replay?

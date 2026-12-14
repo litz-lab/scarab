@@ -215,6 +215,8 @@ void load_pred_retire_chain_stats(Op* op) {
   STAT_EVENT(op->proc_id, LP_RET_ALL);
   INC_STAT_EVENT(op->proc_id, LP_FETCH_TO_DONE_ALL, to_done);
   INC_STAT_EVENT(op->proc_id, LP_DONE_TO_RET_ALL, to_ret);
+  INC_STAT_EVENT(op->proc_id, LP_FETCH_TO_MAP_ALL, op_get_map_cycle(op) - op_get_fetch_cycle(op));
+  INC_STAT_EVENT(op->proc_id, LP_MAP_TO_DISP_ALL, op_get_dispatch_cycle(op) - op_get_map_cycle(op));
   if (!op->lp_chain)
     return;
   uns s = base[op->lp_chain - 1];

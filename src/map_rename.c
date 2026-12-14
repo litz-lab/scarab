@@ -1901,6 +1901,11 @@ void reg_file_init(void) {
   Procedure:
   --- check if there are enough register entries
 */
+uns reg_file_int_phys_in_use(void) {
+  struct reg_table* t = map_data->reg_file[0]->reg_table[REG_TABLE_TYPE_PHYSICAL];
+  return t->size - t->free_list->reg_free_num;
+}
+
 Flag reg_file_available(uns stage_op_count) {
   ASSERT(map_data->proc_id,
          REG_RENAMING_SCHEME >= REG_RENAMING_SCHEME_INFINITE && REG_RENAMING_SCHEME < REG_RENAMING_SCHEME_NUM);

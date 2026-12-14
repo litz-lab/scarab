@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - '**'
+  merge_group:
   workflow_dispatch:
 
 jobs:
@@ -26,7 +27,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-format
 
+      # Each queued PR already passed this on its own diff; the queue run only reports the required check.
       - name: Check clang-format on changed portions
+        if: github.event_name != 'merge_group'
         working-directory: src
         run: |
           git fetch origin ${{ github.base_ref }}

@@ -52,6 +52,7 @@ extern "C" {
 #include "isa/isa_macros.h"
 
 #include "decoupled_frontend.h"
+#include "icache_stage.h"
 #include "op_pool.h"
 #include "uop_cache.h"
 
@@ -75,7 +76,12 @@ static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts) {
     }
     return set;
   }();
-  return L0_PERFECT || (L0_PERFECT_FTQ_MAX >= 0 && ftq_fts <= (uint64_t)L0_PERFECT_FTQ_MAX) || pcs.count(pc);
+  // FTs the icache has started looking up stay in the FTQ until ft_arbitration pops them.
+  const uint64_t lookups = list_get_count(&ic->lookups);
+  ASSERT(ic->proc_id, ftq_fts >= lookups);
+  const uint64_t unstarted = ftq_fts - lookups;
+  return L0_PERFECT || (L0_PERFECT_FTQ_MAX >= 0 && ftq_fts <= (uint64_t)L0_PERFECT_FTQ_MAX) ||
+         (L0_PERFECT_FTQ_UNSTARTED_MAX >= 0 && unstarted <= (uint64_t)L0_PERFECT_FTQ_UNSTARTED_MAX) || pcs.count(pc);
 }
 
 static inline const Bp_Pred_Info* ft_active_or_main_bp_pred_info(const Op* op) {

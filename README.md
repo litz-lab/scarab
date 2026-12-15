@@ -134,6 +134,13 @@ On-path demand MPKI, legacy → timed. L1I counts instruction fetches. L1D, MLC 
 
 Legacy → timed. Memory latency runs from request emission through L1D fill for on-path, memory-served, non-PTE requests. The two occupancy columns give mean resident lines per uncore cycle in the named miss and writeback buffers. Rejections count attempts per 1,000 instructions and can count the same request repeatedly. DRAM admission includes controller backpressure. The PTE column counts failed walker read attempts at either the L1D port or request admission. These buffers carry all traffic. Isolating PTE-only occupancy or core stall cycles caused by MSHR contention would require additional instrumentation. [Counter definitions and aggregation](https://github.com/litz-lab/scarab/blob/17ddcf6d6865a0c1b74adb243c5a85a52cab0bd6/PR-description.md#memory-latency-and-mshr-pressure)
 
+### What varies across workloads
+
+- **GAP.** On GAP’s uniform-random graph input, betweenness centrality (`bc_urand`) and PageRank (`pr_urand`) both averaged about two PTE reads per walk. Betweenness centrality walked less often (63 vs. 168 walks per 1,000 instructions), yet fetched more PTE lines from DRAM (18.0 vs. 4.8 per 1,000). Its walks averaged 106 cycles versus 45 for PageRank. IPC fell 40.7% and 11.5%, respectively.
+- **Google and Datacenter.** The difference in walk time persists across workloads. The median Google workload averaged 78 cycles per walk, compared with 32 in Datacenter. More page-table reads remained after a Google page-walk-cache lookup. The median workload issued 1.68 PTE reads per walk on Google and 1.07 on Datacenter.
+- **Datacenter’s instruction-side misses.** `xgboost` recorded 34.9 walks per 1,000 instructions against a suite median of 1.38. Instruction fetches accounted for 89% of its STLB misses.
+- **AgentCPU.** The median process trace had 0.40 walks per 1,000 instructions. Of the 254 traces with at least 10, 249 came from the Rust `build-script-build` tool and had a median of 6,279 measured instructions. This concentration matters when interpreting suite averages that give every process trace equal weight. [Per-workload measurements](https://raw.githubusercontent.com/litz-lab/scarab/17ddcf6d6865a0c1b74adb243c5a85a52cab0bd6/weighted-by-workload.csv)
+
 ## Implementation details
 
 | Event | What happens |

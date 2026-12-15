@@ -44,8 +44,7 @@ The Golden Cove memtrace campaign compared `perfect` and `timed_walk` on **8,162
 
 Suite IPCs are arithmetic means. IPC change uses the geometric mean of the workload timed/legacy ratios. **Δ core cycles / 1k inst.** is the mean of `1,000 × (timed CPI − legacy CPI)` across paired workloads. It includes changes in physical placement and cache-prefetch behavior. **Cycles / walk** measures walker service time, which can overlap useful execution. Isolating the execution cost of translation requires a matched ideal-translation run. The TLB columns give local miss rate and misses per 1,000 instructions (MPKI). AgentCPU’s −9.8% summarizes IPC across 4,246 separately replayed traces. A single agent task can contribute many of them, including shell invocations and compiler threads. [Core cycles and page-walk time](https://github.com/litz-lab/scarab/blob/17ddcf6d6865a0c1b74adb243c5a85a52cab0bd6/PR-description.md#core-cycles-and-page-walk-time)
 
-<details>
-<summary>Measured TLB miss and walk counts across all paired timed windows</summary>
+#### Measured TLB misses and completed walks
 
 | Suite | ITLB misses | DTLB misses | STLB misses | Completed walks |
 | --- | ---: | ---: | ---: | ---: |
@@ -58,8 +57,6 @@ Suite IPCs are arithmetic means. IPC change uses the geometric mean of the workl
 | GAP | 1,045 | 76,062,746 | 48,422,188 | 48,422,299 |
 
 These totals sum events in the simulated windows. The main table reports SimPoint-weighted workload rates. An STLB lookup and its walk completion can fall in different measurement windows.
-
-</details>
 
 ### Page-walk-cache outcomes
 
@@ -93,8 +90,7 @@ On-path demand MPKI, legacy → timed. L1I counts instruction fetches. L1D, MLC 
 | AgentCPU | 3.58 → 4.03 | 44.52 → 44.35 | 7.81 → 7.72 | 4.89 → 4.86 |
 | GAP | &lt;0.01 → &lt;0.01 | 117.15 → 116.41 | 40.75 → 41.19 | 32.55 → 32.97 |
 
-<details>
-<summary>Local cache miss rates (%) and page-table traffic</summary>
+#### Local cache miss rates (%)
 
 | Suite | L1I | L1D | MLC (L2) | LLC |
 | --- | ---: | ---: | ---: | ---: |
@@ -117,8 +113,6 @@ On-path demand MPKI, legacy → timed. L1I counts instruction fetches. L1D, MLC 
 | Geekbench | 0.159 | 0.005 | 0.330 | 0.004 | 0.008 | 0.281 |
 | AgentCPU | 0.974 | 0.029 | 0.124 | 0.010 | 0.843 | 0.234 |
 | GAP | 19.097 | 1.564 | 19.475 | 5.820 | 2.501 | 15.819 |
-
-</details>
 
 ### Memory latency and MSHR pressure
 

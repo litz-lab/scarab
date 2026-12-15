@@ -27,6 +27,8 @@ LRU is the default at all three TLBs. Options include tree-PLRU, SRRIP, DRRIP, B
 
 Scarab allocates a 4 KiB radix node (512 eight-byte entries) when a demand or functional warmup first needs that path. Each ASID has a separate root. The simulator derives a table page’s physical base from its ASID and virtual prefix. Sibling mappings reuse their existing nodes. TLB and PWC replacements leave the backing tree intact. Explicit invalidation clears the leaf and its covering cache entries. The model keeps intermediate table pages until reset. The synthetic mapping models resident pages and omits OS page-allocation and fault latency.
 
+For a 4 KiB page, the walker follows the **level-4 page map (PML4, the root) → page-directory-pointer table (PDPT, labeled PDP in the counters) → page directory (PD) → page table (PT)**. The leaf page-table entry (PTE) supplies the physical frame. A **PDP hit** supplies the address of the page directory, leaving the directory entry and the leaf PTE to read. A **PD hit** supplies the address of the page table, leaving only the leaf PTE. [Intel’s four-level paging diagram](https://cdrdv2-public.intel.com/825758/253668-sdm-vol-3a.pdf#page=122)
+
 Each per-core page-walk cache holds child-table pointers keyed by ASID and virtual prefix. One root, PDP, or PD entry covers a 512 GiB, 1 GiB, or 2 MiB region, respectively. The 16 PD entries can point into 16 regions spanning 32 MiB (8,192 possible 4 KiB pages). A PD hit still needs the page’s own leaf PTE. Regions at different depths can overlap.
 
 | Prefix | Entries per core | VA span per entry | Maximum span within this level | Reads left |

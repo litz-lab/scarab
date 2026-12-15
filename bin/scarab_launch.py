@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import time
+import re
 import shlex
 
 from scarab_globals import *
@@ -58,6 +59,9 @@ parser.add_argument('--checkpoint_loader', default=scarab_paths.checkpoint_loade
 parser.add_argument('--frontend', default="exec", choices=["exec", "trace"], help="Selects between the Trace fronend and the Exec-driven frontend.")
 
 args = parser.parse_args()
+# a mispredicted value/address-predicted load redirects after itself, so PIN must keep a context there
+if re.search(r'--load_(value|addr)_pred_scheme[ =]+[1-9]', args.scarab_args):
+  args.pintool_args += " -checkpoint_loads_after 1"
 
 def determine_frontend():
   trace_mode = args.trace

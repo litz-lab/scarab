@@ -81,7 +81,7 @@ const static uns64 TOPDOWN_SCALE_FACTOR = 10000;
  * =================================================================================== */
 
 void topdown_bp_recovery(uns proc_id, Op* op) {
-  ASSERT(op->proc_id, op->uop->cf_type);
+  ASSERT(op->proc_id, op->uop->cf_type || LOAD_VALUE_PRED_SCHEME || LOAD_ADDR_PRED_SCHEME);
 
   // Bad-speculation breakdown inputs; the bad-spec slots themselves are counted at the fetch point
   // (topdown_fetch_update) while the frontend fetches the wrong path.

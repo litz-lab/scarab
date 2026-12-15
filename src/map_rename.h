@@ -224,6 +224,7 @@ void reg_file_produce(Op *op);                // write back the dst registers
 void reg_file_recover(Op *op);                // flush registers of misprediction operands
 void reg_file_precommit(Op *op);              // update the register metadata when an op is non-spec
 void reg_file_commit(Op *op);                 // release the previous register with same architectural register id
+void reg_file_read_src_at_wakeup(Op* op);     // addr-pred load: read+consume its srcs once its operands wake
 
 // utility functions
 int reg_file_get_reg_type(int reg_id);

@@ -223,6 +223,20 @@ Scarab's source code is organized as follows:
 #define main scarab_main  // linked into the PIN tool, which calls it on its own stack (pin_exec/in_pin.cc)
 int scarab_main(int argc, char* argv[], char* envp[]);
 #endif
+
+#ifndef SCARAB_IN_PIN
+/* Print a backtrace on a fatal memory-fault signal, then re-raise with the default
+ * handler so the exit status still reflects the signal. Unlike an ASSERT, a raw
+ * SIGSEGV/SIGBUS otherwise leaves no clue where it happened. */
+static void handle_fatal_signal(int signum) {
+  fprintf(mystderr, "\nFATAL SIGNAL %d at cycle_count=%llu:\n", signum, (unsigned long long)cycle_count);
+  print_backtrace();
+  fflush(mystderr);
+  signal(signum, SIG_DFL);
+  raise(signum);
+}
+#endif
+
 int main(int argc, char* argv[], char* envp[]) {
   char** simulated_argv;
   time_t cur_time;
@@ -260,6 +274,9 @@ int main(int argc, char* argv[], char* envp[]) {
   /* set up signal handler for SIGINT */
 #ifndef SCARAB_IN_PIN  // signals belong to the simulated application
   signal(SIGINT, handle_SIGINT);
+  /* backtrace on fatal memory faults (debugging aid) */
+  signal(SIGSEGV, handle_fatal_signal);
+  signal(SIGBUS, handle_fatal_signal);
 #endif
 
   /* print startup messages */

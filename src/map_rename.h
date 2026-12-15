@@ -222,6 +222,7 @@ struct reg_table_ops {
 void reg_file_init(void);                     // init the register file and its register map tables
 Flag reg_file_available(uns stage_op_count);  // check if there are enough register entries
 void reg_file_rename(Op *op);                 // alloc destination registers for the operand
+Flag reg_file_zero_idiom(const Op* op);       // the result is zero whatever the source holds
 Flag reg_file_issue(Op *op);                  // check the op before being issued into the FU
 void reg_file_consume(Op *op);                // consume the src registers
 void reg_file_produce(Op *op);                // write back the dst registers

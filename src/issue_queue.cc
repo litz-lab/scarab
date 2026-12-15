@@ -1008,7 +1008,7 @@ void IssueQueues::dispatch() {
 
   for (op = node->next_op_into_rs; op; op = op->next_node) {
     ASSERT(proc_id, op->queue_id == MAX_UNS16 && op->queue_entry_id == MAX_UNS16);
-    if (op->move_eliminated) {  // completed at rename: no queue entry, no execution
+    if (op->move_eliminated || reg_file_zero_idiom(op)) {  // completed at rename: no queue entry, no execution
       ASSERT(proc_id, op->state == OS_IN_ROB && op_sources_not_rdy_is_clear(op));
       op->state = OS_DONE;
       op_set_sched_cycle(op, cycle_count);

@@ -156,6 +156,8 @@ DEF_PARAM(reg_table_vector_virtual_size, REG_TABLE_VECTOR_VIRTUAL_SIZE, uns, uns
 DEF_PARAM(reg_renaming_move_eliminate, REG_RENAMING_MOVE_ELIMINATE, Flag, Flag, FALSE, )
 /* Load+op micro-fusion: the load shares its consumer's ROB entry, retire slot and physical register. */
 DEF_PARAM(micro_fusion, MICRO_FUSION, Flag, Flag, FALSE, )
+/* Zero idioms (xor/sub/pxor... of a register with itself) map to a zero register at rename and do not execute. */
+DEF_PARAM(zero_idiom, ZERO_IDIOM, Flag, Flag, FALSE, )
 
 /********ISSUE QUEUE
  * PARAMETERS********************************************************/

@@ -365,6 +365,28 @@ static inline void reg_file_move_eliminate(Op *op) {
   STAT_EVENT(map_data->proc_id, MAP_STAGE_RENAME_MOVE_ELIM_ONPATH + op->off_path);
 }
 
+static const uns16 ZERO_IDIOM_OP_CODE[] = {
+    XED_ICLASS_XOR,     XED_ICLASS_SUB,     XED_ICLASS_PXOR,   XED_ICLASS_VPXOR,   XED_ICLASS_VPXORD,
+    XED_ICLASS_VPXORQ,  XED_ICLASS_XORPS,   XED_ICLASS_XORPD,  XED_ICLASS_VXORPS,  XED_ICLASS_VXORPD,
+    XED_ICLASS_PSUBB,   XED_ICLASS_PSUBW,   XED_ICLASS_PSUBD,  XED_ICLASS_PSUBQ,   XED_ICLASS_VPSUBB,
+    XED_ICLASS_VPSUBW,  XED_ICLASS_VPSUBD,  XED_ICLASS_VPSUBQ, XED_ICLASS_PCMPGTB, XED_ICLASS_PCMPGTW,
+    XED_ICLASS_PCMPGTD, XED_ICLASS_PCMPGTQ,
+};
+
+// One register combined with itself (xor eax, eax; vpxor xmm0, xmm1, xmm1); 8/16-bit GPR forms merge, so not idioms.
+Flag reg_file_zero_idiom(const Op* op) {
+  if (!ZERO_IDIOM || op->uop->mem_type != NOT_MEM || op->inst->has_immediate || op->uop->num_src_regs != 1)
+    return FALSE;
+  uns src = op->uop->srcs[0].id;
+  if (reg_file_get_reg_type(src) == REG_FILE_REG_TYPE_OTHER || (src >= REG_ZPS && src < REG_ZMM0) ||
+      (src <= REG_R15 && op->inst->lane_width_bytes < 4))
+    return FALSE;
+  for (uns ii = 0; ii < sizeof(ZERO_IDIOM_OP_CODE) / sizeof(ZERO_IDIOM_OP_CODE[0]); ii++)
+    if (op->inst->true_op_type == ZERO_IDIOM_OP_CODE[ii])
+      return TRUE;
+  return FALSE;
+}
+
 /**************************************************************************************/
 /* reg file operation functions for all register schemes */
 
@@ -434,7 +456,7 @@ static inline void reg_file_write_dst(Op *op, int self_reg_table_type, int paren
 
 // only update metadata since the register dependency wake up will be done in the map module
 static inline void reg_file_consume_src(Op *op, int *reg_table_types, int reg_table_num) {
-  for (uns ii = 0; ii < op->uop->num_src_regs; ++ii) {
+  for (uns ii = 0; ii < op->uop->num_src_regs && !reg_file_zero_idiom(op); ++ii) {  // an idiom reads no value
     int reg_type = reg_file_get_reg_type(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
     if (reg_type == REG_FILE_REG_TYPE_OTHER)
       continue;
@@ -503,7 +525,7 @@ static inline void reg_file_flush_mispredict(Op *op, int *reg_table_types, int r
 
 // mark the previous entry with same archituctural id before the committed one as dead and remove it
 static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_table_num) {
-  for (uns ii = 0; ii < op->uop->num_src_regs; ++ii) {
+  for (uns ii = 0; ii < op->uop->num_src_regs && !reg_file_zero_idiom(op); ++ii) {  // an idiom reads no value
     int reg_type = reg_file_get_reg_type(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
     if (reg_type == REG_FILE_REG_TYPE_OTHER)
       continue;
@@ -687,6 +709,8 @@ void reg_table_entry_clear(struct reg_table_entry *entry) {
 
 /* update the metadata when it is read during renaming */
 void reg_table_entry_read(struct reg_table_entry *entry, Op *op) {
+  if (reg_file_zero_idiom(op))
+    return;
   /*
     traditionally, fill src info from the entry and update not ready bit for wake up
     since the dependency is tracked in the map module, only update the metadata for the research reg file schemes

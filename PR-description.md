@@ -23,6 +23,22 @@ scarab --frontend memtrace --cbp_trace_r0 trace.zip --ibtb_mech ittage --roi_mar
 
 LRU is the default at all three TLBs. Options include tree-PLRU, SRRIP, DRRIP, BRRIP, random and iTP. Tree-PLRU requires power-of-two associativity. iTP supports 8 or 12 ways and works with the reference STLB. Selecting iTP for either four-way L1 requires changing its associativity. An STLB hit fills the requesting L1. On a miss, the deepest matching virtual-page prefix skips zero to three levels. The remaining one to four dependent PTE reads go through L1D as physical cache lines and contend with ordinary data for cache space and memory service. A completed walk fills the STLB and each L1 side that joined it. Canceling a requester releases its ticket and a previously joined side can still receive the fill. The TLB and PWC geometry follows Mazumdar et al. Walker concurrency and issue width are modeling choices. [Implementation, timing and worked example](https://github.com/litz-lab/scarab/blob/172e413/docs/tlb.md) · [Mazumdar et al., §III](https://prachatos.github.io/files/doa.pdf#page=3)
 
+### Page-table allocation and prefix coverage
+
+Scarab allocates a 4 KiB radix node (512 eight-byte entries) when a demand or functional warmup first needs that path. Each ASID has a separate root. The simulator derives a table page’s physical base from its ASID and virtual prefix. Sibling mappings reuse their existing nodes. TLB and PWC replacements leave the backing tree intact. Explicit invalidation clears the leaf and its covering cache entries. The model keeps intermediate table pages until reset. The synthetic mapping models resident pages and omits OS page-allocation and fault latency.
+
+Each per-core page-walk cache holds child-table pointers keyed by ASID and virtual prefix. One root, PDP, or PD entry covers a 512 GiB, 1 GiB, or 2 MiB region, respectively. The 16 PD entries can point into 16 regions spanning 32 MiB (8,192 possible 4 KiB pages). A PD hit still needs the page’s own leaf PTE. Regions at different depths can overlap.
+
+| Prefix | Entries per core | VA span per entry | Maximum span within this level | Reads left |
+|---|---:|---:|---:|---:|
+| Root (9 bits) | 4 | 512 GiB | 2 TiB | 3 |
+| PDP (18 bits) | 8 | 1 GiB | 8 GiB | 2 |
+| PD (27 bits) | 16 | 2 MiB | 32 MiB | 1 |
+
+The three arrays use independent, fully associative LRU replacement. Only the deepest match updates its recency. Returned intermediate PTEs insert missing prefixes into their respective arrays. The returning leaf fills the TLBs. Each prefix holds one pointer regardless of the number of mapped leaves in its region.
+
+A focused test fills each PWC, touches an older prefix, and introduces one more region. A fresh leaf under the recently touched prefix still hits. A fresh leaf under the evicted prefix falls back one level. The test checks the remaining read count for each outcome.
+
 ### What a demand translation updates
 
 Each core has a split L1 ITLB/DTLB and a unified, **non-victim STLB**. A TLB entry holds the application frame and permission bits for an address-space ID (ASID) and virtual page number (VPN). L1 and STLB contents can overlap. Each level chooses its own replacement victim.
@@ -132,6 +148,54 @@ The walker probes L1D for every PTE line, including instruction translations. Th
 | Geekbench | 0.506 | 0.159 | 0.005 | 0.330 | 0.004 | 0.008 |
 | AgentCPU | 1.980 | 0.974 | 0.029 | 0.124 | 0.010 | 0.843 |
 | GAP | 48.457 | 19.097 | 1.564 | 19.475 | 5.820 | 2.501 |
+
+### Memory latency and MSHR pressure
+
+Memory latency runs from request emission through L1D fill for on-path, memory-served, non-PTE requests. The two occupancy columns give mean resident lines per uncore cycle in the named miss and writeback buffers. Rejections count attempts per 1,000 instructions and can count the same request repeatedly. DRAM admission includes controller backpressure. The PTE column counts failed walker read attempts at either the L1D port or request admission.
+
+| Suite | Memory-served L1D fill (cycles) | L1I+D entries | MLC entries | Cache file full / kI | DRAM admission retries / kI | PTE read retries / kI (timed) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPECint 2017 | 210.2 → 213.5 | 0.95 → 0.93 | 0.95 → 0.93 | 1.015 → 1.805 | 0.810 → 1.683 | 0.055 |
+| SPECfp 2017 | 252.2 → 258.3 | 2.87 → 2.81 | 3.53 → 3.43 | 108.784 → 61.420 | 27.392 → 34.031 | 2.042 |
+| Datacenter | 213.5 → 205.7 | 5.89 → 4.73 | 5.76 → 4.42 | 155.972 → 132.873 | 0.234 → 0.235 | 0.173 |
+| Google | 254.1 → 294.5 | 3.88 → 3.69 | 4.13 → 3.91 | 376.134 → 544.089 | 18.596 → 36.433 | 5.423 |
+| Geekbench | 284.4 → 389.4 | 1.20 → 1.44 | 1.13 → 1.37 | 237.400 → 431.544 | 8.841 → 28.948 | 0.448 |
+| AgentCPU | 222.8 → 227.6 | 4.82 → 3.55 | 4.39 → 3.17 | 765.459 → 745.978 | 27.150 → 29.699 | 0.172 |
+| GAP | 234.7 → 238.0 | 3.95 → 3.68 | 4.88 → 4.56 | 309.428 → 159.809 | 2.454 → 4.559 | 28.049 |
+
+For each retained window we subtracted the warmup snapshot, when present, from the final cumulative counter. Workload ratios divide SimPoint-weighted per-instruction event counts. Suite comparisons use the arithmetic mean of workload ratios defined in both configurations. The suite CSV records the number of contributing workloads. Raw TLB miss and completed-walk totals sum the measured windows without SimPoint extrapolation.
+
+`DATA_LD_MEM_CYCLES_ONPATH / DATA_LD_MEM_ACCESSES_ONPATH` measures time from emission through L1D fill for requests served beyond the MLC and LLC. This includes queueing, DRAM service and return time. The L1D fill path accounts for PTEs separately. A workload needs at least one qualifying fill in each mode to contribute a latency. [Fill accounting](https://github.com/litz-lab/scarab/blob/496919e05650fbdfb8003d6bd0ddc24dc9ffa60d/src/dcache_stage.c#L1098-L1116)
+
+`MLC_QUEUE_OCCUPANCY / L1_CYCLE` samples the core I/D miss and writeback files. `L1_QUEUE_OCCUPANCY / L1_CYCLE` samples the MLC miss and writeback files. A line can be resident at both levels while outstanding. The cache-file-full rate sums `REJECTED_QUEUE_MLC` and `REJECTED_QUEUE_L1`. Separate CSV columns identify the two stages and attempts denied by the prefetch demand reserve. `REJECTED_QUEUE_MEM` includes a full memory-side file or rejection by the DRAM backend. These buffers carry all traffic. Isolating PTE-only occupancy or core stall cycles caused by MSHR contention would require additional instrumentation. [Occupancy sampling](https://github.com/litz-lab/scarab/blob/496919e05650fbdfb8003d6bd0ddc24dc9ffa60d/src/memory/memory.c#L946-L978) · [Files and line counts](https://github.com/litz-lab/scarab/blob/496919e05650fbdfb8003d6bd0ddc24dc9ffa60d/src/memory/memory.c#L1781-L1799) · [Memory admission](https://github.com/litz-lab/scarab/blob/496919e05650fbdfb8003d6bd0ddc24dc9ffa60d/src/memory/memory.c#L2542-L2556)
+
+The PWC percentages average across workloads with at least one probe. The suite CSV field `mean_timed_pwc_upper_reads_skipped_pct_of_four` averages 100 × (root hits + 2 × PDP hits + 3 × PD hits) / (4 × probes). These counters describe reuse during a walk. The fraction of the process’s entire page table represented at a moment in time would require a snapshot of the mapped prefixes and cache contents. [PWC selection and fill](https://github.com/litz-lab/scarab/blob/496919e05650fbdfb8003d6bd0ddc24dc9ffa60d/src/memory/tlb.cc#L162-L208)
+
+### Page-walk-cache outcomes and translation counts
+
+Each timed probe contributes to one outcome according to its deepest match. A root, PDP, or PD hit skips one, two, or three of four dependent PTE reads. **Reads skipped** divides those savings by four per probe. **PTE reads / walk** counts logical reads issued per completed walk. Issue and completion can straddle a measurement boundary. The reference PWCs skipped 58.3% of the four reads on Google and 71.9% on AgentCPU.
+
+| Suite | Root hit % | PDP hit % | PD hit % | Full miss % | PTE reads / walk | Reads skipped (%) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPECint 2017 | 0.00 | 27.82 | 72.18 | 0.00 | 1.28 | 68.0 |
+| SPECfp 2017 | &lt;0.01 | 8.25 | 91.75 | 0.00 | 1.08 | 72.9 |
+| Datacenter | &lt;0.01 | 14.37 | 85.63 | &lt;0.01 | 1.14 | 71.4 |
+| Google | 5.94 | 54.34 | 39.51 | 0.22 | 1.67 | 58.3 |
+| Geekbench | 0.01 | 5.86 | 94.13 | 0.00 | 1.06 | 73.5 |
+| AgentCPU | 0.24 | 11.10 | 88.37 | 0.29 | 1.12 | 71.9 |
+| GAP | 1.46 | 39.07 | 59.47 | 0.00 | 1.42 | 64.5 |
+
+**Measured totals over paired timed windows**
+
+| Suite | ITLB misses | DTLB misses | STLB misses | Completed walks |
+| --- | ---: | ---: | ---: | ---: |
+| SPECint 2017 | 535,492 | 23,158,506 | 1,675,183 | 1,675,200 |
+| SPECfp 2017 | 12,764 | 13,880,209 | 810,977 | 810,997 |
+| Datacenter | 4,915,438 | 8,855,423 | 1,872,573 | 1,872,579 |
+| Google | 970,968 | 25,106,242 | 2,620,471 | 2,620,490 |
+| Geekbench | 529,052 | 21,203,943 | 1,346,621 | 1,346,640 |
+| AgentCPU | 45,294,299 | 455,019,041 | 16,642,946 | 16,643,255 |
+| GAP | 1,045 | 76,062,746 | 48,422,188 | 48,422,299 |
 
 ### Representative workloads
 

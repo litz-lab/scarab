@@ -210,7 +210,7 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
                    bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats) {
   FT_Event event = FT_EVENT_NONE;
   do {
-    if (off_path && !ops.empty() && ext_trace_next_is_vnop(proc_id, bp_id)) {
+    if (FRONTEND != FE_PIN_EXEC_DRIVEN && off_path && !ops.empty() && ext_trace_next_is_vnop(proc_id, bp_id)) {
       ft_info.dynamic_info.ended_by = FT_WP_VNOP_BOUNDARY;  // a WPNM_WP_VNOP op gets an FT of its own
       break;
     }

@@ -299,7 +299,10 @@ static inline void reg_file_collect_released_entry_stat(struct reg_table_entry *
  */
 
 uns16 MOVE_ELIMINATION_OP_CODE[] = {
-    XED_ICLASS_MOV,
+    XED_ICLASS_MOV,      XED_ICLASS_MOVAPS,    XED_ICLASS_MOVAPD,    XED_ICLASS_MOVUPS,    XED_ICLASS_MOVUPD,
+    XED_ICLASS_MOVDQA,   XED_ICLASS_MOVDQU,    XED_ICLASS_VMOVAPS,   XED_ICLASS_VMOVAPD,   XED_ICLASS_VMOVUPS,
+    XED_ICLASS_VMOVUPD,  XED_ICLASS_VMOVDQA,   XED_ICLASS_VMOVDQU,   XED_ICLASS_VMOVDQA32, XED_ICLASS_VMOVDQA64,
+    XED_ICLASS_VMOVDQU8, XED_ICLASS_VMOVDQU16, XED_ICLASS_VMOVDQU32, XED_ICLASS_VMOVDQU64,
 };
 #define NUM_MOVE_ELIM_OP_CODES (sizeof(MOVE_ELIMINATION_OP_CODE) / sizeof(MOVE_ELIMINATION_OP_CODE[0]))
 
@@ -352,6 +355,10 @@ static inline void reg_file_move_eliminate(Op *op) {
     return;
 
   if (!reg_file_check_move_elim_candidate(op->inst->true_op_type))
+    return;
+
+  // an 8/16-bit move merges into the destination's upper bits, so it is not a copy
+  if (src_reg_id <= REG_R15 && op->inst->lane_width_bytes < 4)
     return;
 
   op->move_eliminated = TRUE;

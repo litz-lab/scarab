@@ -291,6 +291,9 @@ static void mem_probe(Flag final) {
       char* c = strstr(line, "::");
       snprintf(mp_cg, sizeof mp_cg, "%s", c ? c + 2 : "/");
       mp_cg[strcspn(mp_cg, "\n")] = 0;
+      char* s = strrchr(mp_cg, '/');
+      if (s && strlen(s) > 60)
+        *s = 0;
     }
     if (f)
       fclose(f);
@@ -302,9 +305,20 @@ static void mem_probe(Flag final) {
     FILE* lg = fopen(path, "a");
     if (lg) {
       snprintf(path, sizeof path, "/sys/fs/cgroup%s/memory.stat", mp_cg);
-      fprintf(lg, "inst %llu cg_current_MB %ld anon_MB %ld file_MB %ld shmem_MB %ld self_VmRSS_MB %ld\n",
-              (unsigned long long)inst_count[0], cur >> 20, mp_kv(path, "anon") >> 20, mp_kv(path, "file") >> 20,
-              mp_kv(path, "shmem") >> 20, mp_kv("/proc/self/status", "VmRSS") >> 10);
+      fprintf(lg, "inst %llu cg_current_MB %ld anon_MB %ld file_MB %ld shmem_MB %ld", (unsigned long long)inst_count[0],
+              cur >> 20, mp_kv(path, "anon") >> 20, mp_kv(path, "file") >> 20, mp_kv(path, "shmem") >> 20);
+      DIR* d = opendir("/proc");
+      struct dirent* e;
+      while (d && (e = readdir(d))) {
+        char p[320];
+        snprintf(p, sizeof p, "/proc/%s/status", e->d_name);
+        long rss = e->d_name[0] >= '0' && e->d_name[0] <= '9' ? mp_kv(p, "VmRSS") : -1;
+        if (rss >= 32768)
+          fprintf(lg, " pid%s_rss_MB %ld anon_MB %ld", e->d_name, rss >> 10, mp_kv(p, "RssAnon") >> 10);
+      }
+      if (d)
+        closedir(d);
+      fprintf(lg, "\n");
       fclose(lg);
     }
   }

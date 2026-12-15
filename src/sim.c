@@ -281,6 +281,7 @@ static void mp_snapshot(FILE* o) {
   if (d)
     closedir(d);
 }
+__attribute__((weak)) void heap_attr_report(char* b, size_t n);
 static void mem_probe(Flag final) {
   static long peak = 0;
   static unsigned n = 0;
@@ -318,6 +319,11 @@ static void mem_probe(Flag final) {
       }
       if (d)
         closedir(d);
+      if (heap_attr_report) {
+        char b[400];
+        heap_attr_report(b, sizeof b);
+        fputs(b, lg);
+      }
       fprintf(lg, "\n");
       fclose(lg);
     }

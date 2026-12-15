@@ -62,6 +62,57 @@
 #include "../pin_lib/decoder.h"
 #include "../pin_lib/message_queue_interface_lib.h"
 #include "../pin_lib/pin_scarab_common_lib.h"
+// measurement-only: live bytes allocated by the tool (with scarab inside), and compile counts
+#include <new>
+extern "C" {
+void* __real_malloc(size_t); void* __real_calloc(size_t, size_t); void* __real_realloc(void*, size_t); void __real_free(void*);
+static long long ha_live, ha_allocs, ha_frees;
+static unsigned long long ha_ff_traces, ha_ff_ins, ha_traces, ha_ins;
+// live allocations: open-addressing pointer -> size table (unknown pointers on free are ignored)
+#define HA_N (1u << 22)
+static struct { void* p; size_t n; } ha_tab[HA_N];
+static unsigned ha_used;
+static unsigned ha_h(void* p) { return (unsigned)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull >> 42); }
+static void* ha_add(void* p, size_t n) {
+  if (!p || ha_used > HA_N / 4 * 3) return p;
+  unsigned i = ha_h(p);
+  while (ha_tab[i].p && ha_tab[i].p != p) i = (i + 1) & (HA_N - 1);
+  if (ha_tab[i].p) ha_live -= ha_tab[i].n; else ha_used++;
+  ha_tab[i].p = p; ha_tab[i].n = n;
+  ha_live += n; ha_allocs++;
+  return p;
+}
+static void ha_sub(void* p) {
+  if (!p) return;
+  unsigned i = ha_h(p);
+  while (ha_tab[i].p && ha_tab[i].p != p) i = (i + 1) & (HA_N - 1);
+  if (!ha_tab[i].p) return;
+  ha_live -= ha_tab[i].n; ha_frees++; ha_used--;
+  for (unsigned j = i;;) {  // backward-shift deletion
+    j = (j + 1) & (HA_N - 1);
+    if (!ha_tab[j].p) break;
+    unsigned h = ha_h(ha_tab[j].p);
+    if (((j - h) & (HA_N - 1)) >= ((j - i) & (HA_N - 1))) { ha_tab[i] = ha_tab[j]; i = j; }
+  }
+  ha_tab[i].p = NULL;
+}
+void* __wrap_malloc(size_t n) { return ha_add(__real_malloc(n), n); }
+void* __wrap_calloc(size_t n, size_t m) { return ha_add(__real_calloc(n, m), n * m); }
+void* __wrap_realloc(void* p, size_t n) { ha_sub(p); return ha_add(__real_realloc(p, n), n); }
+void __wrap_free(void* p) { ha_sub(p); __real_free(p); }
+}
+void* operator new(size_t n) { return __wrap_malloc(n ? n : 1); }
+void* operator new[](size_t n) { return __wrap_malloc(n ? n : 1); }
+void operator delete(void* p) noexcept { __wrap_free(p); }
+void operator delete[](void* p) noexcept { __wrap_free(p); }
+void operator delete(void* p, size_t) noexcept { __wrap_free(p); }
+void operator delete[](void* p, size_t) noexcept { __wrap_free(p); }
+extern inst_info_map inst_info_storage;
+extern "C" void heap_attr_report(char* b, size_t n) {
+  snprintf(b, n, " tool_live_MB %lld live_n %u allocs %lld frees %lld ff_traces %llu ff_ins %llu traces %llu ins %llu unique_ins %zu",
+           ha_live >> 20, ha_used, ha_allocs, ha_frees, ha_ff_traces, ha_ff_ins, ha_traces, ha_ins, inst_info_storage.size());
+}
+
 #undef THREADID  // pin_api_to_xed.h maps it to uint32_t; PIN callbacks need PIN's own type (int in Pin 4)
 
 /* ===================================================================== */
@@ -612,6 +663,8 @@ void insert_wrongpath_mem_resteer(const INS& ins) {
 }
 
 void instrumentation_func_per_trace(TRACE trace, void* v) {
+  (hyper_ff ? ha_ff_traces : ha_traces)++;
+  (hyper_ff ? ha_ff_ins : ha_ins) += TRACE_NumIns(trace);
 #ifdef DEBUG_PRINT
   stringstream instructions_ss;
 

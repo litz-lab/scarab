@@ -409,6 +409,10 @@ static inline void reg_file_move_eliminate(Op *op) {
   if (!reg_file_check_same_reg_width(src_reg_id, dst_reg_id))
     return;
 
+  // a move to itself (e.g. mov eax, eax zero-extends) is executed, not eliminated
+  if (src_reg_id == dst_reg_id)
+    return;
+
   if (!reg_file_check_move_elim_candidate(op->inst->true_op_type))
     return;
 
@@ -605,7 +609,7 @@ static inline void reg_file_flush_mispredict(Op *op, int *reg_table_types, int r
 }
 
 // mark the previous entry with same archituctural id before the committed one as dead and remove it
-static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_table_num) {
+static inline void reg_file_release_prev(Op* op, int* reg_table_types, int reg_table_num) {
   for (uns ii = 0; ii < op->uop->num_src_regs && !reg_file_zero_idiom(op); ++ii) {  // an idiom reads no value
     int reg_type = reg_file_get_reg_type(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
     if (reg_type == REG_FILE_REG_TYPE_OTHER)
@@ -1163,10 +1167,14 @@ void reg_renaming_scheme_realistic_commit(Op *op);
 
 // allocate entries and assign the parent-child relationship of the arch table and the physical table
 void reg_renaming_scheme_realistic_init(void) {
-  ASSERTM(map_data->proc_id, !REG_RENAMING_TMP_RELEASE || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
-          "--reg_renaming_tmp_release needs the realistic renaming scheme\n");
-  ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
-          "--reg_table_integer_pack needs the realistic renaming scheme\n");
+  ASSERTM(map_data->proc_id,
+          !REG_RENAMING_TMP_RELEASE || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC ||
+              REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_EARLY_RELEASE_NONSPEC,
+          "--reg_renaming_tmp_release needs the realistic or nonspec early-release scheme\n");
+  ASSERTM(map_data->proc_id,
+          !REG_TABLE_INTEGER_PACK || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC ||
+              REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_EARLY_RELEASE_NONSPEC,
+          "--reg_table_integer_pack needs the realistic or nonspec early-release scheme\n");
   // when packing, each integer register is two half entries
   int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {
       REG_TABLE_INTEGER_PHYSICAL_SIZE * (REG_TABLE_INTEGER_PACK ? 2 : 1), REG_TABLE_VECTOR_PHYSICAL_SIZE,
@@ -1532,12 +1540,18 @@ void reg_renaming_scheme_early_release_spec_commit(Op *op) {
 
     struct reg_table *reg_table = map_data->reg_file[reg_type]->reg_table[REG_TABLE_TYPE_PHYSICAL];
     struct reg_table_entry *entry = &reg_table->entries[reg_id];
-    ASSERT(op->proc_id, entry != NULL && entry->reg_state == REG_TABLE_ENTRY_STATE_PRODUCED);
+    // an eliminated move's entry is its producer's, which commits it, and may already be freed and reused
+    if (!op->move_eliminated) {
+      ASSERT(op->proc_id, entry != NULL && entry->reg_state == REG_TABLE_ENTRY_STATE_PRODUCED);
 
-    // mark register as committed at retirement to avoid accessing the op object of this entry
-    ASSERT(op->proc_id,
-           reg_table->parent_reg_table->entries[entry->parent_reg_id].child_reg_id != REG_TABLE_REG_ID_INVALID);
-    entry->reg_state = REG_TABLE_ENTRY_STATE_COMMIT;
+      // mark register as committed at retirement to avoid accessing the op object of this entry
+      ASSERT(op->proc_id,
+             reg_table->parent_reg_table->entries[entry->parent_reg_id].child_reg_id != REG_TABLE_REG_ID_INVALID);
+      entry->reg_state = REG_TABLE_ENTRY_STATE_COMMIT;
+    }
+
+    if (reg_file_tmp_release(op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]))
+      continue;  // freed once precommitted and read
 
     // make sure the redefined one is early freed
     int prev_reg_id = op->prev_dst_reg_id[ii][REG_TABLE_TYPE_PHYSICAL];
@@ -1546,8 +1560,10 @@ void reg_renaming_scheme_early_release_spec_commit(Op *op) {
     if (prev_reg_id == REG_TABLE_REG_ID_INVALID)
       continue;
 
+    // freed, or still named or read: an eliminated move shares it, so younger ops may still read it
     struct reg_table_entry *prev_entry = &reg_table->entries[prev_reg_id];
-    ASSERT(op->proc_id, prev_entry->op_num == 0 || prev_entry->op_num > op->op_num);
+    ASSERT(op->proc_id, prev_entry->op_num == 0 || prev_entry->op_num > op->op_num || prev_entry->num_refs > 0 ||
+                            prev_entry->onpath_consumed_count < prev_entry->onpath_consumers_num);
   }
 }
 
@@ -1574,7 +1590,17 @@ void reg_renaming_scheme_early_release_nonspec_precommit(Op *op) {
     if (reg_type == REG_FILE_REG_TYPE_OTHER)
       continue;
 
-    struct reg_table *reg_table = map_data->reg_file[reg_type]->reg_table[REG_TABLE_TYPE_PHYSICAL];
+    struct reg_table* reg_table = map_data->reg_file[reg_type]->reg_table[REG_TABLE_TYPE_PHYSICAL];
+    // a TMP is read only by its own instruction: dead once its writer precommits and those readers execute
+    if (reg_file_tmp_release(op->uop->dests[ii].id)) {
+      struct reg_table_entry* entry = &reg_table->entries[op->dst_reg_id[ii][REG_TABLE_TYPE_PHYSICAL]];
+      ASSERT(op->proc_id, entry->num_refs == 1);
+      entry->redefined_precommit = TRUE;
+      if (entry->onpath_consumed_count >= entry->tmp_readers)
+        reg_early_release_free(reg_table, entry);
+      continue;
+    }
+
     int prev_ptag = op->prev_dst_reg_id[ii][REG_TABLE_TYPE_PHYSICAL];
     ASSERT(op->proc_id,
            prev_ptag != REG_TABLE_REG_ID_INVALID || REG_RENAMING_SCHEME >= REG_RENAMING_SCHEME_EARLY_RELEASE_ATOMIC);
@@ -1582,6 +1608,9 @@ void reg_renaming_scheme_early_release_nonspec_precommit(Op *op) {
       continue;
 
     struct reg_table_entry *prev_entry = &reg_table->entries[prev_ptag];
+    ASSERT(op->proc_id, prev_entry->num_refs > 0);
+    if (--prev_entry->num_refs > 0)  // a move-eliminated mapping still names it
+      continue;
     prev_entry->redefined_precommit = TRUE;
     prev_entry->redefined_cycle = cycle_count;
 
@@ -1594,6 +1623,8 @@ void reg_renaming_scheme_early_release_nonspec_precommit(Op *op) {
 
 void reg_renaming_scheme_early_release_nonspec_consume(Op *op) {
   reg_renaming_scheme_realistic_consume(op);
+  if (reg_file_zero_idiom(op))  // an idiom reads no value
+    return;
 
   for (uns ii = 0; ii < op->uop->num_src_regs; ++ii) {
     int reg_type = reg_file_get_reg_type(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
@@ -1605,8 +1636,11 @@ void reg_renaming_scheme_early_release_nonspec_consume(Op *op) {
     struct reg_table *reg_table = map_data->reg_file[reg_type]->reg_table[REG_TABLE_TYPE_PHYSICAL];
     struct reg_table_entry *src_entry = &reg_table->entries[src_reg_id];
 
-    // do register early release
-    if (src_entry->onpath_consumers_num == src_entry->onpath_consumed_count && src_entry->redefined_precommit) {
+    // do register early release; a TMP's readers are counted at rename of its writer, since they may not be renamed yet
+    Flag read = reg_file_tmp_release(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])
+                    ? src_entry->onpath_consumed_count >= src_entry->tmp_readers
+                    : src_entry->onpath_consumers_num == src_entry->onpath_consumed_count;
+    if (read && src_entry->redefined_precommit) {
       reg_early_release_free(reg_table, src_entry);
     }
   }

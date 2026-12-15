@@ -104,6 +104,12 @@ Bp_Data* g_bp_data = NULL;
 extern List op_buf;
 extern uns operating_mode;
 
+static inline void long_hist_push(uns64* dst, const uns64* src, uns8 dir) {
+  const uns64 lo = src[0];
+  dst[1] = (src[1] << 1) | (lo >> 63);
+  dst[0] = (lo << 1) | (dir & 1);
+}
+
 static Hash_Table branch_pc_stats_table;
 static Flag branch_pc_stats_inited = FALSE;
 
@@ -441,6 +447,8 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
   op->pred->recovery_info.proc_id = op->proc_id;
   op->pred->recovery_info.bp_id = bp_id;
   op->pred->recovery_info.pred_global_hist = bp_data->global_hist;
+  op->pred->recovery_info.pred_long_hist[0] = bp_data->long_hist[0];
+  op->pred->recovery_info.pred_long_hist[1] = bp_data->long_hist[1];
   op->pred->recovery_info.targ_hist = bp_data->targ_hist;
   if (bp_data->ittage_hist)
     bp_ittage_checkpoint(bp_data, op);
@@ -560,8 +568,10 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
         bp_pred_info->pred_orig = bp_pred_info->pred;
       }
       // Update history used by the rest of Scarab.
-      if (pred_level == BP_PRED_MAIN)
+      if (pred_level == BP_PRED_MAIN) {
         bp_data->global_hist = (bp_data->global_hist >> 1) | (bp_pred_info->pred << 31);
+        long_hist_push(bp_data->long_hist, bp_data->long_hist, bp_pred_info->pred);
+      }
 
       if (!btb_hit && bp_pred_info->pred == NOT_TAKEN)
         btb_miss_nt = TRUE;
@@ -1157,8 +1167,11 @@ void bp_recover_op(Bp_Data* bp_data, Cf_Type cf_type, Recovery_Info* info) {
   /* always recover the global history */
   if (cf_type == CF_CBR || cf_type == CF_REP) {
     bp_data->global_hist = (info->pred_global_hist >> 1) | (info->new_dir << 31);
+    long_hist_push(bp_data->long_hist, info->pred_long_hist, info->new_dir);
   } else {
     bp_data->global_hist = info->pred_global_hist;
+    bp_data->long_hist[0] = info->pred_long_hist[0];
+    bp_data->long_hist[1] = info->pred_long_hist[1];
   }
   bp_data->targ_hist = info->targ_hist;
 
@@ -1189,6 +1202,8 @@ void bp_recover_op(Bp_Data* bp_data, Cf_Type cf_type, Recovery_Info* info) {
 
 void bp_sync(Bp_Data* bp_data_src, Bp_Data* bp_data_dst) {
   bp_data_dst->global_hist = bp_data_src->global_hist;
+  bp_data_dst->long_hist[0] = bp_data_src->long_hist[0];
+  bp_data_dst->long_hist[1] = bp_data_src->long_hist[1];
   bp_data_dst->targ_hist = bp_data_src->targ_hist;
   bp_data_dst->targ_index = bp_data_src->targ_index;
   bp_data_dst->target_bit_length = bp_data_src->target_bit_length;

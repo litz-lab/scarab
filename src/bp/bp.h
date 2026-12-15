@@ -158,6 +158,7 @@ typedef struct Bp_Data_struct {
   struct Br_Conf_struct* br_conf;
 
   uns32 global_hist;
+  uns64 long_hist[2];  // 128-bit speculative global direction history (newest in bit 0 of [0])
   Cache* btb;     // BTB is shared over all the BPs (only allocated on the primary BP)
   Cache* btb_l0;  // L0 BTB cache (only allocated on primary BP)
   Cache* btb_l1;  // L1 BTB cache (only allocated on primary BP)

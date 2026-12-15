@@ -71,6 +71,8 @@ DEF_PARAM(  l0_perfect                , L0_PERFECT                , Flag    , Fl
 DEF_PARAM(  l0_perfect_ftq_max        , L0_PERFECT_FTQ_MAX        , int     , int        , -1         ,        ) /* same, when the FTQ holds at most this many FTs at prediction */
 DEF_PARAM(  l0_perfect_ftq_unstarted_max, L0_PERFECT_FTQ_UNSTARTED_MAX, int   , int        , -1         ,        ) /* same, when at most this many FTQ FTs have not started their icache lookup */
 DEF_PARAM(  l0_perfect_pc_file        , L0_PERFECT_PC_FILE        , char*   , string     , NULL       ,        ) /* same, only for the "<workload> <hex pc>" lines of this run's workload */
+DEF_PARAM(  l0_hist_bits              , L0_HIST_BITS              , uns     , uns        , 0          ,        ) /* L0 bimodal: listed PCs index an unbounded 3-bit counter table by PC and this many history bits (<=128) */
+DEF_PARAM(  l0_hist_pc_file           , L0_HIST_PC_FILE           , char*   , string     , NULL       ,        ) /* "<workload> <hex pc>" lines; this run's PCs use the history table */
 DEF_PARAM(  bimodal_entries           , BIMODAL_ENTRIES           , uns     , uns        , (4 * 1024) ,        )
 DEF_PARAM(  hist_length               , HIST_LENGTH               , uns     , uns        , 16         ,        )
 DEF_PARAM(  pht_ctr_bits              , PHT_CTR_BITS              , uns     , uns        , 2          , const  ) /* const */

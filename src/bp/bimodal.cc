@@ -21,6 +21,11 @@
 
 #include "bp/bimodal.h"
 
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "bp/cbp_to_scarab.h"
@@ -46,6 +51,44 @@ struct Bimodal_State {
 };
 
 std::vector<Bimodal_State> bimodal_state_all_cores;
+
+// L0_HIST_BITS: the L0_HIST_PC_FILE PCs predict from an unbounded table of 3-bit counters indexed by PC and history.
+struct Hist_Key {
+  Addr pc;
+  uns64 hist[2];
+  bool operator==(const Hist_Key& o) const { return pc == o.pc && hist[0] == o.hist[0] && hist[1] == o.hist[1]; }
+};
+struct Hist_Key_Hash {
+  size_t operator()(const Hist_Key& k) const {
+    return std::hash<uns64>()(k.pc ^ (k.hist[0] * 0x9E3779B97F4A7C15ull) ^ (k.hist[1] * 0xC2B2AE3D27D4EB4Full));
+  }
+};
+std::vector<std::unordered_map<Hist_Key, uns8, Hist_Key_Hash>> hist_tables;
+
+// Null when op's PC does not use the history table.
+const Hist_Key* hist_key(const Op* op, Bp_Pred_Level pred_level, Hist_Key* key) {
+  static const std::unordered_set<Addr> pcs = [] {
+    std::unordered_set<Addr> set;
+    if (L0_HIST_BITS) {
+      ASSERTM(0, L0_HIST_PC_FILE && L0_HIST_BITS <= 128, "l0_hist_bits needs l0_hist_pc_file and at most 128 bits\n");
+      const std::string wl = std::filesystem::current_path().parent_path().filename();
+      std::ifstream f(L0_HIST_PC_FILE);
+      ASSERTM(0, f.good(), "cannot open l0_hist_pc_file %s\n", L0_HIST_PC_FILE);
+      for (std::string w, s; f >> w >> s;)
+        if (w == wl)
+          set.insert(std::stoull(s, nullptr, 16));
+      printf("l0_hist_pc_file: %zu PCs for %s\n", set.size(), wl.c_str());
+    }
+    return set;
+  }();
+  if (pred_level != BP_PRED_L0 || !pcs.count(op->inst->instruction_addr))
+    return nullptr;
+  const uns64* h = op->pred->recovery_info.pred_long_hist;
+  key->pc = op->inst->instruction_addr;
+  key->hist[0] = L0_HIST_BITS >= 64 ? h[0] : h[0] & N_BIT_MASK(L0_HIST_BITS);
+  key->hist[1] = L0_HIST_BITS <= 64 ? 0 : L0_HIST_BITS == 128 ? h[1] : h[1] & N_BIT_MASK(L0_HIST_BITS - 64);
+  return key;
+}
 
 inline uns32 get_pht_index(const Addr addr) {
   return (addr ^ (addr >> 2)) & (BIMODAL_ENTRIES - 1);
@@ -90,6 +133,7 @@ void bp_bimodal_init() {
     bimodal_state.pht.resize(BIMODAL_ENTRIES, PHT_INIT_VALUE);
     bimodal_state.owner.resize(BIMODAL_ENTRIES, 0);
   }
+  hist_tables.resize(NUM_CORES);
 }
 
 uns8 bp_bimodal_pred(Op* op, Bp_Pred_Level pred_level) {
@@ -99,7 +143,18 @@ uns8 bp_bimodal_pred(Op* op, Bp_Pred_Level pred_level) {
   const Addr addr = op->inst->instruction_addr;
   const uns32 pht_index = get_pht_index(addr);
   const uns8 pht_entry = bimodal_state.pht[pht_index];
-  const uns8 pred = pht_entry >> (PHT_CTR_BITS - 1) & 0x1;
+  uns8 pred = pht_entry >> (PHT_CTR_BITS - 1) & 0x1;
+
+  Hist_Key key;
+  if (hist_key(op, pred_level, &key)) {
+    const auto& table = hist_tables.at(proc_id);
+    const auto it = table.find(key);
+    if (it != table.end())
+      pred = it->second >> 2;
+    if (!op->off_path)
+      STAT_EVENT(proc_id, (it == table.end() ? L0_HIST_PRED_COLD_CORRECT : L0_HIST_PRED_CORRECT) +
+                              (pred != op->oracle_info.dir));
+  }
 
   if (pred_level == BP_PRED_L0 && !op->off_path) {
     const Addr owner = bimodal_state.owner[pht_index];
@@ -142,6 +197,14 @@ void bp_bimodal_update(Op* op, Bp_Pred_Level pred_level) {
                                         : L0_BIMODAL_TRAIN_STEAL);
   }
   bimodal_state.owner[pht_index] = addr;
+
+  Hist_Key key;
+  if (hist_key(op, pred_level, &key)) {
+    auto [it, inserted] = hist_tables.at(proc_id).try_emplace(key, 4);  // 3-bit counter, weakly taken
+    if (inserted)
+      STAT_EVENT(proc_id, L0_HIST_ENTRIES);
+    it->second = op->oracle_info.dir ? SAT_INC(it->second, 7) : SAT_DEC(it->second, 0);
+  }
 
   DEBUG(proc_id, "Updating addr:%s pht:%u ent:%u dir:%u\n", hexstr64s(addr), pht_index, bimodal_state.pht[pht_index],
         op->oracle_info.dir);

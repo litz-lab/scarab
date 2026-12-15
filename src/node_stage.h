@@ -59,6 +59,13 @@ typedef struct Node_Stage_struct {
 // External Variables
 
 extern Node_Stage* node;
+enum {
+  STALL_PRF = 1,
+  STALL_ROB = 2,
+  STALL_LSQ = 4,
+  STALL_IQ = 8
+};  // profiling: STALL_MIX_<mask>
+extern uns8 stall_mask;
 
 /**************************************************************************************/
 // Prototypes

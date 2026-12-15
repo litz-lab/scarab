@@ -1010,6 +1010,7 @@ void IssueQueues::dispatch() {
     ASSERT(proc_id, op->queue_id == MAX_UNS16 && op->queue_entry_id == MAX_UNS16);
     uns16 queue_id = find_emptiest_queue(op);
     if (queue_id == MAX_UNS16) {
+      stall_mask |= STALL_IQ;
       break;
     }
 

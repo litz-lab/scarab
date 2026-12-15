@@ -49,6 +49,7 @@
 #include "ft.h"
 #include "map.h"
 #include "map_rename.h"
+#include "node_stage.h"
 #include "model.h"
 #include "op_pool.h"
 #include "statistics.h"
@@ -200,6 +201,7 @@ void update_map_stage(Stage_Data* src_sd) {
           map->last_sd->op_count, (src_sd->op_count && src_sd->ops[0]) ? unsstr64(src_sd->ops[0]->op_num) : "none",
           src_sd->op_count);
     STAT_EVENT(map->proc_id, MAP_STAGE_STALL_ITSELF);
+    stall_mask |= STALL_PRF;
     return;
   }
   map->reg_file_stall = FALSE;

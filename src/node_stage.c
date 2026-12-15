@@ -78,6 +78,7 @@
 Node_Stage* node = NULL;
 Rob_Stall_Reason rob_stall_reason = ROB_STALL_NONE;
 Rob_Block_Issue_Reason rob_block_issue_reason = ROB_BLOCK_ISSUE_NONE;
+uns8 stall_mask;  // profiling: STALL_PRF|ROB|LSQ|IQ seen this cycle
 
 /**************************************************************************************/
 /* Prototypes */
@@ -318,6 +319,8 @@ void update_node_stage(Stage_Data* src_sd) {
   DEBUG(node->proc_id, "Beginning '%s' stage\n", node->sd.name);
   STAT_EVENT(node->proc_id, NODE_CYCLE);
   STAT_EVENT(node->proc_id, POWER_CYCLE);
+  STAT_EVENT(node->proc_id, STALL_MIX_0 + stall_mask);  // previous cycle
+  stall_mask = 0;
 
   /* insert ops coming from the previous stage*/
   node_fill_rob(src_sd);
@@ -358,6 +361,7 @@ void node_fill_rob(Stage_Data* src_sd) {
     if (is_node_table_full()) {
       collect_node_table_full_stats(node->node_head);
       rob_block_issue_reason = ROB_BLOCK_ISSUE_FULL;
+      stall_mask |= STALL_ROB;
       return;
     }
     rob_block_issue_reason = ROB_BLOCK_ISSUE_NONE;
@@ -373,6 +377,7 @@ void node_fill_rob(Stage_Data* src_sd) {
               unsstr64(op->op_num), op->uop->mem_type == MEM_LD ? "LD" : "ST", src_sd->op_count, node->node_count);
         STAT_EVENT(op->proc_id, LSQ_FULL_TOTAL);
         STAT_EVENT(op->proc_id, LSQ_FULL_TOTAL + op->uop->mem_type);
+        stall_mask |= STALL_LSQ;
         return;
       }
 

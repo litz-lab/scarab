@@ -330,6 +330,61 @@ static inline Flag reg_file_check_same_reg_width(int src_reg_id, int dst_reg_id)
   return FALSE;
 }
 
+// Profiling: why an on-path load does or does not fit load+op micro-fusion.
+static inline void reg_file_classify_load(Op* op) {
+  if (op->off_path || op->uop->mem_type != MEM_LD)
+    return;
+  uns tmp = op->uop->num_dest_regs == 1 ? op->uop->dests[0].id : 0;
+  uns next = op->uop->uop_seq_num + 1;
+  if (op->uop->num_dest_regs != 1) {
+    STAT_EVENT(map_data->proc_id, LD_CLS_DEST_NOT1);
+    return;
+  }
+  if (tmp < REG_TMP0 || tmp > REG_TMP4) {
+    STAT_EVENT(map_data->proc_id, LD_CLS_ARCH);
+    return;
+  }
+  if (next >= op_inst_num_uops(op)) {
+    STAT_EVENT(map_data->proc_id, LD_CLS_TMP_LAST);
+    return;
+  }
+  const Static_Op_Info* alu = op_inst_uop(op, next)->uop;
+  if (alu->mem_type != NOT_MEM) {
+    STAT_EVENT(map_data->proc_id, LD_CLS_NEXT_MEM);
+    return;
+  }
+  if (alu->cf_type != NOT_CF) {
+    STAT_EVENT(map_data->proc_id, LD_CLS_NEXT_CF);
+    return;
+  }
+  Flag src = FALSE, any_dst = FALSE;
+  uns dst = 0;
+  for (uns ii = 0; ii < alu->num_src_regs; ii++)
+    src |= alu->srcs[ii].id == tmp;
+  for (uns ii = 0; ii < alu->num_dest_regs; ii++) {
+    uns id = alu->dests[ii].id;
+    any_dst |= id != REG_ZPS;
+    if (!dst && id != REG_ZPS && reg_file_get_reg_type(id) == REG_FILE_REG_TYPE_GENERAL_PURPOSE)
+      dst = id;
+  }
+  for (uns kk = next + 1; kk < op_inst_num_uops(op); kk++) {
+    const Static_Op_Info* uop = op_inst_uop(op, kk)->uop;
+    for (uns ii = 0; ii < uop->num_src_regs; ii++)
+      if (uop->srcs[ii].id == tmp) {
+        STAT_EVENT(map_data->proc_id, LD_CLS_LATER_READ);
+        return;
+      }
+  }
+  if (!src)
+    STAT_EVENT(map_data->proc_id, LD_CLS_NO_SRC);
+  else if (!any_dst)
+    STAT_EVENT(map_data->proc_id, LD_CLS_FLAGS_ONLY);
+  else if (!dst)
+    STAT_EVENT(map_data->proc_id, LD_CLS_NON_GP_DST);
+  else
+    STAT_EVENT(map_data->proc_id, dst >= REG_TMP0 && dst <= REG_TMP4 ? LD_CLS_FUSE_TMP_DST : LD_CLS_FUSE);
+}
+
 static inline void reg_file_move_eliminate(Op *op) {
   if (!REG_RENAMING_MOVE_ELIMINATE)
     return;
@@ -1880,6 +1935,7 @@ void reg_file_rename(Op *op) {
 
   // check if the op can be move eliminated before inlining
   reg_file_move_eliminate(op);
+  reg_file_classify_load(op);
 
   // allocate physical registers
   reg_renaming_scheme_func_table[REG_RENAMING_SCHEME].rename(op);

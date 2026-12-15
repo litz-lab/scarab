@@ -63,6 +63,8 @@ These totals sum events in the simulated windows. The main table reports SimPoin
 
 ### Page-walk-cache outcomes
 
+For a 4 KiB page, the walker follows the **level-4 page map (PML4, the root) → page-directory-pointer table (PDPT, labeled PDP below) → page directory (PD) → page table (PT)**. The leaf page-table entry (PTE) supplies the physical frame. A PDP hit supplies the address of the page directory, leaving two entries to read. A PD hit supplies the address of the page table, leaving only the leaf PTE. [Intel’s four-level paging diagram](https://cdrdv2-public.intel.com/825758/253668-sdm-vol-3a.pdf#page=122)
+
 | Suite | Root hit % | PDP hit % | PD hit % | Full miss % | PTE reads / walk | Reads skipped (%) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | SPECint 2017 | 0.00 | 27.82 | 72.18 | 0.00 | 1.28 | 68.0 |
@@ -75,7 +77,7 @@ These totals sum events in the simulated windows. The main table reports SimPoin
 
 Each timed probe contributes to one outcome according to its deepest match. A root, PDP, or PD hit skips one, two, or three of four dependent PTE reads. **Reads skipped** divides those savings by four per probe. **PTE reads / walk** counts logical reads issued per completed walk. Issue and completion can straddle a measurement boundary. The reference PWCs skipped 58.3% of the four reads on Google and 71.9% on AgentCPU.
 
-Each per-core page-walk cache holds child-table pointers keyed by ASID and virtual prefix. One root, PDP, or PD entry covers a 512 GiB, 1 GiB, or 2 MiB region, respectively. The 16 PD entries can point into 16 regions spanning 32 MiB (8,192 possible 4 KiB pages). A PD hit still needs the page’s own leaf PTE. Regions at different depths can overlap. [Allocation, reach and eviction test](https://github.com/litz-lab/scarab/blob/17ddcf6d6865a0c1b74adb243c5a85a52cab0bd6/PR-description.md#page-table-allocation-and-prefix-coverage)
+Each per-core page-walk cache holds child-table pointers keyed by ASID and virtual prefix. One root, PDP, or PD entry covers a 512 GiB, 1 GiB, or 2 MiB region, respectively. The 16 PD entries can point into 16 regions spanning 32 MiB (8,192 possible 4 KiB pages). A PD hit still needs the page’s own leaf PTE. Regions at different depths can overlap. [Allocation, reach and eviction test](https://github.com/litz-lab/scarab/blob/ef91a3e946a355de46e5396c611eb7dcd6e28dce/PR-description.md#page-table-allocation-and-prefix-coverage)
 
 ### Instruction and data cache misses
 

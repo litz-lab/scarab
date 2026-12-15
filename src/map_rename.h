@@ -58,6 +58,7 @@ enum reg_table_entry_state {
 enum reg_file_reg_type {
   REG_FILE_REG_TYPE_GENERAL_PURPOSE,
   REG_FILE_REG_TYPE_VECTOR,
+  REG_FILE_REG_TYPE_FLAGS,  // only with --reg_table_flags_physical_size
   REG_FILE_REG_TYPE_NUM,
 };
 
@@ -69,7 +70,7 @@ const static uns REG_RENAMING_SCHEME_LATE_ALLOCATION_RESERVE_NUM = 1;
 const static int REG_RENAMING_SCHEME_EARLY_RELEASE_PENDING_CONSUMED_MAX = 7;
 
 // CPUID instruction will need 4 int register destination
-const static uns REG_FILE_MAX_DESTS[] = {4, 2};
+const static uns REG_FILE_MAX_DESTS[] = {4, 2, 1};
 
 /**************************************************************************************/
 /* Types */

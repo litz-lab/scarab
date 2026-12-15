@@ -145,6 +145,8 @@ DEF_PARAM(idq_size, IDQ_SIZE, uns, uns, 140, )
  * PARAMETERS********************************************************/
 DEF_PARAM(rename_width, RENAME_WIDTH, uns, uns, 4, )
 DEF_PARAM(reg_renaming_scheme, REG_RENAMING_SCHEME, uns, uns, 0, )
+/* A TMP register is freed when the last uop of its instruction reading it commits, not when the next writer of that TMP commits. */
+DEF_PARAM(reg_renaming_tmp_release, REG_RENAMING_TMP_RELEASE, Flag, Flag, FALSE, )
 DEF_PARAM(reg_table_integer_physical_size, REG_TABLE_INTEGER_PHYSICAL_SIZE, uns, uns, 256, )
 DEF_PARAM(reg_table_vector_physical_size, REG_TABLE_VECTOR_PHYSICAL_SIZE, uns, uns, 256, )
 /* Flags (ZPS/OF/CF/DF) get their own physical register file of this size; 0 = they use integer registers. */

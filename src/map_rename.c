@@ -423,6 +423,27 @@ static inline void reg_file_read_src(Op *op, int self_reg_table_type, int parent
   }
 }
 
+static inline Flag reg_file_tmp_release(int arch_reg_id) {
+  return REG_RENAMING_TMP_RELEASE && arch_reg_id >= REG_TMP0 && arch_reg_id <= REG_TMP4;
+}
+
+// the later uops of op's instruction that read tmp
+static inline uns reg_file_tmp_readers(const Op* op, int tmp) {
+  uns readers = 0;
+  for (uns kk = op->uop->uop_seq_num + 1; kk < op_inst_num_uops(op); kk++) {
+    const Static_Op_Info* uop = op_inst_uop(op, kk)->uop;
+    for (uns ii = 0; ii < uop->num_src_regs; ii++)
+      readers += uop->srcs[ii].id == tmp;
+  }
+  return readers;
+}
+
+static inline void reg_file_drop_ref(struct reg_table* reg_table, struct reg_table_entry* entry) {
+  ASSERT(map_data->proc_id, entry->num_refs > 0 && entry->onpath_consumed_count == entry->onpath_consumers_num);
+  if (--entry->num_refs == 0)
+    reg_table->ops->free(reg_table, entry);
+}
+
 // allocate registers from free list, update SRT, and record reg id into the op
 static inline void reg_file_write_dst(Op *op, int self_reg_table_type, int parent_reg_table_type) {
   ASSERT(op->proc_id, op != &invalid_op);
@@ -437,13 +458,18 @@ static inline void reg_file_write_dst(Op *op, int self_reg_table_type, int paren
 
     // track the previous register id with the same parent table register before allocation
     ASSERT(op->proc_id, op->prev_dst_reg_id[ii][self_reg_table_type] == REG_TABLE_REG_ID_INVALID);
-    op->prev_dst_reg_id[ii][self_reg_table_type] = reg_table->parent_reg_table->entries[parent_reg_id].child_reg_id;
+    Flag tmp_release = reg_file_tmp_release(op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
+    if (!tmp_release)  // the previous TMP was freed by its own instruction
+      op->prev_dst_reg_id[ii][self_reg_table_type] = reg_table->parent_reg_table->entries[parent_reg_id].child_reg_id;
 
     // allocate the dst register and write meta info
     int self_reg_id = reg_table->ops->alloc(reg_table, op, parent_reg_id);
 
     // increase the reference number for register sharing
     reg_table->entries[self_reg_id].num_refs++;
+    if (tmp_release)
+      reg_table->entries[self_reg_id].tmp_readers =
+          reg_file_tmp_readers(op, op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
 
     // update the parent table to ensure the latest assignment
     reg_table->parent_reg_table->entries[parent_reg_id].child_reg_id = self_reg_id;
@@ -540,6 +566,11 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       struct reg_table_entry *entry = &reg_table->entries[reg_id];
 
       ASSERT(op->proc_id, entry != NULL && entry->onpath_consumers_num > 0);
+      if (reg_file_tmp_release(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])) {
+        ASSERT(op->proc_id, entry->tmp_readers > 0 && entry->reg_state == REG_TABLE_ENTRY_STATE_COMMIT);
+        if (--entry->tmp_readers == 0)
+          reg_file_drop_ref(reg_table, entry);
+      }
     }
   }
 
@@ -565,6 +596,12 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       entry->reg_state = REG_TABLE_ENTRY_STATE_COMMIT;
 
       int prev_reg_id = op->prev_dst_reg_id[ii][table_type];
+      if (reg_file_tmp_release(op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])) {
+        ASSERT(op->proc_id, prev_reg_id == REG_TABLE_REG_ID_INVALID);
+        if (entry->tmp_readers == 0)
+          reg_file_drop_ref(reg_table, entry);
+        continue;
+      }
       ASSERT(op->proc_id, prev_reg_id != REG_TABLE_REG_ID_INVALID);
 
       struct reg_table_entry *prev_entry = &reg_table->entries[prev_reg_id];
@@ -690,6 +727,7 @@ void reg_table_entry_clear(struct reg_table_entry *entry) {
   entry->nonspec_release_cycle = MAX_CTR;
 
   entry->num_refs = 0;
+  entry->tmp_readers = 0;
 
   entry->onpath_consumers_num = 0;
   entry->onpath_consumed_count = 0;
@@ -848,7 +886,7 @@ void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_ta
   */
   for (uns ii = 0; ii < reg_table->parent_reg_table->size; ii++) {
     // do not map the unallocated parent table entry
-    if (reg_table->parent_reg_table->entries[ii].reg_state == REG_TABLE_ENTRY_STATE_FREE) {
+    if (reg_table->parent_reg_table->entries[ii].reg_state == REG_TABLE_ENTRY_STATE_FREE || reg_file_tmp_release(ii)) {
       continue;
     }
 
@@ -1029,6 +1067,8 @@ void reg_renaming_scheme_realistic_commit(Op *op);
 
 // allocate entries and assign the parent-child relationship of the arch table and the physical table
 void reg_renaming_scheme_realistic_init(void) {
+  ASSERTM(map_data->proc_id, !REG_RENAMING_TMP_RELEASE || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
+          "--reg_renaming_tmp_release needs the realistic renaming scheme\n");
   int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE,
                                                        REG_TABLE_FLAGS_PHYSICAL_SIZE};
 

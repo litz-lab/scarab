@@ -86,6 +86,8 @@ void reg_table_arch_init(struct reg_table *reg_table, struct reg_table *parent_r
 
 // only process general purpose and vector registers for the renaming allocation
 int reg_file_get_reg_type(int reg_id) {
+  if (REG_TABLE_FLAGS_PHYSICAL_SIZE && reg_id >= REG_ZPS && reg_id < REG_ZMM0)
+    return REG_FILE_REG_TYPE_FLAGS;
   if ((reg_id >= REG_RAX && reg_id < REG_CS) || (reg_id >= REG_TMP0 && reg_id <= REG_TMP4) ||
       (reg_id >= REG_ZPS && reg_id < REG_ZMM0))
     return REG_FILE_REG_TYPE_GENERAL_PURPOSE;
@@ -94,6 +96,11 @@ int reg_file_get_reg_type(int reg_id) {
     return REG_FILE_REG_TYPE_VECTOR;
 
   return REG_FILE_REG_TYPE_OTHER;
+}
+
+// the flags file exists only when sized
+static inline uns reg_file_type_num(void) {
+  return REG_TABLE_FLAGS_PHYSICAL_SIZE ? REG_FILE_REG_TYPE_NUM : REG_FILE_REG_TYPE_FLAGS;
 }
 
 /**************************************************************************************/
@@ -144,7 +151,7 @@ static inline void reg_file_debug_print_op(Op *op, int state) {
 }
 
 static inline void reg_file_debug_print_table(uns reg_table_type) {
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ii++) {
+  for (uns ii = 0; ii < reg_file_type_num(); ii++) {
     printf("\n");
     printf("Table Type: %d; Reg Type: %d\n", reg_table_type, ii);
     for (uns jj = 0; jj < map_data->reg_file[ii]->reg_table[reg_table_type]->size; jj++) {
@@ -155,7 +162,7 @@ static inline void reg_file_debug_print_table(uns reg_table_type) {
 }
 
 static inline Flag reg_file_check_reg_num(uns reg_table_type, uns op_count) {
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     /* Per file, so each one normalizes against the calls that reached it. */
     STAT_EVENT(map_data->proc_id, REG_FILE_CHECKED_GENERAL_PURPOSE + ii);
     if (map_data->reg_file[ii]->reg_table[reg_table_type]->free_list->reg_free_num <
@@ -193,7 +200,7 @@ static inline void reg_file_extract_arch_reg_id(Op *op) {
     reg_dest_num[reg_type]++;
   }
 
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     ASSERT(op->proc_id, reg_dest_num[ii] <= REG_FILE_MAX_DESTS[ii]);
   }
 }
@@ -549,7 +556,7 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
 /* checkpoint management */
 
 static inline void reg_file_init_checkpoint() {
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     map_data->reg_file[ii]->reg_checkpoint = (struct reg_checkpoint *)malloc(sizeof(struct reg_checkpoint));
     map_data->reg_file[ii]->reg_checkpoint->entries = (struct reg_table_entry *)malloc(
         sizeof(struct reg_table_entry) * map_data->reg_file[ii]->reg_table[REG_TABLE_TYPE_ARCHITECTURAL]->size);
@@ -563,7 +570,7 @@ static inline void reg_file_init_checkpoint() {
   Therefore, only maintain one checkpoint of that mispredicted branch for recovering SRT
 */
 static inline void reg_file_snapshot_srt() {
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     struct reg_table *srt = map_data->reg_file[ii]->reg_table[REG_TABLE_TYPE_ARCHITECTURAL];
     struct reg_checkpoint *checkpoint = map_data->reg_file[ii]->reg_checkpoint;
     memcpy(checkpoint->entries, srt->entries, sizeof(struct reg_table_entry) * srt->size);
@@ -580,7 +587,7 @@ static inline void reg_file_snapshot_srt() {
   the mispredicted branch
 */
 static inline void reg_file_rollback_srt() {
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     struct reg_table *srt = map_data->reg_file[ii]->reg_table[REG_TABLE_TYPE_ARCHITECTURAL];
     struct reg_checkpoint *checkpoint = map_data->reg_file[ii]->reg_checkpoint;
     memcpy(srt->entries, checkpoint->entries, sizeof(struct reg_table_entry) * srt->size);
@@ -991,9 +998,10 @@ void reg_renaming_scheme_realistic_commit(Op *op);
 
 // allocate entries and assign the parent-child relationship of the arch table and the physical table
 void reg_renaming_scheme_realistic_init(void) {
-  int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE};
+  int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE,
+                                                       REG_TABLE_FLAGS_PHYSICAL_SIZE};
 
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     ASSERT(map_data->proc_id, map_data->reg_file[ii] == NULL);
     map_data->reg_file[ii] = (struct reg_file *)malloc(sizeof(struct reg_file));
     map_data->reg_file[ii]->reg_type = ii;
@@ -1099,10 +1107,11 @@ void reg_renaming_scheme_late_allocation_commit(Op *op);
 void reg_renaming_scheme_late_allocation_init(void) {
   ASSERT(map_data->proc_id, REG_TABLE_INTEGER_VIRTUAL_SIZE >= REG_TABLE_INTEGER_PHYSICAL_SIZE);
   ASSERT(map_data->proc_id, REG_TABLE_VECTOR_VIRTUAL_SIZE >= REG_TABLE_VECTOR_PHYSICAL_SIZE);
+  ASSERTM(map_data->proc_id, !REG_TABLE_FLAGS_PHYSICAL_SIZE, "late allocation has no flags register file\n");
   int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE};
   int reg_file_virtual_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_VIRTUAL_SIZE, REG_TABLE_VECTOR_VIRTUAL_SIZE};
 
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     ASSERT(map_data->proc_id, map_data->reg_file[ii] == NULL);
     map_data->reg_file[ii] = (struct reg_file *)malloc(sizeof(struct reg_file));
     map_data->reg_file[ii]->reg_type = ii;
@@ -1544,7 +1553,7 @@ static void reg_early_release_atomic_identify(Op *op) {
     return;
 
   // deactivate the atomic entries if there are branches or exception-causing instructions
-  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii) {
+  for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     struct reg_table *reg_table_arch = map_data->reg_file[ii]->reg_table[REG_TABLE_TYPE_ARCHITECTURAL];
     for (uns jj = 0; jj < reg_table_arch->size; ++jj) {
       int ptag = reg_table_arch->entries[jj].child_reg_id;

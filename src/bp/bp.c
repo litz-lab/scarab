@@ -1120,6 +1120,8 @@ void bp_resolve_op(Bp_Data* bp_data, Op* op) {
   }
   if (CONFIDENCE_ENABLE)
     decoupled_fe_conf_resovle_cf(op);
+  if (FE_2TAKEN && op->uop->cf_type == CF_CBR)
+    decoupled_fe_train_taken_pair(op);
 }
 
 /******************************************************************************/

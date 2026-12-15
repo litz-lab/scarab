@@ -27,7 +27,10 @@ import sys
 import time
 import shlex
 
-from scarab_globals import *
+from scarab_globals import command, progress, scarab_paths, scarab_utils
+
+# the simulated app inherits it, and the environment's size shifts the app's stack: dropping it changes exec results
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
 #Known Issues:
 # 1) --frontend trace, does this work?

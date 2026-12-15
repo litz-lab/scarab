@@ -231,6 +231,10 @@ static inline void reg_file_collect_released_entry_stat(struct reg_table_entry *
   if (entry->off_path)
     return;
 
+  // the INT/VEC stat pairs have no flags slot
+  if (entry->reg_type == REG_FILE_REG_TYPE_FLAGS)
+    return;
+
   // set the cycle counts for unconsumed registers
   entry->produced_cycle = entry->produced_cycle == MAX_CTR ? cycle_count : entry->produced_cycle;
   entry->onpath_consumed_cycle = entry->onpath_consumed_cycle == MAX_CTR ? cycle_count : entry->onpath_consumed_cycle;
@@ -756,15 +760,19 @@ void reg_table_entry_write(struct reg_table_entry *entry, Op *op, int parent_reg
 
 /* update the metadata when it is consumed during execution */
 void reg_table_entry_consume(struct reg_table_entry *entry, Op *op) {
+  Flag stat = entry->reg_type != REG_FILE_REG_TYPE_FLAGS;  // the INT/VEC stat pairs have no flags slot
   if (entry->atomic_pending_consumed != REG_RENAMING_SCHEME_EARLY_RELEASE_PENDING_CONSUMED_MAX) {
     entry->atomic_pending_consumed--;
   }
 
-  STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_TOTAL_CONSUMED + entry->reg_type);
+  if (stat)
+    STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_TOTAL_CONSUMED + entry->reg_type);
   if (entry->spec_consumed_cycle != MAX_CTR) {
-    STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_MULTI_CONSUMED + entry->reg_type);
+    if (stat)
+      STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_MULTI_CONSUMED + entry->reg_type);
     if (entry->spec_consumed_cycle == cycle_count) {
-      STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_SAME_CYCLE_CONSUMED + entry->reg_type);
+      if (stat)
+        STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_SAME_CYCLE_CONSUMED + entry->reg_type);
     }
   }
   entry->spec_consumed_cycle = cycle_count;
@@ -774,12 +782,15 @@ void reg_table_entry_consume(struct reg_table_entry *entry, Op *op) {
 
   entry->onpath_consumed_count++;
 
-  STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_TOTAL_CONSUMED_ONPATH + entry->reg_type);
+  if (stat)
+    STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_TOTAL_CONSUMED_ONPATH + entry->reg_type);
   if (entry->onpath_consumed_cycle != MAX_CTR) {
     entry->onpath_consumed_dist += (cycle_count - entry->onpath_consumed_cycle);
-    STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_MULTI_CONSUMED_ONPATH + entry->reg_type);
+    if (stat)
+      STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_MULTI_CONSUMED_ONPATH + entry->reg_type);
     if (entry->onpath_consumed_cycle == cycle_count) {
-      STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_SAME_CYCLE_CONSUMED_ONPATH + entry->reg_type);
+      if (stat)
+        STAT_EVENT(map_data->proc_id, MAP_STAGE_INT_REG_ISSUE_READ_SAME_CYCLE_CONSUMED_ONPATH + entry->reg_type);
     }
   }
   entry->onpath_consumed_cycle = cycle_count;

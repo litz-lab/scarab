@@ -69,17 +69,19 @@ void* __real_malloc(size_t); void* __real_calloc(size_t, size_t); void* __real_r
 static long long ha_live, ha_allocs, ha_frees;
 static unsigned long long ha_ff_traces, ha_ff_ins, ha_traces, ha_ins;
 // live allocations: open-addressing pointer -> size table (unknown pointers on free are ignored)
-#define HA_N (1u << 22)
+#define HA_N (1u << 24)
 static struct { void* p; size_t n; } ha_tab[HA_N];
 static unsigned ha_used;
-static unsigned ha_h(void* p) { return (unsigned)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull >> 42); }
+static long long ha_sz[16385];
+static long long& ha_bin(size_t n) { return ha_sz[n < 16384 ? n : 16384]; }
+static unsigned ha_h(void* p) { return (unsigned)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull >> 40); }
 static void* ha_add(void* p, size_t n) {
   if (!p || ha_used > HA_N / 4 * 3) return p;
   unsigned i = ha_h(p);
   while (ha_tab[i].p && ha_tab[i].p != p) i = (i + 1) & (HA_N - 1);
-  if (ha_tab[i].p) ha_live -= ha_tab[i].n; else ha_used++;
+  if (ha_tab[i].p) { ha_live -= ha_tab[i].n; ha_bin(ha_tab[i].n) -= ha_tab[i].n; } else ha_used++;
   ha_tab[i].p = p; ha_tab[i].n = n;
-  ha_live += n; ha_allocs++;
+  ha_live += n; ha_bin(n) += n; ha_allocs++;
   return p;
 }
 static void ha_sub(void* p) {
@@ -87,7 +89,7 @@ static void ha_sub(void* p) {
   unsigned i = ha_h(p);
   while (ha_tab[i].p && ha_tab[i].p != p) i = (i + 1) & (HA_N - 1);
   if (!ha_tab[i].p) return;
-  ha_live -= ha_tab[i].n; ha_frees++; ha_used--;
+  ha_live -= ha_tab[i].n; ha_bin(ha_tab[i].n) -= ha_tab[i].n; ha_frees++; ha_used--;
   for (unsigned j = i;;) {  // backward-shift deletion
     j = (j + 1) & (HA_N - 1);
     if (!ha_tab[j].p) break;
@@ -111,6 +113,15 @@ extern inst_info_map inst_info_storage;
 extern "C" void heap_attr_report(char* b, size_t n) {
   snprintf(b, n, " tool_live_MB %lld live_n %u allocs %lld frees %lld ff_traces %llu ff_ins %llu traces %llu ins %llu unique_ins %zu",
            ha_live >> 20, ha_used, ha_allocs, ha_frees, ha_ff_traces, ha_ff_ins, ha_traces, ha_ins, inst_info_storage.size());
+  bool used[16385] = {};
+  for (int t = 0; t < 14; t++) {  // sizes holding the most live memory: size:MB
+    int m = -1;
+    for (int z = 0; z <= 16384; z++)
+      if (!used[z] && (m < 0 || ha_sz[z] > ha_sz[m])) m = z;
+    used[m] = true;
+    size_t l = strlen(b);
+    snprintf(b + l, n - l, " %d:%lld", m, ha_sz[m] >> 20);
+  }
 }
 
 #undef THREADID  // pin_api_to_xed.h maps it to uint32_t; PIN callbacks need PIN's own type (int in Pin 4)

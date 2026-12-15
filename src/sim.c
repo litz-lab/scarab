@@ -320,7 +320,7 @@ static void mem_probe(Flag final) {
       if (d)
         closedir(d);
       if (heap_attr_report) {
-        char b[400];
+        char b[900];
         heap_attr_report(b, sizeof b);
         fputs(b, lg);
       }

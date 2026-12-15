@@ -92,7 +92,8 @@
 --decode_cycles                 5
 
 ### Instruction Decode Queue
---dispatch_width                6
+# Golden Cove allocates 6 fused-domain uops per cycle; Scarab renames unfused uops (~1.1-1.3 per fused one), so 8
+--dispatch_width                8
 --idq_size                      144
 
 ### Map Stage

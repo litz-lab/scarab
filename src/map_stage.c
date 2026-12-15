@@ -98,8 +98,8 @@ void init_map_stage(uns8 proc_id, const char* name) {
      * stage name pointer passed into init_map_stage().
      */
     cur->name = (char*)name;
-    cur->max_op_count = STAGE_MAX_OP_COUNT;
-    cur->ops = (Op**)malloc(sizeof(Op*) * STAGE_MAX_OP_COUNT);
+    cur->max_op_count = MAX2(STAGE_MAX_OP_COUNT, DISPATCH_WIDTH);  // the uop queue hands over DISPATCH_WIDTH uops
+    cur->ops = (Op**)malloc(sizeof(Op*) * cur->max_op_count);
   }
   map->last_sd = &map->sds[0];
   map->off_path = 0;
@@ -116,7 +116,7 @@ void reset_map_stage() {
   for (ii = 0; ii < STAGE_MAX_DEPTH; ii++) {
     Stage_Data* cur = &map->sds[ii];
     cur->op_count = 0;
-    for (jj = 0; jj < STAGE_MAX_OP_COUNT; jj++)
+    for (jj = 0; jj < cur->max_op_count; jj++)
       cur->ops[jj] = NULL;
   }
 
@@ -135,7 +135,7 @@ void recover_map_stage() {
     Stage_Data* cur = &map->sds[ii];
     cur->op_count = 0;
 
-    for (jj = 0, kk = 0; jj < STAGE_MAX_OP_COUNT; jj++) {
+    for (jj = 0, kk = 0; jj < cur->max_op_count; jj++) {
       if (cur->ops[jj]) {
         if (IS_FLUSHING_OP(cur->ops[jj])) {
           op_select_bp_pred_info(cur->ops[jj], BP_PRED_MAIN);
@@ -183,7 +183,7 @@ void debug_map_stage() {
     DPRINTF("# %-10s  op_nums:", cur->name);
     print_stage_op_nums(GLOBAL_DEBUG_STREAM, cur->ops, cur->op_count);
     DPRINTF("\n");
-    print_op_array(GLOBAL_DEBUG_STREAM, cur->ops, STAGE_MAX_OP_COUNT, STAGE_MAX_OP_COUNT);
+    print_op_array(GLOBAL_DEBUG_STREAM, cur->ops, cur->max_op_count, cur->max_op_count);
   }
 }
 
@@ -192,7 +192,7 @@ void debug_map_stage() {
 
 void update_map_stage(Stage_Data* src_sd) {
   /* stall if the renaming table is full */
-  if (!reg_file_available(STAGE_MAX_OP_COUNT)) {
+  if (!reg_file_available(map->last_sd->max_op_count)) {  // a group holds up to DISPATCH_WIDTH uops
     map->reg_file_stall = TRUE;
     DEBUG(map->proc_id,
           "Map Stage stalled (reg_file_full) last_sd_op_num:%s last_sd_op_count:%d src_op_num:%s src_op_count:%d\n",
@@ -305,5 +305,5 @@ static inline void map_stage_fetch_op(Stage_Data* src_sd) {
     STAT_EVENT(map->proc_id, MAP_STAGE_RECEIVED_OPS_0 + first_sd->op_count);
 
   // Any stage can receive a mix of on/off-path ops in a single cycle.
-  ASSERT(map->proc_id, first_sd->op_count <= MAP_STAGE_RECEIVED_OPS_MAX);
+  ASSERT(map->proc_id, first_sd->op_count <= first_sd->max_op_count);
 }

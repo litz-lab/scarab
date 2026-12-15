@@ -94,7 +94,7 @@
 
 #define DEBUG(proc_id, args...) _DEBUG(proc_id, DEBUG_PREF, ##args)
 
-#define IMP_NSHIFT 4
+#define IMP_NSHIFT 5
 #define IMP_IPD_MISSES 8  // misses recorded per index value
 #define IMP_PENDING 64
 #define IMP_DIST_INIT 4  // adaptive distance (--pref_imp_dist 0): start, limit, graded accesses per step
@@ -104,7 +104,13 @@
 #define IMP_CONF_WINDOW 8  // recent index values awaiting their A[B[i]] (OoO: may arrive late)
 #define IMP_CONF_THRESH 4  // confirmations needed before prefetching
 
-static const uns imp_shift[IMP_NSHIFT] = {2, 3, 4, 0};
+static const int imp_shift[IMP_NSHIFT] = {2, 3, 4, 0, -3};  // -3: bit vector (1 bit per index)
+
+/* Offset of the element an index value selects. shift -3: a bit vector of 64-bit words, the
+ * load reads the word that holds bit idx. */
+static inline uns64 imp_off(uns64 idx, int shift) {
+  return shift < 0 ? (idx >> 6) << 3 : idx << shift;
+}
 
 typedef struct Imp_Entry_struct {
   Addr pc;
@@ -112,7 +118,7 @@ typedef struct Imp_Entry_struct {
   Addr last_va;      // stream
   uns stream_hits;
   Flag found;  // pattern
-  uns shift;
+  int shift;
   Addr base;
   uns nidx;  // IPD: index values B[i], B[i+1] and the misses after each
   uns64 idx[2];
@@ -209,7 +215,7 @@ static Flag imp_issue(uns8 proc_id, const Imp_Pending* p) {
   if (!e->found || e->hit_cnt < IMP_CONF_THRESH)
     return TRUE;  // the pattern is gone (entry replaced): drop it
 
-  const Addr target = e->base + (imp_read_mem(p->va, p->size) << e->shift);
+  const Addr target = e->base + imp_off(imp_read_mem(p->va, p->size), e->shift);
   if (!imp_addr_ok(proc_id, target))
     return TRUE;  // bad target: drop it
 
@@ -271,13 +277,13 @@ Flag pref_imp_is(uns8 prefetcher_id) {
   return imp_pt && prefetcher_id == imp_hwp_info->id;
 }
 
-/* Base candidate from a miss address and an index value: base = addr - (idx << shift) */
-static inline Addr imp_base_of(Addr miss_addr, uns64 idx, uns shift) {
-  return miss_addr - (idx << shift);
+/* Base candidate from a miss address and an index value: base = addr - offset(idx) */
+static inline Addr imp_base_of(Addr miss_addr, uns64 idx, int shift) {
+  return miss_addr - imp_off(idx, shift);
 }
 
 /* A level-1 pattern that another way of the same load PC already has */
-static Flag imp_dup(Imp_Entry* e, uns shift, Addr base) {
+static Flag imp_dup(Imp_Entry* e, int shift, Addr base) {
   if (imp_level(e))
     return FALSE;  // deeper levels have different inputs: the same pattern is not a duplicate
 
@@ -293,11 +299,11 @@ static Flag imp_dup(Imp_Entry* e, uns shift, Addr base) {
 /* IPD: a pattern is found when a miss after idx[0] and a miss after idx[1]
  * are explained by the same (shift, base) that no other way has. */
 static Flag imp_ipd_match(Imp_Entry* e) {
-  if (e->idx[0] == e->idx[1])
-    return FALSE;  // identical indices match under every shift -> meaningless
-
   for (uns s = 0; s < IMP_NSHIFT; s++) {
-    const uns shift = imp_shift[s];
+    const int shift = imp_shift[s];
+
+    if (imp_off(e->idx[0], shift) == imp_off(e->idx[1], shift))
+      continue;  // the same element: any miss pair would match -> meaningless
 
     for (uns a = 0; a < e->nmiss[0]; a++) {
       const Addr base = imp_base_of(e->miss[0][a], e->idx[0], shift);
@@ -327,7 +333,7 @@ static void imp_input(uns8 proc_id, Imp_Entry* e, uns64 ld_val) {
     e->found = imp_ipd_match(e);
 
     STAT_EVENT(proc_id, e->found ? PREF_IMP_PATTERN_FOUND : PREF_IMP_PATTERN_FAILED);
-    DEBUG(proc_id, "pc:0x%llx pattern %s shift:%u base:0x%llx\n", e->pc, e->found ? "found" : "failed", e->shift,
+    DEBUG(proc_id, "pc:0x%llx pattern %s shift:%d base:0x%llx\n", e->pc, e->found ? "found" : "failed", e->shift,
           e->base);
 
     /* clear the IPD record.
@@ -382,7 +388,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
       if (!c->pred_pending[k])
         continue;  // empty or already graded
 
-      if (va != c->base + (c->pred_idx[k] << c->shift))
+      if (va != c->base + imp_off(c->pred_idx[k], c->shift))
         continue;  // not this one
 
       c->pred_pending[k] = FALSE;  // correct

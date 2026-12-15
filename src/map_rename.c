@@ -358,6 +358,41 @@ static inline void reg_file_move_eliminate(Op *op) {
   STAT_EVENT(map_data->proc_id, MAP_STAGE_RENAME_MOVE_ELIM_ONPATH + op->off_path);
 }
 
+// Load+op micro-fusion: a load whose TMP result is read only by the next uop of its macro shares that
+// uop's ROB entry, and that uop writes its first integer result into the load's physical register.
+static inline void reg_file_micro_fuse(Op* op) {
+  if (!MICRO_FUSION || op->uop->mem_type != MEM_LD || op->uop->num_dest_regs != 1)
+    return;
+  uns tmp = op->uop->dests[0].id;
+  uns next = op->uop->uop_seq_num + 1;
+  if (tmp < REG_TMP0 || tmp > REG_TMP4 || next >= op_inst_num_uops(op))
+    return;
+  Op* alu = op_inst_uop(op, next);
+  if (alu->uop->mem_type != NOT_MEM || alu->uop->cf_type != NOT_CF)
+    return;
+  uns src = 0, dst = 0;
+  for (uns ii = 0; ii < alu->uop->num_src_regs; ii++)
+    if (alu->uop->srcs[ii].id == tmp)
+      src = ii + 1;
+  for (uns ii = 0; ii < alu->uop->num_dest_regs && !dst; ii++) {
+    uns id = alu->uop->dests[ii].id;
+    if (id != REG_ZPS && reg_file_get_reg_type(id) == REG_FILE_REG_TYPE_GENERAL_PURPOSE)
+      dst = ii + 1;
+  }
+  for (uns kk = next + 1; kk < op_inst_num_uops(op); kk++) {  // the TMP must have no other reader
+    const Static_Op_Info* uop = op_inst_uop(op, kk)->uop;
+    for (uns ii = 0; ii < uop->num_src_regs; ii++)
+      if (uop->srcs[ii].id == tmp)
+        return;
+  }
+  if (!src || !dst)
+    return;
+  op->micro_fused = TRUE;
+  alu->ld_fused_src = src;
+  alu->ld_fused_dst = dst;
+  STAT_EVENT(map_data->proc_id, MAP_STAGE_MICRO_FUSED_ONPATH + op->off_path);
+}
+
 /**************************************************************************************/
 /* reg file operation functions for all register schemes */
 
@@ -410,8 +445,9 @@ static inline void reg_file_write_dst(Op *op, int self_reg_table_type, int paren
     ASSERT(op->proc_id, op->prev_dst_reg_id[ii][self_reg_table_type] == REG_TABLE_REG_ID_INVALID);
     op->prev_dst_reg_id[ii][self_reg_table_type] = reg_table->parent_reg_table->entries[parent_reg_id].child_reg_id;
 
-    // allocate the dst register and write meta info
-    int self_reg_id = reg_table->ops->alloc(reg_table, op, parent_reg_id);
+    // allocate the dst register and write meta info; a load+op result reuses the load's register
+    int self_reg_id = op->ld_fused_dst == ii + 1 ? op->src_reg_id[op->ld_fused_src - 1][self_reg_table_type]
+                                                 : reg_table->ops->alloc(reg_table, op, parent_reg_id);
 
     // increase the reference number for register sharing
     reg_table->entries[self_reg_id].num_refs++;
@@ -528,7 +564,8 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       struct reg_table *reg_table = map_data->reg_file[reg_type]->reg_table[table_type];
       struct reg_table_entry *entry = &reg_table->entries[reg_id];
       ASSERT(op->proc_id, entry != NULL);
-      ASSERT(op->proc_id, entry->reg_state == REG_TABLE_ENTRY_STATE_PRODUCED || REG_RENAMING_MOVE_ELIMINATE);
+      ASSERT(op->proc_id, entry->reg_state == REG_TABLE_ENTRY_STATE_PRODUCED || REG_RENAMING_MOVE_ELIMINATE ||
+                              op->ld_fused_dst == ii + 1);
 
       // mark register as committed at retirement
       ASSERT(op->proc_id,
@@ -763,6 +800,15 @@ static uint64_t op_dst_val(const Op* op, uns ii) {
 
 void reg_table_entry_produce(struct reg_table_entry *entry, Op *op, uns dst_reg_idx) {
   if (op->move_eliminated) {
+    return;
+  }
+  // Load+op share one register: the op's result replaces the loaded value. A value-predicted load's
+  // consumer may produce first; the load then leaves the final value in place.
+  if (entry->reg_state != REG_TABLE_ENTRY_STATE_ALLOC && (op->micro_fused || op->ld_fused_dst == dst_reg_idx + 1)) {
+    if (op->micro_fused)
+      return;
+    entry->reg_val = op_dst_val(op, dst_reg_idx);
+    entry->produced_uid = op->inst_uid;  // produced_cycle keeps the load's first write
     return;
   }
   ASSERT(map_data->proc_id, entry->reg_state == REG_TABLE_ENTRY_STATE_ALLOC);
@@ -1880,6 +1926,7 @@ void reg_file_rename(Op *op) {
 
   // check if the op can be move eliminated before inlining
   reg_file_move_eliminate(op);
+  reg_file_micro_fuse(op);
 
   // allocate physical registers
   reg_renaming_scheme_func_table[REG_RENAMING_SCHEME].rename(op);

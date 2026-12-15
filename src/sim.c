@@ -677,15 +677,25 @@ static Op* warmup_fetch_op(uns proc_id) {
   return op;
 }
 
-/* Counts the fetched op; returns whether it is the last warmup instruction. */
+/* Counts the fetched op; returns whether it is the last warmup instruction. WARMUP counts what
+   the simulation's limits count: with USE_FETCHED_COUNT, fetched instructions only (a repeated
+   REP iteration is not one), as --full_warmup, --inst_limit and fast-forwarding do. */
 static Flag warmup_count_op(uns proc_id, Op* op) {
+  static Counter warm_fetched_count[MAX_NUM_PROCS];
+  Flag counted = FALSE;
   op_count[proc_id]++;
-  if (op->eom)
+  if (op->eom) {
     inst_count[proc_id]++;
+    counted = !USE_FETCHED_COUNT;
+    if (op->fetched_instruction) {
+      warm_fetched_count[proc_id]++;
+      counted = TRUE;
+    }
+  }
   if (op->exit)
     retired_exit[proc_id] = TRUE;
   ASSERTM(proc_id, !op->exit, "Program ended before start of simulation\n");
-  return proc_id == 0 && op->eom && inst_count[0] == WARMUP;
+  return proc_id == 0 && counted && (USE_FETCHED_COUNT ? warm_fetched_count[0] : inst_count[0]) == WARMUP;
 }
 
 static void warmup_op(uns proc_id, Op* op) {

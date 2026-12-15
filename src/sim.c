@@ -34,6 +34,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "globals/assert.h"
 #include "globals/global_defs.h"
@@ -170,6 +171,154 @@ void handle_SIGINT(int signum) {
   }
 }
 
+
+/* measurement-only memory probe: cgroup stats, per-process status, smaps split by address window */
+#include <dirent.h>
+#include <stdlib.h>
+static char mp_cg[512];
+static long mp_kv(const char* path, const char* key) {
+  char line[512];
+  long v = -1;
+  size_t n = strlen(key);
+  FILE* f = fopen(path, "r");
+  if (!f)
+    return -1;
+  while (fgets(line, sizeof line, f))
+    if (!strncmp(line, key, n) && (line[n] == ' ' || line[n] == ':' || line[n] == '\t')) {
+      v = atol(line + n + 1);
+      break;
+    }
+  fclose(f);
+  return v;
+}
+static long mp_one(const char* path) {
+  char line[64] = "";
+  FILE* f = fopen(path, "r");
+  if (!f)
+    return -1;
+  if (!fgets(line, sizeof line, f))
+    line[0] = 0;
+  fclose(f);
+  return atol(line);
+}
+static void mp_cgroup(FILE* o, const char* cg) {
+  static const char* keys[] = {"anon", "file", "shmem", "file_mapped", "file_dirty", "active_file", "inactive_file",
+                               "kernel", "slab", "pagetables", "sock"};
+  char p[640];
+  snprintf(p, sizeof p, "/sys/fs/cgroup%s/memory.current", cg);
+  fprintf(o, "cg %s current_MB %ld", cg, mp_one(p) >> 20);
+  snprintf(p, sizeof p, "/sys/fs/cgroup%s/memory.peak", cg);
+  fprintf(o, " peak_MB %ld", mp_one(p) >> 20);
+  snprintf(p, sizeof p, "/sys/fs/cgroup%s/memory.stat", cg);
+  for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++)
+    fprintf(o, " %s %ld", keys[i], mp_kv(p, keys[i]) >> 20);
+  fprintf(o, "\n");
+}
+/* smaps of one process: Rss/Anonymous by window (app < 0x7e0000000000 <= pin < 0x7f0000000000 <= high) + big maps */
+static void mp_smaps(FILE* o, const char* pid) {
+  char p[320], line[640], hdr[640] = "";
+  long rss[3] = {0}, anon[3] = {0}, cur_rss = 0;
+  int w = 0;
+  snprintf(p, sizeof p, "/proc/%s/smaps", pid);
+  FILE* f = fopen(p, "r");
+  if (!f)
+    return;
+  while (fgets(line, sizeof line, f)) {
+    char* sp = strchr(line, ' ');
+    char* dash = strchr(line, '-');
+    if (dash && sp && dash < sp && strchr("0123456789abcdef", line[0])) {
+      unsigned long a = strtoul(line, NULL, 16);
+      w = a < 0x7e0000000000ul ? 0 : a < 0x7f0000000000ul ? 1 : 2;
+      snprintf(hdr, sizeof hdr, "%s", line);
+      hdr[strcspn(hdr, "\n")] = 0;
+    } else if (!strncmp(line, "Rss:", 4)) {
+      cur_rss = atol(line + 4);
+      rss[w] += cur_rss;
+    } else if (!strncmp(line, "Anonymous:", 10)) {
+      long a = atol(line + 10);
+      anon[w] += a;
+      if (cur_rss >= 16384)
+        fprintf(o, "  map rss_MB %ld anon_MB %ld %s\n", cur_rss >> 10, a >> 10, hdr);
+    }
+  }
+  fclose(f);
+  fprintf(o, "  win app rss_MB %ld anon_MB %ld | pin rss_MB %ld anon_MB %ld | high rss_MB %ld anon_MB %ld\n",
+          rss[0] >> 10, anon[0] >> 10, rss[1] >> 10, anon[1] >> 10, rss[2] >> 10, anon[2] >> 10);
+}
+static void mp_snapshot(FILE* o) {
+  fprintf(o, "inst %llu cycle %llu\n", (unsigned long long)inst_count[0], (unsigned long long)cycle_count);
+  char parent[512];
+  snprintf(parent, sizeof parent, "%s", mp_cg);
+  char* s = strrchr(parent, '/');
+  if (s)
+    *s = 0;
+  mp_cgroup(o, mp_cg);
+  mp_cgroup(o, parent);
+  DIR* d = opendir("/proc");
+  struct dirent* e;
+  while (d && (e = readdir(d))) {
+    if (e->d_name[0] < '0' || e->d_name[0] > '9')
+      continue;
+    char p[320], comm[64] = "";
+    snprintf(p, sizeof p, "/proc/%s/comm", e->d_name);
+    FILE* f = fopen(p, "r");
+    if (f) {
+      if (!fgets(comm, sizeof comm, f))
+        comm[0] = 0;
+      fclose(f);
+    }
+    comm[strcspn(comm, "\n")] = 0;
+    snprintf(p, sizeof p, "/proc/%s/status", e->d_name);
+    long rss = mp_kv(p, "VmRSS");
+    if (rss <= 0)
+      continue;
+    fprintf(o, "proc %s %s%s VmHWM_MB %ld VmRSS_MB %ld RssAnon_MB %ld RssFile_MB %ld RssShmem_MB %ld VmPTE_KB %ld\n",
+            e->d_name, comm, getpid() == atoi(e->d_name) ? "(self)" : "", mp_kv(p, "VmHWM") >> 10, rss >> 10,
+            mp_kv(p, "RssAnon") >> 10, mp_kv(p, "RssFile") >> 10, mp_kv(p, "RssShmem") >> 10, mp_kv(p, "VmPTE"));
+    if (rss >= 32768)
+      mp_smaps(o, e->d_name);
+  }
+  if (d)
+    closedir(d);
+}
+static void mem_probe(Flag final) {
+  static long peak = 0;
+  static unsigned n = 0;
+  char path[640], line[600];
+  if (!mp_cg[0]) {
+    FILE* f = fopen("/proc/self/cgroup", "r");
+    if (f && fgets(line, sizeof line, f)) {
+      char* c = strstr(line, "::");
+      snprintf(mp_cg, sizeof mp_cg, "%s", c ? c + 2 : "/");
+      mp_cg[strcspn(mp_cg, "\n")] = 0;
+    }
+    if (f)
+      fclose(f);
+  }
+  snprintf(path, sizeof path, "/sys/fs/cgroup%s/memory.current", mp_cg);
+  long cur = mp_one(path);
+  if (!(n++ & 63) || final) {
+    snprintf(path, sizeof path, "%s/memprof.log", OUTPUT_DIR);
+    FILE* lg = fopen(path, "a");
+    if (lg) {
+      snprintf(path, sizeof path, "/sys/fs/cgroup%s/memory.stat", mp_cg);
+      fprintf(lg, "inst %llu cg_current_MB %ld anon_MB %ld file_MB %ld shmem_MB %ld self_VmRSS_MB %ld\n",
+              (unsigned long long)inst_count[0], cur >> 20, mp_kv(path, "anon") >> 20, mp_kv(path, "file") >> 20,
+              mp_kv(path, "shmem") >> 20, mp_kv("/proc/self/status", "VmRSS") >> 10);
+      fclose(lg);
+    }
+  }
+  if (cur > peak + peak / 50 || final) {
+    if (!final)
+      peak = cur;
+    snprintf(path, sizeof path, "%s/%s", OUTPUT_DIR, final ? "memprof_final.txt" : "memprof_peak.txt");
+    FILE* o = fopen(path, "w");
+    if (o) {
+      mp_snapshot(o);
+      fclose(o);
+    }
+  }
+}
 /**************************************************************************************/
 /* check_heartbeat: Determine if the heartbeat needs to happen and do it if
  * needed. */
@@ -177,6 +326,11 @@ void handle_SIGINT(int signum) {
 static inline void check_heartbeat(uns8 proc_id, Flag final) {
   ASSERT(proc_id, proc_id == 0 || final);
 #define ROUND 6
+  {
+    static unsigned mem_probe_ctr = 0;
+    if (final || !(++mem_probe_ctr & 0xffff))
+      mem_probe(final);
+  }
   static int last_heartbeat_idx = -1;
   static time_t heartbeat_last_time = 0;
   static Counter heartbeat_last_cycle_count = 0;

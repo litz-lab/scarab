@@ -477,7 +477,7 @@ static void add_src_reg(Static_Op_Info* uop, Reg_Id reg) {
   uop->num_src_regs++;
 }
 
-static void add_dest_reg(Static_Op_Info* uop, Reg_Id reg) {
+static void add_dest_reg(Static_Op_Info* uop, Reg_Id reg, uns8 size) {
   if (is_reg_already_added(reg, uop->dests, uop->num_dest_regs))
     return;
 
@@ -485,6 +485,7 @@ static void add_dest_reg(Static_Op_Info* uop, Reg_Id reg) {
   uop->dests[uop->num_dest_regs].type = INT_REG;
   uop->dests[uop->num_dest_regs].id = reg;
   uop->dests[uop->num_dest_regs].reg = reg;
+  uop->dests[uop->num_dest_regs].size = size;
   uop->num_dest_regs++;
 }
 
@@ -519,14 +520,14 @@ static void add_rep_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops,
     Static_Op_Info* uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_IADD;
     add_src_reg(uop, REG_RSI);
-    add_dest_reg(uop, REG_RSI);
+    add_dest_reg(uop, REG_RSI, 8);
   }
 
   if (add_rdi_add) {
     Static_Op_Info* uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_IADD;
     add_src_reg(uop, REG_RDI);
-    add_dest_reg(uop, REG_RDI);
+    add_dest_reg(uop, REG_RDI, 8);
   }
 
   if (pi->st.is_repeat) {
@@ -534,7 +535,7 @@ static void add_rep_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops,
     Static_Op_Info* uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_IADD;
     add_src_reg(uop, REG_RCX);
-    add_dest_reg(uop, REG_RCX);
+    add_dest_reg(uop, REG_RCX, 8);
     // Control flow micro-op
     uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_CF;
@@ -601,14 +602,14 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
     if ((has_alu && !has_push && !has_pop) || has_store || has_control) {  // load result used further down
       Reg_Id dest_reg = REG_TMP0 + i;
       ASSERT(proc_id, dest_reg <= REG_OTHER);
-      add_dest_reg(uop, dest_reg);
+      add_dest_reg(uop, dest_reg, pi->st.ld_size);
     } else {
       for (uns j = 0; j < pi->st.num_dst_regs; ++j) {
         Reg_Id dest_reg = pi->st.dst_regs[j];
         ASSERT(proc_id, dest_reg <= REG_OTHER);
         if (has_pop && is_stack_reg(dest_reg))  // the ALU uop updates the stack pointer
           continue;
-        add_dest_reg(uop, dest_reg);
+        add_dest_reg(uop, dest_reg, pi->st.dst_reg_sizes[j]);
       }
     }
   }
@@ -624,7 +625,7 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
 
     if (has_push || has_pop) {  // ALU op only changes the stack pointer in stack insts
       add_src_reg(uop, REG_RSP);
-      add_dest_reg(uop, REG_RSP);
+      add_dest_reg(uop, REG_RSP, 8);
     } else if (!is_rep_st) {
       for (uns i = 0; i < pi->st.num_ld; ++i) {
         add_src_reg(uop, REG_TMP0 + i);
@@ -643,13 +644,13 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
     }
 
     if ((!has_push && !has_pop) && (has_store || has_control) && !is_rep_st) {
-      add_dest_reg(uop, REG_TMP2);
+      add_dest_reg(uop, REG_TMP2, has_store ? pi->st.st_size : 8);
     }
 
     if (!has_push && !has_pop) {
       for (uns j = 0; j < pi->st.num_dst_regs; ++j) {
         Reg_Id reg = pi->st.dst_regs[j];
-        add_dest_reg(uop, reg);
+        add_dest_reg(uop, reg, pi->st.dst_reg_sizes[j]);
       }
     }
   }

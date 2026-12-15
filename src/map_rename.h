@@ -112,6 +112,8 @@ struct reg_table_entry {
   Counter spec_release_cycle;
   Counter nonspec_release_cycle;
 
+  Flag packed;  // --reg_table_integer_pack: a 32-bit half; self_reg_id ^ 1 is the other half
+
   // reference num for shared physical registers
   int num_refs;  // the number of in-flight operands using this entry
   uns8 tmp_readers;  // --reg_renaming_tmp_release: uops of the writing instruction still to commit that read this TMP
@@ -159,6 +161,7 @@ struct reg_table {
 
   // track all free registers
   struct reg_free_list *free_list;
+  int open_half;  // --reg_table_integer_pack: free upper half of a register whose lower half is in use
 
   // reserve the parent table pointer for backtracking
   struct reg_table *parent_reg_table;

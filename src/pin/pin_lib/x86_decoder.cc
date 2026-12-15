@@ -185,7 +185,10 @@ uint32_t add_dependency_info(ctype_pin_inst*           info,
           add_reg(info, SRC_REGS, scarab_reg);
         }
         if(operandWritten) {
+          uint8_t n = info->st.num_dst_regs;
           add_reg(info, DST_REGS, scarab_reg);
+          if (info->st.num_dst_regs > n && xed_gpr_reg_class(xed_reg) == XED_REG_CLASS_GPR32)
+            info->st.dst_regs_32 |= 1 << n;
         }
         if(scarab_reg >= SCARAB_REG_FP0 && scarab_reg <= SCARAB_REG_FP7)
           info->st.is_fp = TRUE;

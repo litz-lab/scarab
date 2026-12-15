@@ -728,6 +728,16 @@ void reg_free_list_init(struct reg_free_list *reg_free_list) {
   reg_free_list->reg_free_list_head = NULL;
 }
 
+// a 32-bit GPR write, or a TMP loaded from at most 4 bytes
+static inline Flag reg_file_dst_32(const Op* op, int arch_reg_id) {
+  if (arch_reg_id >= REG_TMP0 && arch_reg_id <= REG_TMP4)
+    return op->uop->mem_type == MEM_LD && op->inst->ld_size <= 4;
+  for (uns ii = 0; ii < op->inst->num_dst_regs; ii++)
+    if (op->inst->dst_regs[ii] == arch_reg_id)
+      return op->inst->dst_regs_32 >> ii & 1;
+  return FALSE;
+}
+
 /* push the entry to the free list */
 void reg_free_list_free(struct reg_free_list *reg_free_list, struct reg_table_entry *entry) {
   ASSERT(map_data->proc_id, reg_free_list != NULL && entry->next_free == NULL);
@@ -781,6 +791,7 @@ void reg_table_entry_clear(struct reg_table_entry *entry) {
   entry->spec_release_cycle = MAX_CTR;
   entry->nonspec_release_cycle = MAX_CTR;
 
+  entry->packed = FALSE;
   entry->num_refs = 0;
   entry->tmp_readers = 0;
 
@@ -922,8 +933,11 @@ void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_ta
 
   reg_table->size = reg_table_size;
   reg_table->entries = (struct reg_table_entry *)malloc(sizeof(struct reg_table_entry) * reg_table_size);
+  reg_table->open_half = REG_TABLE_REG_ID_INVALID;
+  Flag pack = REG_TABLE_INTEGER_PACK && reg_type == REG_FILE_REG_TYPE_GENERAL_PURPOSE;
 
-  // init and insert all the empty entries into the free list
+  // init and insert all the empty entries into the free list; when packing, entries 2k and 2k+1 are the halves of
+  // register k and only 2k is listed
   for (uns ii = 0; ii < reg_table_size; ii++) {
     struct reg_table_entry *entry = &reg_table->entries[ii];
     entry->ops = &reg_table_entry_ops;
@@ -932,7 +946,8 @@ void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_ta
     entry->reg_table_type = reg_table_type;
     entry->ops->clear(entry);
     entry->next_free = NULL;
-    reg_table->free_list->ops->free(reg_table->free_list, entry);
+    if (!pack || ii % 2 == 0)
+      reg_table->free_list->ops->free(reg_table->free_list, entry);
   }
 
   /*
@@ -983,8 +998,22 @@ int reg_table_alloc(struct reg_table *reg_table, Op *op, int parent_reg_id) {
   }
 
   // get the entry from the free list and write the metadata
-  struct reg_table_entry *entry = reg_table->free_list->ops->alloc(reg_table->free_list);
+  struct reg_table_entry* entry;
+  Flag pack = REG_TABLE_INTEGER_PACK && reg_table->reg_type == REG_FILE_REG_TYPE_GENERAL_PURPOSE &&
+              reg_file_dst_32(op, parent_reg_id);
+  if (pack && reg_table->open_half != REG_TABLE_REG_ID_INVALID) {
+    entry = &reg_table->entries[reg_table->open_half];
+    reg_table->open_half = REG_TABLE_REG_ID_INVALID;
+    STAT_EVENT(op->proc_id, REG_FILE_PACK_FILL);
+  } else {
+    entry = reg_table->free_list->ops->alloc(reg_table->free_list);
+    if (pack) {
+      reg_table->open_half = entry->self_reg_id + 1;
+      STAT_EVENT(op->proc_id, REG_FILE_PACK_OPEN);
+    }
+  }
   entry->ops->write(entry, op, parent_reg_id);
+  entry->packed = pack;
 
   return entry->self_reg_id;
 }
@@ -995,7 +1024,18 @@ void reg_table_free(struct reg_table *reg_table, struct reg_table_entry *entry) 
   reg_file_collect_released_entry_stat(entry);
 
   // clear the entry value
+  Flag packed = entry->packed;
   entry->ops->clear(entry);
+
+  // a packed register returns to the free list once both halves are free
+  if (packed) {
+    struct reg_table_entry* other = &reg_table->entries[entry->self_reg_id ^ 1];
+    if (other->self_reg_id == reg_table->open_half)
+      reg_table->open_half = REG_TABLE_REG_ID_INVALID;
+    else if (other->reg_state != REG_TABLE_ENTRY_STATE_FREE)
+      return;
+    entry = &reg_table->entries[entry->self_reg_id & ~1];
+  }
 
   // append to free list
   reg_table->free_list->ops->free(reg_table->free_list, entry);
@@ -1033,6 +1073,7 @@ void reg_table_arch_init(struct reg_table *reg_table, struct reg_table *parent_r
                          int reg_type, int reg_table_type) {
   reg_table->parent_reg_table = parent_reg_table;
   reg_table->free_list = NULL;
+  reg_table->open_half = REG_TABLE_REG_ID_INVALID;
   reg_table->reg_type = reg_type;
   reg_table->reg_table_type = reg_table_type;
   reg_table->size = reg_table_size;
@@ -1124,8 +1165,12 @@ void reg_renaming_scheme_realistic_commit(Op *op);
 void reg_renaming_scheme_realistic_init(void) {
   ASSERTM(map_data->proc_id, !REG_RENAMING_TMP_RELEASE || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
           "--reg_renaming_tmp_release needs the realistic renaming scheme\n");
-  int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE,
-                                                       REG_TABLE_FLAGS_PHYSICAL_SIZE};
+  ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
+          "--reg_table_integer_pack needs the realistic renaming scheme\n");
+  // when packing, each integer register is two half entries
+  int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {
+      REG_TABLE_INTEGER_PHYSICAL_SIZE * (REG_TABLE_INTEGER_PACK ? 2 : 1), REG_TABLE_VECTOR_PHYSICAL_SIZE,
+      REG_TABLE_FLAGS_PHYSICAL_SIZE};
 
   for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     ASSERT(map_data->proc_id, map_data->reg_file[ii] == NULL);
@@ -1234,6 +1279,7 @@ void reg_renaming_scheme_late_allocation_init(void) {
   ASSERT(map_data->proc_id, REG_TABLE_INTEGER_VIRTUAL_SIZE >= REG_TABLE_INTEGER_PHYSICAL_SIZE);
   ASSERT(map_data->proc_id, REG_TABLE_VECTOR_VIRTUAL_SIZE >= REG_TABLE_VECTOR_PHYSICAL_SIZE);
   ASSERTM(map_data->proc_id, !REG_TABLE_FLAGS_PHYSICAL_SIZE, "late allocation has no flags register file\n");
+  ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK, "late allocation does not pack registers\n");
   int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE};
   int reg_file_virtual_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_VIRTUAL_SIZE, REG_TABLE_VECTOR_VIRTUAL_SIZE};
 

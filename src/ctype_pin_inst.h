@@ -118,6 +118,7 @@ typedef struct ctype_pin_inst_static_struct {
 
   compressed_reg_t src_regs[MAX_SRC_REGS_NUM];
   compressed_reg_t dst_regs[MAX_DST_REGS_NUM];
+  uint8_t dst_regs_32;  // bit i: dst_regs[i] is written as a 32-bit GPR
   compressed_reg_t ld1_addr_regs[MAX_MEM_ADDR_REGS_NUM];
   compressed_reg_t ld2_addr_regs[MAX_MEM_ADDR_REGS_NUM];
   compressed_reg_t st_addr_regs[MAX_MEM_ADDR_REGS_NUM];

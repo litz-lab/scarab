@@ -170,6 +170,38 @@ void handle_SIGINT(int signum) {
   }
 }
 
+// measurement-only: resident memory by kind, in and outside PIN's allocation window, to <OUTPUT_DIR>/pinmem.txt
+static void pin_mem_probe(void) {
+  static Counter next = 0;
+  if (inst_count[0] < next)
+    return;
+  next = inst_count[0] + 3000000;
+  FILE* f = fopen("/proc/self/smaps", "r");
+  char line[4400];
+  long kb[2][3] = {{0}}, v;  // [in PIN's window][0: executable, 1: other anonymous, 2: file]
+  unsigned long lo, hi;
+  char perm[8];
+  int win = 0, x = 0, file = 0;
+  while (f && fgets(line, sizeof line, f)) {
+    if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perm) == 3) {
+      win = lo >= 0x7e0000000000ul && lo < 0x7f0000000000ul;
+      x = perm[2] == 'x';
+      file = strchr(line, '/') != NULL;
+    } else if (sscanf(line, "Rss: %ld kB", &v) == 1) {
+      kb[win][file ? 2 : x ? 0 : 1] += v;
+    }
+  }
+  if (f)
+    fclose(f);
+  snprintf(line, sizeof line, "%s/pinmem.txt", OUTPUT_DIR);
+  if ((f = fopen(line, "a"))) {
+    fprintf(f, "inst %llu window_exec_MB %ld window_data_MB %ld window_file_MB %ld outside_exec_MB %ld outside_data_MB %ld outside_file_MB %ld\n",
+            (unsigned long long)inst_count[0], kb[1][0] >> 10, kb[1][1] >> 10, kb[1][2] >> 10, kb[0][0] >> 10,
+            kb[0][1] >> 10, kb[0][2] >> 10);
+    fclose(f);
+  }
+}
+
 /**************************************************************************************/
 /* check_heartbeat: Determine if the heartbeat needs to happen and do it if
  * needed. */
@@ -178,6 +210,9 @@ static inline void check_heartbeat(uns8 proc_id, Flag final) {
   ASSERT(proc_id, proc_id == 0 || final);
 #define ROUND 6
   static int last_heartbeat_idx = -1;
+  static unsigned probe_ctr = 0;
+  if (!(probe_ctr++ & 0xffff))
+    pin_mem_probe();
   static time_t heartbeat_last_time = 0;
   static Counter heartbeat_last_cycle_count = 0;
   static Counter heartbeat_last_inst_count = 0;

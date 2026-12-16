@@ -217,4 +217,4 @@ DEF_PARAM(pref_imp_dist                 , PREF_IMP_DIST                    , uns
 // levels of indirection: 1 = A[B[i]], 2 = A[B[C[i]]], ...
 DEF_PARAM(pref_imp_levels               , PREF_IMP_LEVELS                  , uns     , uns     , 2    , )
 // patterns per load PC at level 1 (A[B[i]] and D[B[i]] from one index stream), each with its own levels
-DEF_PARAM(pref_imp_ways                 , PREF_IMP_WAYS                    , uns     , uns     , 2    , )
+DEF_PARAM(pref_imp_ways                 , PREF_IMP_WAYS                    , uns     , uns     , 4    , )

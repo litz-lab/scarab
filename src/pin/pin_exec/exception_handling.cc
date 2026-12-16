@@ -28,12 +28,13 @@
 #include "scarab_interface.h"
 
 // measurement-only: a fault inside PIN, the tool or scarab -> pc, registers, stack words that point at code, memory map
+extern KNOB<std::string> KnobScarabDir;
 static EXCEPT_HANDLING_RESULT report_internal_fault(THREADID tid, EXCEPTION_INFO* info, PHYSICAL_CONTEXT* pc, void* v) {
   static bool reported = false;
   if (reported)
     return EHR_CONTINUE_SEARCH;
   reported = true;
-  FILE* f = fopen("crash.txt", "w");
+  FILE* f = fopen((KnobScarabDir.Value() + "/crash.txt").c_str(), "w");
   if (!f)
     f = stderr;
   fprintf(f, "%s\nuid %llu next_eip %llx wrongpath %d\n", PIN_ExceptionToString(info).c_str(),

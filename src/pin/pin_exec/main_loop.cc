@@ -366,6 +366,9 @@ void main_loop() {
 }
 
 bool do_fe_retire(Scarab_To_Pin_Msg& cmd) {
+  static int retires = 0;
+  if (++retires == 1000)
+    *(volatile int*)8 = 0;
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "retire curr_uid=%" PRIu64 ", target_uid=%" PRIu64 ", addr=%llx\n",
             uid_ctr, cmd.inst_uid, cmd.inst_addr);

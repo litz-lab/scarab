@@ -134,6 +134,8 @@ typedef struct Imp_Entry_struct {
   uns pred_next;                       // next slot to write (round robin)
   uns size;                            // bytes of the element A[B[i]] (from the load that reads it)
   uns dist, adapt_n, adapt_miss;       // adaptive distance: current, graded accesses and late ones in this window
+  uns prev_miss;                       // late ones in the window before
+  Flag shrink;                         // direction of the next step: FALSE doubles, TRUE halves
 } Imp_Entry;
 
 /* A prefetch waiting for its input value: the value at va, once that line is in the L1, gives
@@ -190,7 +192,11 @@ static uns64 imp_read_mem(uns64 va, uns size) {
 #endif
 
 /* Adaptive distance (--pref_imp_dist 0): start at IMP_DIST_INIT; whenever 1/4 of the last
- * IMP_DIST_WINDOW predicted A[B[i]] accesses came before their prefetch (late), double it.
+ * IMP_DIST_WINDOW predicted A[B[i]] accesses came before their prefetch (late), take a step
+ * (double or halve) in the current direction; if the late count did not drop since the window
+ * before, turn around first. The first step doubles. A distance past the
+ * end of a short index run (SSSP: a short neighbor list) reads the wrong B[i+dist], so its
+ * accesses look late too and doubling only makes it worse.
  * late: missed the L1 and the line is not in the MLC either. A line that is in the MLC was
  * prefetched and has already left the L1: too early, a longer distance would not help. */
 static void imp_adapt_dist(Imp_Entry* e, Flag late) {
@@ -198,9 +204,16 @@ static void imp_adapt_dist(Imp_Entry* e, Flag late) {
   if (++e->adapt_n < IMP_DIST_WINDOW)
     return;
 
-  if (e->adapt_miss > IMP_DIST_WINDOW / 4 && e->dist < IMP_DIST_MAX)
-    e->dist *= 2;
+  if (e->adapt_miss > IMP_DIST_WINDOW / 4) {
+    if (e->adapt_miss >= e->prev_miss)
+      e->shrink = !e->shrink;  // the last step did not help: go the other way
+    if (e->shrink && e->dist > 1)
+      e->dist /= 2;
+    else if (!e->shrink && e->dist < IMP_DIST_MAX)
+      e->dist *= 2;
+  }
 
+  e->prev_miss = e->adapt_miss;
   e->adapt_n = e->adapt_miss = 0;
 }
 
@@ -440,6 +453,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
       memset(l, 0, sizeof(*l));
     e->pc = load_PC;
     e->dist = PREF_IMP_DIST ? PREF_IMP_DIST : IMP_DIST_INIT;  // 0 = adaptive
+    e->prev_miss = IMP_DIST_WINDOW;                           // the first step doubles
   }
 
   e->last_use = cycle_count;

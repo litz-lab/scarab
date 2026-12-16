@@ -56,7 +56,7 @@ struct Scarab_To_Pin_Msg {
   Addr              inst_addr;
 } __attribute__((packed));
 
-typedef std::deque<compressed_op> ScarabOpBuffer_type;
+typedef std::deque<Flat_Pin_Inst> ScarabOpBuffer_type;
 #ifdef SCARAB_IN_PIN
 // Scarab linked into the PIN tool: both use one ring of ops, so no op is copied or allocated between them.
 // Scarab consumes [head, published), PIN fills its next batch in [published, tail) and stages the op waiting

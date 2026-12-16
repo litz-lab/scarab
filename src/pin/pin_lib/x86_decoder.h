@@ -33,9 +33,17 @@
 #include <ostream>
 #include <unordered_map>
 
+// What the tool keeps per PC for the whole run
+struct Pc_Info {
+  ctype_pin_inst_static st;
+  ADDRINT next_addr;            // the fall-through
+  bool executed;                // st holds absolute x87 registers (create_compressed_op)
+  struct DecodedInst* decoded;  // scarab's decode-cache entry, in PIN only
+};
+
 // Global static instructions map
-typedef std::unordered_map<ADDRINT, ctype_pin_inst*> inst_info_map;
-typedef inst_info_map::iterator                      inst_info_map_p;
+typedef std::unordered_map<ADDRINT, Pc_Info*> inst_info_map;
+typedef inst_info_map::iterator inst_info_map_p;
 
 /**************************** Public Functions ********************************/
 
@@ -43,17 +51,14 @@ void init_reg_compress_map();
 void init_pin_opcode_convert();
 void init_x86_decoder(std::ostream* err_ostream);
 void pack_inst_binary(const uint8_t* bytes, uint8_t size, uint64_t* lsb, uint64_t* msb);
-void set_inst_binary(ctype_pin_inst* info, const uint8_t* bytes);
-void fill_in_basic_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins);
-uint32_t add_dependency_info(ctype_pin_inst*           info,
-                             const xed_decoded_inst_t* ins);
-void     fill_in_simd_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins,
-                           uint32_t max_op_width);
-void     apply_x87_bug_workaround(ctype_pin_inst*           info,
-                                  const xed_decoded_inst_t* ins);
-void     fill_in_cf_info(ctype_pin_inst* info, const xed_decoded_inst_t* ins);
+void set_inst_binary(ctype_pin_inst_static* info, const uint8_t* bytes);
+void fill_in_basic_info(ctype_pin_inst_static* info, const xed_decoded_inst_t* ins);
+uint32_t add_dependency_info(ctype_pin_inst_static* info, const xed_decoded_inst_t* ins);
+void fill_in_simd_info(ctype_pin_inst_static* info, const xed_decoded_inst_t* ins, uint32_t max_op_width);
+void apply_x87_bug_workaround(ctype_pin_inst_static* info, const xed_decoded_inst_t* ins);
+void fill_in_cf_info(ctype_pin_inst_static* info, const xed_decoded_inst_t* ins);
 
-void print_err_if_invalid(ctype_pin_inst* info, const xed_decoded_inst_t* ins);
+void print_err_if_invalid(ctype_pin_inst_static* info, const xed_decoded_inst_t* ins);
 
 uint8_t is_ifetch_barrier(const xed_decoded_inst_t* ins);
 
@@ -65,7 +70,7 @@ enum Reg_Array_Id {
   ST_ADDR_REGS,
   NUM_REG_ARRAYS
 };
-void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg, uint8_t size = 0);
+void add_reg(ctype_pin_inst_static* info, Reg_Array_Id id, uint8_t reg, uint8_t size = 0);
 
 struct iclass_to_scarab {
   int opcode;

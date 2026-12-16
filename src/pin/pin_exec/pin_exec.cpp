@@ -397,7 +397,7 @@ const ADDRINT PX_CF_ARG_RUNNABLE = 1ull << 34;  // a direct target runnable at i
 
 // The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
 // control-flow check, then checkpoint and the scarab protocol.
-ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+ADDRINT ins_before(Pc_Info* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
   const UINT32 cf = (flags >> PX_CF_SHIFT) & 7;
   const CONTEXT* ctxt = (at_capture_site || cf != PX_CF_NONE) ? (const CONTEXT*)*a++ : nullptr;
@@ -428,7 +428,7 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
       ea = wrongpath_mem_ea(ea, (UINT32)op, (op >> 33) & 1);
   }
   if (flags & PX_PREV_DST) {  // the previous instruction's AFTER work (after_folded)
-    const ADDRINT prev = pin_decoder_get_latest_inst()->st.instruction_addr;
+    const ADDRINT prev = pin_decoder_get_latest_inst()->instruction_addr;
     const UINT32 prev_flags = (UINT32)*p++;
     pin_decoder_after(prev, prev_flags, p);
   }
@@ -466,7 +466,7 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
   return ea;
 }
 
-ADDRINT ins_after(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+ADDRINT ins_after(Pc_Info* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_after(iaddr, flags, a);
   return 0;
 }
@@ -494,7 +494,7 @@ bool insert_merged_calls(const INS& ins) {
   if (!merged_ins(ins))
     return false;
 
-  ctype_pin_inst* info = pin_decoder_prepare(ins);
+  Pc_Info* info = pin_decoder_prepare(ins);
   uns nargs = 0;
   IARGLIST args = IARGLIST_Alloc();
   const bool capture_site = is_capture_site(ins);

@@ -81,19 +81,19 @@ const uint64_t offset = 0xFF0000;        // ensure to generate no zero page addr
 /* Private Functions for PT */
 
 void pt_fill_in_dynamic_info(ctype_pin_inst* info, const InstInfo* insi) {
-  info->st.instruction_addr = insi->pc;
+  info->instruction_addr = insi->pc;
   info->instruction_next_addr = insi->target;
   info->actually_taken = insi->taken;
-  info->st.branch_target = insi->target;
+  info->branch_target = insi->target;
   info->inst_uid = pt_ins_id;
 
-  if (info->st.fake_inst)
+  if (info->st->fake_inst)
     return;
 
 #ifdef PRINT_INSTRUCTION_INFO
   std::cout << std::hex << info->instruction_addr << " Next " << info->instruction_next_addr << " size "
             << (uint32_t)info->size << " taken " << (uint32_t)info->actually_taken << " target " << info->branch_target
-            << " asm " << info->st.pin_iclass << std::endl;
+            << " asm " << info->st->pin_iclass << std::endl;
 #endif
 
   // TODO: Check whether we need to add this fix to memtrace fe
@@ -146,11 +146,11 @@ int pt_trace_read(int proc_id, ctype_pin_inst* pt_next_pi) {
 
   const DecodedInst* decoded = insi->decoded;
   init_ctype_pin_inst(pt_next_pi);
-  pt_next_pi->st = decoded->inst;
+  set_inst_static(pt_next_pi, &decoded->inst);
   pt_next_pi->decoded = const_cast<DecodedInst*>(decoded);
   pt_fill_in_dynamic_info(pt_next_pi, insi);
   if (decoded->cf_sets_target)
-    pt_next_pi->st.branch_target = decoded->inst.branch_target;  // static direct target, as fill_in_cf_info set it
+    pt_next_pi->branch_target = decoded->inst.branch_target;  // static direct target, as fill_in_cf_info set it
   assert(pt_next_pi->instruction_next_addr && "instruction_next_addr not set");
   pt_next_pi->actually_taken = insi->taken;
   // TODO: This happens for PT for example when there is some traces missing,
@@ -158,7 +158,7 @@ int pt_trace_read(int proc_id, ctype_pin_inst* pt_next_pi) {
   if (insi->static_target) {
     // XED encoded target may not be right, so set it directly
     // std::cout << "setting branch target to: " << insi->static_target << " for PC: " << insi->pc << std::endl;
-    pt_next_pi->st.branch_target = insi->static_target;
+    pt_next_pi->branch_target = insi->static_target;
   }
   /* std::cout << "branch target for PC: " << pt_next_pi->instruction_addr << " is: " << pt_next_pi->branch_target <<
    * std::endl; */

@@ -67,9 +67,13 @@ void pin_trace_close(unsigned char proc_id) {
 int pin_trace_read(unsigned char proc_id, ctype_pin_inst* pi) {
   int read_size;
 
-  read_size = fread(pi, sizeof(ctype_pin_inst), 1, pin_file[proc_id]);
+  static Flat_Pin_Inst records[MAX_NUM_PROCS];  // pi's static part lives in its record until the next read
+  Flat_Pin_Inst* record = &records[proc_id];
+  read_size = fread((void*)record, sizeof(*record), 1, pin_file[proc_id]);
   if (read_size != 1) {
     return 0;
   }
+  record->fix_pointers();
+  *pi = *record;
   return 1;
 }

@@ -98,6 +98,9 @@
 
 #define IMP_NSHIFT 5
 #define IMP_IPD_MISSES 8  // misses recorded per index value
+#define IMP_IPD_MISSES_ORACLE 128  // --pref_imp_oracle
+#define IMP_ORACLE_LINES 1024  // --pref_imp_oracle: prefetched lines remembered (direct mapped)
+#define IMP_PT_ENTRIES_ORACLE 1024  // --pref_imp_oracle
 #define IMP_PENDING 64
 #define IMP_DIST_INIT 4  // adaptive distance (--pref_imp_dist 0): start, limit, graded accesses per step
 #define IMP_DIST_MAX 128
@@ -105,6 +108,8 @@
 
 #define IMP_CONF_WINDOW 8  // recent index values awaiting their A[B[i]] (OoO: may arrive late)
 #define IMP_CONF_THRESH 4  // confirmations needed before prefetching
+#define IMP_CONF_WINDOW_ORACLE 128  // --pref_imp_oracle: no index value is pushed out while its A[B[i]] is in the ROB
+#define IMP_CONF_N (PREF_IMP_ORACLE ? IMP_CONF_WINDOW_ORACLE : IMP_CONF_WINDOW)
 
 static const int imp_shift[IMP_NSHIFT] = {2, 3, 4, 0, -3};  // -3: bit vector (1 bit per index)
 
@@ -127,10 +132,10 @@ typedef struct Imp_Entry_struct {
   uns nidx;  // IPD: index values B[i], B[i+1] and the misses after each
   uns64 idx[2];
   uns nmiss[2];
-  Addr miss[2][IMP_IPD_MISSES];
+  Addr miss[2][IMP_IPD_MISSES_ORACLE];
   uns hit_cnt;                         // confidence: +1 correct prediction, -1 wrong (0..7)
-  uns64 pred_idx[IMP_CONF_WINDOW];     // predictions: index value B[i] -> expect A[B[i]] soon
-  Flag pred_pending[IMP_CONF_WINDOW];  // TRUE: prediction not graded yet
+  uns64 pred_idx[IMP_CONF_WINDOW_ORACLE];     // predictions: index value B[i] -> expect A[B[i]] soon
+  Flag pred_pending[IMP_CONF_WINDOW_ORACLE];  // TRUE: prediction not graded yet
   uns pred_next;                       // next slot to write (round robin)
   uns size;                            // bytes of the element A[B[i]] (from the load that reads it)
   uns dist, adapt_n, adapt_miss;       // adaptive distance: current, graded accesses and late ones in this window
@@ -180,6 +185,21 @@ static HWP_Type imp_dest;
 
 static Imp_Pending imp_pend[IMP_PENDING];  // prefetches waiting for the line of their input value
 static uns imp_pend_next;
+
+/* --pref_imp_oracle: a prefetch does not go to memory. Its line is remembered here and the
+ * dcache treats an access to it as a hit (pref_imp_oracle_hit): no latency, no bandwidth. */
+static Addr imp_oracle_line[IMP_ORACLE_LINES];
+
+static void imp_oracle_fill(Addr va) {
+  imp_oracle_line[(va >> LOG2(DCACHE_LINE_SIZE)) % IMP_ORACLE_LINES] = va >> LOG2(DCACHE_LINE_SIZE);
+}
+
+Flag pref_imp_oracle_hit(uns8 proc_id, Addr va) {
+  if (!imp_pt || imp_oracle_line[(va >> LOG2(DCACHE_LINE_SIZE)) % IMP_ORACLE_LINES] != va >> LOG2(DCACHE_LINE_SIZE))
+    return FALSE;
+  STAT_EVENT(proc_id, PREF_IMP_USED);
+  return TRUE;
+}
 
 /* Reads application memory (pin/pin_lib/decoder.cc). Only scarab_in_pin has it: the other
  * builds get an empty one so that they still link, and pref_imp_init() stops them. */
@@ -236,7 +256,9 @@ static Flag imp_issue(uns8 proc_id, const Imp_Pending* p) {
   if (!imp_addr_ok(proc_id, target))
     return TRUE;  // bad target: drop it
 
-  if (!pref_addto_dest_req_queue(proc_id, imp_dest, target >> LOG2(DCACHE_LINE_SIZE), imp_hwp_info->id))
+  if (PREF_IMP_ORACLE)
+    imp_oracle_fill(target);
+  else if (!pref_addto_dest_req_queue(proc_id, imp_dest, target >> LOG2(DCACHE_LINE_SIZE), imp_hwp_info->id))
     return FALSE;
 
   STAT_EVENT(proc_id, PREF_IMP_PREF_ISSUED);
@@ -252,7 +274,7 @@ static Flag imp_issue(uns8 proc_id, const Imp_Pending* p) {
 
 static Flag imp_line_ready(uns8 proc_id, Addr va) {
   Addr line;
-  return cache_access(&cmp_model.dcache_stage[proc_id].dcache, va, &line, FALSE) != NULL;
+  return PREF_IMP_ORACLE || cache_access(&cmp_model.dcache_stage[proc_id].dcache, va, &line, FALSE) != NULL;
 }
 
 /* Issue waiting prefetches whose input line has reached the L1, until the queue is full */
@@ -284,6 +306,10 @@ void pref_imp_init(HWP* hwp) {
 
   imp_hwp_info = hwp->hwp_info;
   imp_dest = pref_hwp_instance_dest(hwp, PREF_TRAIN_LEVEL_DCACHE);
+  if (PREF_IMP_ORACLE) {
+    PREF_IMP_PT_ENTRIES = IMP_PT_ENTRIES_ORACLE;
+    PREF_IMP_DIST = 1;  // a prefetch arrives at once: any longer distance only loses the start of each index run
+  }
   ASSERTM(0, PREF_IMP_LEVELS >= 1, "--pref_imp_levels must be at least 1\n");
   ASSERTM(0, PREF_IMP_WAYS >= 1, "--pref_imp_ways must be at least 1\n");
   imp_pt = (Imp_Entry*)calloc(IMP_TOTAL, sizeof(Imp_Entry));  // all ways and levels
@@ -363,7 +389,7 @@ static void imp_input(uns8 proc_id, Imp_Entry* e, uns64 ld_val) {
 
   /* Confidence, predict: B[i] was read (L1 hit), so A[B[i]] should come soon */
   const uns k = e->pred_next;
-  e->pred_next = (e->pred_next + 1) % IMP_CONF_WINDOW;
+  e->pred_next = (e->pred_next + 1) % IMP_CONF_N;
 
   if (e->pred_pending[k]) {  // the old prediction in this slot never came true: wrong
     if (e->hit_cnt > 0) {
@@ -395,7 +421,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
         continue;  // the index load itself: see the grading below
 
       for (uns k = 0; k < c->nidx; k++) {
-        if (c->nmiss[k] >= IMP_IPD_MISSES)
+        if (c->nmiss[k] >= (PREF_IMP_ORACLE ? IMP_IPD_MISSES_ORACLE : IMP_IPD_MISSES))
           continue;
 
         c->miss[k][c->nmiss[k]] = va;
@@ -416,7 +442,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
     if (imp_root(c)->pc == load_PC)
       continue;
 
-    for (uns k = 0; k < IMP_CONF_WINDOW; k++) {
+    for (uns k = 0; k < IMP_CONF_N; k++) {
       if (!c->pred_pending[k])
         continue;  // empty or already graded
 
@@ -428,7 +454,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
       c->size = size;
 
       /* next level: the value read at A[B[i]] is the input of its pattern */
-      if (imp_next_level(c) && hit && size <= 8)
+      if (imp_next_level(c) && (hit || PREF_IMP_ORACLE) && size <= 8)
         imp_input(proc_id, imp_next_level(c), ld_val);
 
       /* grade the distance (level 1, any way) only where a prefetch was possible: dist
@@ -479,7 +505,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
 
   /* 2. IPD and confidence, every way. A load that missed has no value yet. A way starts
    * once the ways before it have their pattern (imp_dup() keeps them different). */
-  for (uns w = 0; hit && w < PREF_IMP_WAYS; w++) {
+  for (uns w = 0; (hit || PREF_IMP_ORACLE) && w < PREF_IMP_WAYS; w++) {
     imp_input(proc_id, imp_way(e, w), ld_val);
     if (!imp_way(e, w)->found)
       break;

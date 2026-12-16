@@ -315,10 +315,13 @@ void update_dcache_stage(Stage_Data* src_sd) {
     }
 
     op->oracle_info.dcmiss = FALSE;
+    const Flag imp_oracle_hit = PREF_IMP_ORACLE && !line && pref_imp_oracle_hit(op->proc_id, op->oracle_info.va);
     if ((PREF_UPDATE_ON_WRONGPATH || !op->off_path) && op->uop->mem_type == MEM_LD)
       pref_dl0_access(op->proc_id, op->oracle_info.va, op->oracle_info.mem_size, op->inst->instruction_addr,
-                      line != NULL, op->dst_val[0]);
-    if (PERFECT_DCACHE) {
+                      line != NULL || imp_oracle_hit, op->dst_val[0]);
+    if (PERFECT_DCACHE || imp_oracle_hit) {
+      if (imp_oracle_hit && op->uop->mem_type == MEM_LD && (PREF_UPDATE_ON_WRONGPATH || !op->off_path))
+        pref_dl0_hit(line_addr, op->inst->instruction_addr);  // as a hit on the line IMP brought into the dcache
       if (!op->off_path) {
         STAT_EVENT(op->proc_id, DCACHE_HIT);
         STAT_EVENT(op->proc_id, DCACHE_HIT_ONPATH);

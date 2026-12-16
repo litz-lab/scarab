@@ -218,3 +218,7 @@ DEF_PARAM(pref_imp_dist                 , PREF_IMP_DIST                    , uns
 DEF_PARAM(pref_imp_levels               , PREF_IMP_LEVELS                  , uns     , uns     , 2    , )
 // patterns per load PC at level 1 (A[B[i]] and D[B[i]] from one index stream), each with its own levels
 DEF_PARAM(pref_imp_ways                 , PREF_IMP_WAYS                    , uns     , uns     , 4    , )
+// upper bound, not hardware: index values are read without their line in the L1, values of loads
+// that missed are used, and a prefetched line is a dcache hit at once
+// (sets --pref_imp_pt_entries 1024 and --pref_imp_dist 1)
+DEF_PARAM(pref_imp_oracle               , PREF_IMP_ORACLE                  , Flag    , Flag    , FALSE, )

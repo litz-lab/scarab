@@ -36,4 +36,7 @@ Flag pref_imp_is(uns8 prefetcher_id);
 /* dl0_access_func (pref_table.def): every demand load, hit or miss */
 void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit, uns64 ld_val);
 
+/* --pref_imp_oracle: TRUE if IMP prefetched the line of va (the dcache then treats it as a hit) */
+Flag pref_imp_oracle_hit(uns8 proc_id, Addr va);
+
 #endif /* __PREF_IMP_H__ */

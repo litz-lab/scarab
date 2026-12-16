@@ -458,6 +458,8 @@ static Static_Op_Info* new_uop(uns8 proc_id, const ctype_pin_inst* pi, Static_Op
   return uop;
 }
 
+_Static_assert(NUM_REGS <= 256, "Static_Reg_Info holds a register id in one byte");
+
 static Flag is_reg_already_added(Reg_Id reg, Static_Reg_Info* reg_array, uns num_regs) {
   for (uns i = 0; i < num_regs; ++i) {
     if (reg_array[i].id == reg)
@@ -471,9 +473,7 @@ static void add_src_reg(Static_Op_Info* uop, Reg_Id reg) {
     return;
 
   ASSERT(0, uop->num_src_regs < MAX_SRCS);
-  uop->srcs[uop->num_src_regs].type = INT_REG;
   uop->srcs[uop->num_src_regs].id = reg;
-  uop->srcs[uop->num_src_regs].reg = reg;
   uop->num_src_regs++;
 }
 
@@ -482,9 +482,7 @@ static void add_dest_reg(Static_Op_Info* uop, Reg_Id reg) {
     return;
 
   ASSERT(0, uop->num_dest_regs < MAX_DESTS);
-  uop->dests[uop->num_dest_regs].type = INT_REG;
   uop->dests[uop->num_dest_regs].id = reg;
-  uop->dests[uop->num_dest_regs].reg = reg;
   uop->num_dest_regs++;
 }
 

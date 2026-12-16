@@ -33,9 +33,13 @@
 #include <ostream>
 #include <unordered_map>
 
-// Global static instructions map
-typedef std::unordered_map<ADDRINT, ctype_pin_inst*> inst_info_map;
-typedef inst_info_map::iterator                      inst_info_map_p;
+// What the tool keeps per PC for the whole run; an executed instance is a ctype_pin_inst
+struct Pc_Info {
+  ctype_pin_inst_static st;
+  ADDRINT next_addr;
+  struct DecodedInst* decoded;  // its decode-cache entry, resolved when it first runs
+};
+typedef std::unordered_map<ADDRINT, Pc_Info*> inst_info_map;
 
 /**************************** Public Functions ********************************/
 

@@ -61,7 +61,7 @@ Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf
 #ifdef __cplusplus
 }
 
-#include <vector>
+#include <forward_list>
 
 // An instruction decoded once and reused on every later visit to its PC.
 struct DecodedInst {
@@ -87,7 +87,7 @@ struct DecodedInst {
 
   // uop decoder: the uops of each memory shape seen so far
   Uop_Variant uops;
-  std::vector<Uop_Variant>* more_uops;
+  std::forward_list<Uop_Variant> more_uops;
 
   struct PcEntry* pc_entry;  // its PC's entry (decode_cache.cc), so holders of the pointer need no lookup
   uint64_t trace_pc;         // the PC as the trace gives it

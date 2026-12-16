@@ -173,11 +173,9 @@ Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf
     first->cf_type = cf_type;
     return first;
   }
-  if (!decoded->more_uops)
-    decoded->more_uops = new std::vector<Uop_Variant>();  // lives as long as the entry
-  for (Uop_Variant& v : *decoded->more_uops)
+  for (Uop_Variant& v : decoded->more_uops)
     if (v.mem_shape == mem_shape && v.cf_type == cf_type)
       return &v;
-  decoded->more_uops->push_back(Uop_Variant{mem_shape, cf_type, 0, {}});
-  return &decoded->more_uops->back();
+  decoded->more_uops.push_front(Uop_Variant{mem_shape, cf_type, 0, {}});
+  return &decoded->more_uops.front();
 }

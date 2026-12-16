@@ -44,6 +44,7 @@
 #include "memory/memory.param.h"
 
 #include "frontend/frontend_intf.h"
+#include "libs/infinite_cache.h"
 
 // DeleteMe
 #define ideal_num_entries 256
@@ -166,7 +167,8 @@ void init_cache_impl(Cache* cache, const char* name, uns cache_size, uns assoc, 
 
   /* allocate memory for all the sets (pointers to line arrays)  */
   cache->entries = (Cache_Entry**)malloc(sizeof(Cache_Entry*) * num_sets);
-  if (repl_policy != REPL_IDEAL && repl_policy != REPL_SHADOW_IDEAL && repl_policy != REPL_IDEAL_STORAGE) {
+  if (repl_policy != REPL_IDEAL && repl_policy != REPL_SHADOW_IDEAL && repl_policy != REPL_IDEAL_STORAGE &&
+      repl_policy != REPL_INFINITE) {
     cache->way_valid = (Flag*)calloc(num_sets * assoc, sizeof(Flag));
     cache->way_tag = (Addr*)calloc(num_sets * assoc, sizeof(Addr));
   } else {
@@ -488,6 +490,16 @@ void cache_invalidate(Cache* cache, Addr addr, Addr* line_addr) {
   Addr tag, tag_full;
   uns set = cache_index(cache, addr, &tag, &tag_full, line_addr);
   uns ii;
+
+  if (cache->repl_policy == REPL_INFINITE) {
+    Cache_Entry* line = infinite_cache_find_line(cache, *line_addr);
+    if (line) {
+      line->tag = 0;
+      line->valid = FALSE;
+      line->base = 0;
+    }
+    return;
+  }
 
   for (ii = 0; ii < cache->assoc; ii++) {
     Cache_Entry* line = &cache->entries[set][ii];
@@ -1378,6 +1390,12 @@ void* cache_access_strategy(Cache* cache, Addr addr, Addr* line_addr, Flag* tag_
 
   DEBUG(0, "%s, %d: Access Strategy\n", cache->name, cache->repl_policy);
 
+  if (cache->repl_policy == REPL_INFINITE) {
+    Cache_Entry* line = infinite_cache_find_line(cache, *line_addr);
+    *tag_aliasing = FALSE;
+    return line ? line->data : NULL;
+  }
+
   int way = cache_find_way(cache, set, tag);
   if (way < 0)
     return NULL;
@@ -1891,6 +1909,7 @@ struct repl_policy_func repl_policy_func_table[NUM_REPL] = {
   { REPL_BRRIP,   brrip_action_init,    general_action_repl,  nru_update_hit,     brrip_update_insert,  rrip_update_evict,  NULL              },
   { REPL_DRRIP,   drrip_action_init,    general_action_repl,  nru_update_hit,     drrip_update_insert,  rrip_update_evict,  drrip_update_miss },
   { REPL_SHIP,    ship_action_init,     general_action_repl,  ship_update_hit,    ship_update_insert,   ship_update_evict,  NULL              },
+  { REPL_INFINITE, infinite_cache_action_init, general_action_repl, NULL, infinite_cache_update_insert, infinite_cache_update_evict, NULL     },
   { REPL_VOID,    NULL,                 NULL,                 NULL,               NULL,                 NULL,               NULL              },
 };
 // clang-format on

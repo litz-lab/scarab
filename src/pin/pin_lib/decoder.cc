@@ -151,8 +151,9 @@ ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
   ctype_pin_inst*& stored = inst_info_storage[INS_Address(ins)];
   if (stored && same_encoding(stored, bytes, size))
     return stored;
-  ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
-  init_ctype_pin_inst(info);
+  // one per PC for the whole run: without the operand values, which only the op in the build slot has
+  ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, offsetof(ctype_pin_inst, srcs));
+  info->fetched_instruction = 1;
   stored = info;
   fill_in_basic_info(info, xed_ins);
   set_inst_binary(info, bytes);
@@ -273,8 +274,6 @@ void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
     assert(info->st.instruction_addr == iaddr);
     ctype_pin_inst* op = pin_decoder_build_slot();
     memcpy(op, info, offsetof(ctype_pin_inst, srcs));
-    memcpy(&op->instruction_next_addr, &info->instruction_next_addr,
-           sizeof(ctype_pin_inst) - offsetof(ctype_pin_inst, instruction_next_addr));
     for (uns i = 0; i < op->st.num_src_regs; ++i)
       if (!is_arch_gpr(op->st.src_regs[i]))
         op->srcs[i] = {};

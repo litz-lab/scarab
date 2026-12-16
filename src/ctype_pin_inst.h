@@ -169,12 +169,6 @@ typedef struct ctype_pin_inst_struct {
   uint64_t inst_uid;  // unique ID produced by the frontend
   struct DecodedInst* decoded;  // the instance's decode-cache entry (frontend/decode_cache.h), NULL if none
 
-  Pin_Reg_Val srcs[MAX_SRCS];
-  Pin_Reg_Val dests[MAX_DESTS];
-  uint64_t ld_vaddr[MAX_LD_NUM];
-  uint64_t st_vaddr[MAX_ST_NUM];
-  uint64_t ld_data[MAX_LD_NUM];  // loaded value (scalar <=8B, captured at IPOINT_BEFORE; 0 for wider)
-
   uint64_t instruction_next_addr;  // the original trace does not have this information
   uint8_t actually_taken : 1;
   uint8_t exit : 1;
@@ -185,6 +179,13 @@ typedef struct ctype_pin_inst_struct {
   uint8_t last_inst_from_trace : 1;
   // used by MEMTRACE frontend to distinguish fetched/non-fetched inst
   uint8_t fetched_instruction : 1;
+
+  // Operand values. Last: the PIN tool keeps a copy without them per PC (pin_decoder_prepare).
+  Pin_Reg_Val srcs[MAX_SRCS];
+  Pin_Reg_Val dests[MAX_DESTS];
+  uint64_t ld_vaddr[MAX_LD_NUM];
+  uint64_t st_vaddr[MAX_ST_NUM];
+  uint64_t ld_data[MAX_LD_NUM];  // loaded value (scalar <=8B, captured at IPOINT_BEFORE; 0 for wider)
 } __attribute__((packed)) ctype_pin_inst;
 
 typedef ctype_pin_inst compressed_op;

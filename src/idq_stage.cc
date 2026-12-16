@@ -282,9 +282,9 @@ void IDQ_Stage::process_input_stage_data(Stage_Data* consume_from_sd) {
         if (!o)
           fprintf(stderr, "  [%d] NULL\n", k);
         else
-          fprintf(stderr, "  [%d] op=%llu off=%d pc=%llx sz=%d cf=%d uc=%d fake=%d fetch=%llu bom=%d eom=%d\n", k, o->op_num,
+          fprintf(stderr, "  [%d] op=%llu off=%d pc=%llx sz=%d cf=%d uc=%d fake=%d bom=%d eom=%d\n", k, o->op_num,
                   o->off_path, o->inst->instruction_addr, o->inst->size, o->uop->cf_type, o->fetched_from_uop_cache,
-                  (int)o->inst->fake_inst_reason, o->fetch_cycle, o->bom, o->eom);
+                  (int)o->inst->fake_inst_reason, o->bom, o->eom);
       }
     }
     ASSERT(proc_id, op && op->op_num == next_op_num);

@@ -387,7 +387,11 @@ void bp_predict_btb(Bp_Data* bp_data, Op* op) {
   }
 
   /* Main BTB lookup (pred_func populates BTB hit/target fields as a side effect) */
-  if (PERFECT_BTB) {
+  if (PERFECT_BTB && op_cbr_target_unknown(op)) {
+    // No target to supply yet, so miss. A fall-through target would make a wrong "taken" prediction look correct.
+    ASSERT(bp_data->proc_id,
+           (op->oracle_info.dir == NOT_TAKEN && !op->off_path) || (op->oracle_info.dir == DIR_INVALID && op->off_path));
+  } else if (PERFECT_BTB) {
     // A wrong-path indirect branch or return has no target in the trace, so it hits with the fall-through target
     ASSERT(bp_data->proc_id, !op_target_unknown(op) || op->off_path);
     const Addr perfect_target = op_target_unknown(op) ? pc_plus_offset : op->oracle_info.target;
@@ -447,7 +451,7 @@ void bp_predict_btb(Bp_Data* bp_data, Op* op) {
   }
 
   /* PERFECT_CBR_BTB: use oracle target for conditional branches */
-  if (PERFECT_CBR_BTB && (op->uop->cf_type == CF_CBR || op->uop->cf_type == CF_REP)) {
+  if (PERFECT_CBR_BTB && (op->uop->cf_type == CF_CBR || op->uop->cf_type == CF_REP) && !op_cbr_target_unknown(op)) {
     btb_pred_info->no_target = FALSE;
     btb_pred_info->btb_pred_latency = BTB_L0_LATENCY;
     ASSERT(bp_data->proc_id, op->oracle_info.target != ADDR_INVALID);

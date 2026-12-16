@@ -1076,10 +1076,9 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   // top of the address space, so it is written only once it resolves taken (bp_resolve_op).
   Cf_Type cf = op->uop->cf_type;
   const Flag cbr = cf == CF_CBR;
-  const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,
-                                 cbr ? op->bp_pred_info->pred_orig && cbr_target_known : op->oracle_info.dir);
+                                 cbr ? op->bp_pred_info->pred_orig && !op_cbr_target_unknown(op) : op->oracle_info.dir);
 
   // special case updates
   switch (op->uop->cf_type) {

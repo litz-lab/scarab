@@ -372,7 +372,7 @@ const ADDRINT PX_CF_ARG_RUNNABLE = 1ull << 34;  // a direct target runnable at i
 
 // The separate calls' order: logging (counts down fast_forward_count, which the rest reads), decoder,
 // control-flow check, then checkpoint and the scarab protocol.
-ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+ADDRINT ins_before(ctype_pin_inst_static* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   at_capture_site = (flags & PX_CAPTURE_SITE) != 0;
   const UINT32 cf = (flags >> PX_CF_SHIFT) & 7;
   const CONTEXT* ctxt = (at_capture_site || cf != PX_CF_NONE) ? (const CONTEXT*)*a++ : nullptr;
@@ -389,11 +389,11 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
   if (!(cf_arg & (PX_CF_ARG_NO_CHECK | PX_CF_ARG_RUNNABLE))) {
     const bool in_mem = cf == PX_CF_RET || cf == PX_CF_MEM;
     const ADDRINT target = in_mem                                     ? v.ld_ea
-                           : (cf == PX_CF_COND || cf == PX_CF_DIRECT) ? info->st.branch_target
+                           : (cf == PX_CF_COND || cf == PX_CF_DIRECT) ? info->branch_target
                            : (cf == PX_CF_REG)                        ? reg_target
                                                                       : 0;
     if (blocked_cf(target, in_mem, cf == PX_CF_COND ? v.taken : true))
-      capture_blocked_cf(ctxt, (INT32)cf_arg, (cf_arg & PX_CF_ARG_CALL) ? iaddr + info->st.size : 0);
+      capture_blocked_cf(ctxt, (INT32)cf_arg, (cf_arg & PX_CF_ARG_CALL) ? iaddr + info->size : 0);
   }
   ADDRINT ea = 0;
   if (flags & PX_RESTEER) {  // resteer_ea for the one memory operand: its size, read and write bits
@@ -408,7 +408,7 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
     pin_decoder_after(prev, prev_flags, p);
   }
 
-  logging(iaddr + info->st.size, iaddr, (flags & PX_FALLTHROUGH) != 0, (flags & PX_LOG_TAKEN) && v.taken);
+  logging(iaddr + info->size, iaddr, (flags & PX_FALLTHROUGH) != 0, (flags & PX_LOG_TAKEN) && v.taken);
   pin_decoder_before(info, iaddr, flags, v);
   switch (cf) {
     case PX_CF_RET:
@@ -416,11 +416,11 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
       break;
     case PX_CF_COND:
       if (!(cf_arg & PX_CF_ARG_RUNNABLE))
-        check_nonret_control_ins(v.taken, info->st.branch_target);
+        check_nonret_control_ins(v.taken, info->branch_target);
       break;
     case PX_CF_DIRECT:
       if (!(cf_arg & PX_CF_ARG_RUNNABLE))
-        check_nonret_control_ins(true, info->st.branch_target);
+        check_nonret_control_ins(true, info->branch_target);
       break;
     case PX_CF_MEM:
       check_nonret_control_mem_target(true, v.ld_ea, v.ld_size);
@@ -441,7 +441,7 @@ ADDRINT ins_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDR
   return ea;
 }
 
-ADDRINT ins_after(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+ADDRINT ins_after(ctype_pin_inst_static* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_after(iaddr, flags, a);
   return 0;
 }
@@ -469,7 +469,7 @@ bool insert_merged_calls(const INS& ins) {
   if (!merged_ins(ins))
     return false;
 
-  ctype_pin_inst* info = pin_decoder_prepare(ins);
+  ctype_pin_inst_static* info = pin_decoder_prepare(ins);
   uns nargs = 0;
   IARGLIST args = IARGLIST_Alloc();
   const bool capture_site = is_capture_site(ins);

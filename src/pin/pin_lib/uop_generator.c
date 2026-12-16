@@ -759,7 +759,7 @@ void decode_inst(uns8 proc_id, ctype_pin_inst* pi) {
   // instructions here. Trace patches replace the instruction at their PC, so they never use it.
   DecodedInst* decoded = NULL;
   if (!pi->st.fake_inst && !pi->st.is_trace_patch)
-    decoded = pi->decoded ? pi->decoded : decode_cache_static(proc_id, &pi->st);
+    decoded = pi->st.decoded ? pi->st.decoded : decode_cache_static(proc_id, &pi->st);
 
   if (pi->st.is_string) {
     pi->st.branch_target = pi->st.instruction_addr;

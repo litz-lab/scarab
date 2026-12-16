@@ -39,7 +39,7 @@ static EXCEPT_HANDLING_RESULT report_internal_fault(THREADID tid, EXCEPTION_INFO
   fprintf(f, "%s\nuid %llu next_eip %llx wrongpath %d\n", PIN_ExceptionToString(info).c_str(),
           (unsigned long long)uid_ctr, (unsigned long long)next_eip, (int)on_wrongpath);
   static const REG regs[] = {REG_INST_PTR, REG_STACK_PTR, REG_GAX, REG_GBX, REG_GCX, REG_GDX, REG_GSI, REG_GDI, REG_GBP,
-                             REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+                             LEVEL_BASE::REG_R8, LEVEL_BASE::REG_R9, LEVEL_BASE::REG_R10, LEVEL_BASE::REG_R11, LEVEL_BASE::REG_R12, LEVEL_BASE::REG_R13, LEVEL_BASE::REG_R14, LEVEL_BASE::REG_R15};
   for (REG r : regs)
     fprintf(f, "%s %llx\n", REG_StringShort(r).c_str(), (unsigned long long)PIN_GetPhysicalContextReg(pc, r));
   fflush(f);

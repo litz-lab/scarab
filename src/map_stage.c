@@ -191,8 +191,10 @@ void debug_map_stage() {
 /* map_cycle: */
 
 void update_map_stage(Stage_Data* src_sd) {
-  /* stall if the renaming table is full */
-  if (!reg_file_available(map->last_sd->max_op_count)) {  // a group holds up to DISPATCH_WIDTH uops
+  /* stall if the group renamed this cycle needs more registers than are free */
+  Stage_Data* rename_sd = STAGE_MAX_DEPTH > 1 ? &map->sds[1] : src_sd;
+  uns rename_count = map->last_sd->op_count ? 0 : rename_sd->op_count;  // nothing is renamed until last_sd drains
+  if (!reg_file_available(rename_sd->ops, rename_count)) {
     map->reg_file_stall = TRUE;
     DEBUG(map->proc_id,
           "Map Stage stalled (reg_file_full) last_sd_op_num:%s last_sd_op_count:%d src_op_num:%s src_op_count:%d\n",

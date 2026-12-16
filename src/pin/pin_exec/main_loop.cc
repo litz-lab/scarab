@@ -19,6 +19,8 @@
  * SOFTWARE.
  */
 
+#include <cstdio>
+#include <cstring>
 #include "main_loop.h"
 
 #include "../pin_lib/decoder.h"
@@ -365,10 +367,24 @@ void main_loop() {
   }
 }
 
+extern KNOB<std::string> KnobScarabDir;
 bool do_fe_retire(Scarab_To_Pin_Msg& cmd) {
   static int retires = 0;
-  if (++retires == 1000)
+  if (++retires == 1000) {
+    FILE* o = fopen((KnobScarabDir.Value() + "/sigstate.txt").c_str(), "w");
+    FILE* i = fopen("/proc/self/status", "r");
+    char l[512];
+    while (i && fgets(l, sizeof l, i))
+      if (!strncmp(l, "Sig", 3) || !strncmp(l, "Shd", 3) || !strncmp(l, "Threads", 7))
+        fputs(l, o);
+    unsigned long act[4] = {0}, alt[3] = {0}, rc;
+    asm volatile("xorl %%r10d, %%r10d; movl $8, %%r10d; syscall" : "=a"(rc) : "0"(13), "D"(11), "S"(0), "d"(act) : "rcx", "r10", "r11", "memory");
+    fprintf(o, "sigaction rc %ld handler %lx flags %lx restorer %lx mask %lx\n", (long)rc, act[0], act[1], act[2], act[3]);
+    asm volatile("syscall" : "=a"(rc) : "0"(131), "D"(0), "S"(alt) : "rcx", "r11", "memory");
+    fprintf(o, "altstack rc %ld sp %lx flags %lx size %lx rsp %p\n", (long)rc, alt[0], alt[1], alt[2], __builtin_frame_address(0));
+    fclose(o);
     *(volatile int*)8 = 0;
+  }
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "retire curr_uid=%" PRIu64 ", target_uid=%" PRIu64 ", addr=%llx\n",
             uid_ctr, cmd.inst_uid, cmd.inst_addr);

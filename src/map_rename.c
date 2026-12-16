@@ -161,17 +161,38 @@ static inline void reg_file_debug_print_table(uns reg_table_type) {
   }
 }
 
-static inline Flag reg_file_check_reg_num(uns reg_table_type, uns op_count) {
+// check that every register file has the needed number of free entries
+static inline Flag reg_file_check_free(uns reg_table_type, const uns* needed) {
   for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     /* Per file, so each one normalizes against the calls that reached it. */
     STAT_EVENT(map_data->proc_id, REG_FILE_CHECKED_GENERAL_PURPOSE + ii);
-    if (map_data->reg_file[ii]->reg_table[reg_table_type]->free_list->reg_free_num <
-        REG_FILE_MAX_DESTS[ii] * op_count) {
+    if (map_data->reg_file[ii]->reg_table[reg_table_type]->free_list->reg_free_num < needed[ii]) {
       STAT_EVENT(map_data->proc_id, REG_FILE_NO_FREE_GENERAL_PURPOSE + ii);
       return FALSE;
     }
   }
   return TRUE;
+}
+
+// worst case: every op writes the maximum number of registers
+static inline Flag reg_file_check_reg_num(uns reg_table_type, uns op_count) {
+  uns needed[REG_FILE_REG_TYPE_NUM];
+  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii)
+    needed[ii] = REG_FILE_MAX_DESTS[ii] * op_count;
+  return reg_file_check_free(reg_table_type, needed);
+}
+
+// one register per destination; eliminated moves and fused ops may take fewer
+static inline Flag reg_file_check_ops(uns reg_table_type, Op** ops, uns num_ops) {
+  uns needed[REG_FILE_REG_TYPE_NUM] = {0};
+  for (uns ii = 0; ii < num_ops; ++ii) {
+    for (uns jj = 0; jj < ops[ii]->uop->num_dest_regs; ++jj) {
+      int reg_type = reg_file_get_reg_type(ops[ii]->uop->dests[jj].id);
+      if (reg_type != REG_FILE_REG_TYPE_OTHER)
+        needed[reg_type]++;
+    }
+  }
+  return reg_file_check_free(reg_table_type, needed);
 }
 
 // extract the valid architectural register id into the op from inst info
@@ -1124,7 +1145,7 @@ struct reg_table_ops reg_table_ops_arch = {
 /* Infinite Register Scheme */
 
 void reg_renaming_scheme_infinite_init(void);
-Flag reg_renaming_scheme_infinite_available(uns stage_op_count);
+Flag reg_renaming_scheme_infinite_available(Op** ops, uns num_ops);
 void reg_renaming_scheme_infinite_rename(Op *op);
 Flag reg_renaming_scheme_infinite_issue(Op *op);
 void reg_renaming_scheme_infinite_consume(Op *op);
@@ -1137,7 +1158,7 @@ void reg_renaming_scheme_infinite_init(void) {
   return;
 }
 
-Flag reg_renaming_scheme_infinite_available(uns stage_op_count) {
+Flag reg_renaming_scheme_infinite_available(Op** ops, uns num_ops) {
   return TRUE;
 }
 
@@ -1173,7 +1194,7 @@ void reg_renaming_scheme_infinite_commit(Op *op) {
 /* Realistic Register Scheme */
 
 void reg_renaming_scheme_realistic_init(void);
-Flag reg_renaming_scheme_realistic_available(uns stage_op_count);
+Flag reg_renaming_scheme_realistic_available(Op** ops, uns num_ops);
 void reg_renaming_scheme_realistic_rename(Op *op);
 Flag reg_renaming_scheme_realistic_issue(Op *op);
 void reg_renaming_scheme_realistic_consume(Op *op);
@@ -1216,8 +1237,8 @@ void reg_renaming_scheme_realistic_init(void) {
 }
 
 // check if there are enough register entries
-Flag reg_renaming_scheme_realistic_available(uns stage_op_count) {
-  return reg_file_check_reg_num(REG_TABLE_TYPE_PHYSICAL, stage_op_count);
+Flag reg_renaming_scheme_realistic_available(Op** ops, uns num_ops) {
+  return reg_file_check_ops(REG_TABLE_TYPE_PHYSICAL, ops, num_ops);
 }
 
 // allocate physical registers of the op and write the ptag info into the op
@@ -1286,7 +1307,7 @@ void reg_renaming_scheme_realistic_commit(Op *op) {
 /* Virtual Physical Register Scheme */
 
 void reg_renaming_scheme_late_allocation_init(void);
-Flag reg_renaming_scheme_late_allocation_available(uns stage_op_count);
+Flag reg_renaming_scheme_late_allocation_available(Op** ops, uns num_ops);
 void reg_renaming_scheme_late_allocation_rename(Op *op);
 Flag reg_renaming_scheme_late_allocation_issue(Op *op);
 void reg_renaming_scheme_late_allocation_consume(Op *op);
@@ -1334,8 +1355,8 @@ void reg_renaming_scheme_late_allocation_init(void) {
 }
 
 // check if there are enough registers in the virtual table instead of the physical registers
-Flag reg_renaming_scheme_late_allocation_available(uns stage_op_count) {
-  return reg_file_check_reg_num(REG_TABLE_TYPE_VIRTUAL, stage_op_count);
+Flag reg_renaming_scheme_late_allocation_available(Op** ops, uns num_ops) {
+  return reg_file_check_ops(REG_TABLE_TYPE_VIRTUAL, ops, num_ops);
 }
 
 // allocate only virtual registers and write the vtag info into the op
@@ -1919,7 +1940,7 @@ void reg_renaming_scheme_early_release_nonspec_atomic_consume(Op *op) {
 
 struct reg_renaming_scheme_func {
   void (*init)(void);
-  Flag (*available)(uns stage_op_count);
+  Flag (*available)(Op** ops, uns num_ops);
   void (*rename)(Op *op);
   Flag (*issue)(Op *op);
   void (*consume)(Op *op);
@@ -2051,10 +2072,10 @@ void reg_file_init(void) {
   Procedure:
   --- check if there are enough register entries
 */
-Flag reg_file_available(uns stage_op_count) {
+Flag reg_file_available(Op** ops, uns num_ops) {
   ASSERT(map_data->proc_id,
          REG_RENAMING_SCHEME >= REG_RENAMING_SCHEME_INFINITE && REG_RENAMING_SCHEME < REG_RENAMING_SCHEME_NUM);
-  return reg_renaming_scheme_func_table[REG_RENAMING_SCHEME].available(stage_op_count);
+  return reg_renaming_scheme_func_table[REG_RENAMING_SCHEME].available(ops, num_ops);
 }
 
 /*

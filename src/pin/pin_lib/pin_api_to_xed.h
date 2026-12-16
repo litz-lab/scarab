@@ -74,6 +74,7 @@ struct InstInfo {
   bool valid = false;                   // True until the end of the sequence
   bool is_dr_ins = false;               // True if the ins is of type DR_ISA_REGDEPS
   bool fake_inst = false;               // True when `info` union member is a pre-built fake ctype_pin_inst
+  uint8_t patch_size = 0;               // memtrace: the size of a static_info that is a reader patch
   uint8_t trace_patch = TRACE_PATCH_NONE;  // PT only: see TracePatch
 
   // used by MEMTRACE frontend to flag the last inst from the trace

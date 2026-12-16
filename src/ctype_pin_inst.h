@@ -99,7 +99,7 @@ typedef enum Wrongpath_Nop_Mode_Reason_enum {
 } Wrongpath_Nop_Mode_Reason;
 
 // Everything decoding determines about an instruction. Trace frontends cache it per PC
-// (frontend/decode_cache.h) and copy it into each instance.
+// (frontend/decode_cache.h); the PIN tool keeps it per PC. Its instances share it.
 typedef struct ctype_pin_inst_static_struct {
   uint64_t instruction_addr;  // 8 bytes
   uint8_t size;               // 5 bits
@@ -163,9 +163,14 @@ typedef struct ctype_pin_inst_static_struct {
 } __attribute__((packed)) ctype_pin_inst_static;
 
 typedef struct ctype_pin_inst_struct {
-  ctype_pin_inst_static st;
+  const ctype_pin_inst_static* st;  // not changed or copied per instance; must outlive the instance
 
-  /* dynamic information: different for each instance */
+  /* dynamic information: different for each instance. The first five start as st's (set_inst_static). */
+  uint64_t instruction_addr;
+  uint8_t size;            // differs from st's for fake instructions and trace patches only
+  uint64_t branch_target;  // indirect branches have another one per instance
+  uint8_t num_ld;          // masked gather/scatter elements and unexecuted accesses are not counted
+  uint8_t num_st;
 
   uint64_t inst_uid;  // unique ID produced by the frontend
   struct DecodedInst* decoded;  // the instance's decode-cache entry (frontend/decode_cache.h), NULL if none
@@ -179,6 +184,7 @@ typedef struct ctype_pin_inst_struct {
   uint64_t instruction_next_addr;  // the original trace does not have this information
   uint8_t actually_taken : 1;
   uint8_t exit : 1;
+  uint8_t raised_exception : 1;  // PIN: simulated as a CF_SYS fetch barrier (inst_cf_type)
   // for pin executable, these are zero initialized (calloc);
   // for MEMTRACE, the values are set by InstInfo in fill_in_dynamic_info,
   // whose initial values are set in processInst.
@@ -195,45 +201,94 @@ static inline void init_ctype_pin_inst(ctype_pin_inst* inst) {
   inst->fetched_instruction = 1;
 }
 
+static inline void set_inst_static(ctype_pin_inst* inst, const ctype_pin_inst_static* st) {
+  inst->st = st;
+  inst->instruction_addr = st->instruction_addr;
+  inst->size = st->size;
+  inst->branch_target = st->branch_target;
+  inst->num_ld = st->num_ld;
+  inst->num_st = st->num_st;
+}
+
+static inline uint8_t inst_cf_type(const ctype_pin_inst* inst) {
+  return inst->raised_exception ? CF_SYS : inst->st->cf_type;
+}
+
 static inline ctype_pin_inst create_sentinel() {
   printf("CREATE SENTINEL\n");
+  static ctype_pin_inst_static st;
+  st.op_type = OP_INV;
+  st.is_sentinel = 1;
+  strcpy(st.pin_iclass, "SENTINEL");
   ctype_pin_inst inst;
   init_ctype_pin_inst(&inst);
-  inst.st.op_type = OP_INV;
-  inst.st.is_sentinel = 1;
-  strcpy(inst.st.pin_iclass, "SENTINEL");
+  set_inst_static(&inst, &st);
   return inst;
 }
 
-static inline ctype_pin_inst create_dummy_jump(uint64_t eip, uint64_t tgt, uint16_t true_op_type) {
+// All fake instructions of a kind share one static part, which holds no address, size or target.
+static inline const ctype_pin_inst_static* fake_jump_static() {
+  static ctype_pin_inst_static st;
+  if (!st.fake_inst) {
+    st.op_type = OP_IADD;
+    st.cf_type = CF_BR;
+    st.num_simd_lanes = 1;
+    st.lane_width_bytes = 8;
+    st.fake_inst = 1;
+    st.fake_inst_reason = WPNM_FAKE_JMP;
+    strcpy(st.pin_iclass, "JMP");
+  }
+  return &st;
+}
+
+static inline const ctype_pin_inst_static* fake_nop_static(Wrongpath_Nop_Mode_Reason reason) {
+  static ctype_pin_inst_static nops[WPNM_NUM_REASONS];
+  ctype_pin_inst_static* st = &nops[reason];
+  if (!st->fake_inst) {
+    st->op_type = OP_NOP;
+    st->fake_inst = 1;
+    st->fake_inst_reason = reason;
+    strcpy(st->pin_iclass, "DUMMY_NOP");
+  }
+  return st;
+}
+
+#define DUMMY_JUMP_SIZE 5
+
+static inline ctype_pin_inst create_dummy_jump(uint64_t eip, uint64_t tgt) {
   ctype_pin_inst inst;
   init_ctype_pin_inst(&inst);
-  inst.st.instruction_addr = eip;
-  inst.st.size = 5;
-  inst.st.op_type = OP_IADD;
-  inst.st.cf_type = CF_BR;
-  inst.st.num_simd_lanes = 1;
-  inst.st.lane_width_bytes = 8;
-  inst.st.branch_target = tgt;
+  set_inst_static(&inst, fake_jump_static());
+  inst.instruction_addr = eip;
+  inst.size = DUMMY_JUMP_SIZE;
+  inst.branch_target = tgt;
   inst.actually_taken = 1;
-  inst.st.true_op_type = true_op_type;
-  inst.st.fake_inst = 1;
-  inst.st.fake_inst_reason = WPNM_FAKE_JMP;
-  strcpy(inst.st.pin_iclass, "JMP");
   return inst;
 }
 
 static inline ctype_pin_inst create_dummy_nop(uint64_t eip, Wrongpath_Nop_Mode_Reason reason, uint8_t size) {
   ctype_pin_inst inst;
   init_ctype_pin_inst(&inst);
-  inst.st.instruction_addr = eip;
+  set_inst_static(&inst, fake_nop_static(reason));
+  inst.instruction_addr = eip;
   inst.instruction_next_addr = eip + size;
-  inst.st.size = size;
-  inst.st.op_type = OP_NOP;
-  strcpy(inst.st.pin_iclass, "DUMMY_NOP");
-  inst.st.fake_inst = 1;
-  inst.st.fake_inst_reason = reason;
+  inst.size = size;
   return inst;
 }
+
+#ifdef __cplusplus
+// An instance together with its static part, to send it to another process or store it in a trace.
+struct Flat_Pin_Inst : ctype_pin_inst {
+  ctype_pin_inst_static own_st;
+
+  Flat_Pin_Inst() = default;
+  explicit Flat_Pin_Inst(const ctype_pin_inst& inst) : ctype_pin_inst(inst), own_st(*inst.st) {}
+  // After receiving, reading or copying it: its pointers are another object's
+  void fix_pointers() {
+    st = &own_st;
+    decoded = nullptr;
+  }
+} __attribute__((packed));
+#endif
 
 #endif

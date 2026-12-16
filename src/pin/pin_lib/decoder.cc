@@ -78,8 +78,7 @@ static void init_reg_scarab_to_pin_map() {
 }
 
 /********************* Private Functions Prototypes ***************************/
-void insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
-void print_err_if_invalid(ctype_pin_inst* info, const INS& ins);
+void insert_analysis_functions(Pc_Info* info, const INS& ins);
 
 void get_opcode(UINT32 opcode);
 void get_gather_scatter_eas(bool is_gather, const CONTEXT* ctxt, PIN_MULTI_MEM_ACCESS_INFO* mem_access_info);
@@ -94,9 +93,9 @@ static void insert_reg_val_call(const INS& ins, IPOINT ipoint, AFUNPTR fn, const
 static const uns DEC_REG_SLOTS = 4;
 static UINT32 add_reg_val_args(const INS& ins, IARGLIST args, uns* nargs, IPOINT ipoint, const uint8_t* regs,
                                uns num_regs, AFUNPTR per_reg_fn);
-static ADDRINT decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
-static ADDRINT decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
-void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info);
+static ADDRINT decoder_before_entry(Pc_Info* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
+static ADDRINT decoder_after_entry(Pc_Info* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
+void create_compressed_op(ADDRINT iaddr, Pc_Info* info);
 
 void update_gather_scatter_num_ld_or_st(const ADDRINT                   iaddr,
                                         const gather_scatter_info::type type,
@@ -135,33 +134,31 @@ void pin_decoder_insert_analysis_functions(const INS& ins) {
 
 // PIN instruments an instruction again for each trace and register binding it compiles: reuse its decode
 // unless its bytes changed.
-static bool same_encoding(const ctype_pin_inst* info, const uint8_t* bytes, uint8_t size) {
+static bool same_encoding(const Pc_Info* info, const uint8_t* bytes, uint8_t size) {
   uint64_t lsb, msb;
   pack_inst_binary(bytes, size, &lsb, &msb);
   return info->st.size == size && info->st.inst_binary_lsb == lsb && info->st.inst_binary_msb == msb;
 }
 
-ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
+Pc_Info* pin_decoder_prepare(const INS& ins) {
   xed_decoded_inst_t* xed_ins = INS_XedDec(ins);
   // INS_XedDec's byte pointer is PIN's reused decode buffer, not the instruction's bytes
   uint8_t bytes[XED_MAX_INSTRUCTION_BYTES];
   const uint8_t size = XED_INS_Size(xed_ins);
   const size_t copied = PIN_SafeCopy(bytes, (void*)INS_Address(ins), size);
   assert(copied == size);
-  ctype_pin_inst*& stored = inst_info_storage[INS_Address(ins)];
+  Pc_Info*& stored = inst_info_storage[INS_Address(ins)];
   if (stored && same_encoding(stored, bytes, size))
     return stored;
-  ctype_pin_inst* info = (ctype_pin_inst*)calloc(1, sizeof(ctype_pin_inst));
-  init_ctype_pin_inst(info);
-  stored = info;
+  stored = new Pc_Info();  // not freed when replaced: compiled code points to it
+  stored->next_addr = INS_NextAddress(ins);
+  ctype_pin_inst_static* info = &stored->st;
   fill_in_basic_info(info, xed_ins);
   set_inst_binary(info, bytes);
 
-  info->st.instruction_addr = INS_Address(ins);
-  // Note: should be overwritten for a taken control flow instruction
-  info->instruction_next_addr = INS_NextAddress(ins);
+  info->instruction_addr = INS_Address(ins);
   if (INS_IsDirectControlFlow(ins)) {
-    info->st.branch_target = INS_DirectControlFlowTargetAddress(ins);
+    info->branch_target = INS_DirectControlFlowTargetAddress(ins);
   }
 
   if(INS_IsVgather(ins) || INS_IsVscatter(ins)) {
@@ -177,7 +174,7 @@ ctype_pin_inst* pin_decoder_prepare(const INS& ins) {
   apply_x87_bug_workaround(info, xed_ins);
   fill_in_cf_info(info, xed_ins);
   print_err_if_invalid(info, xed_ins);
-  return info;
+  return stored;
 }
 
 ctype_pin_inst* pin_decoder_get_latest_inst() {
@@ -191,7 +188,7 @@ void pin_decoder_print_unknown_opcodes() {
 }
 
 /*************************** Private Functions  *******************************/
-void insert_analysis_functions(ctype_pin_inst* info, const INS& ins) {
+void insert_analysis_functions(Pc_Info* info, const INS& ins) {
   uns nargs = 0;
   IARGLIST args = IARGLIST_Alloc();
   UINT32 flags = pin_decoder_add_before_args(ins, info, args, &nargs);
@@ -211,7 +208,7 @@ void insert_analysis_functions(ctype_pin_inst* info, const INS& ins) {
 
 // One BEFORE and one AFTER call per instruction: PIN's JIT cost grows with the number of analysis calls.
 // Only the arguments this instruction needs, in order: ld_ea, ld_ea2, ld_size, st_ea, taken, GPR values.
-UINT32 pin_decoder_add_before_args(const INS& ins, ctype_pin_inst* info, IARGLIST args, uns* nargs) {
+UINT32 pin_decoder_add_before_args(const INS& ins, Pc_Info* info, IARGLIST args, uns* nargs) {
   if (Knob_translate_x87_regs.Value())
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)get_opcode, IARG_UINT32, INS_Opcode(ins), IARG_END);
 
@@ -246,13 +243,13 @@ UINT32 pin_decoder_add_before_args(const INS& ins, ctype_pin_inst* info, IARGLIS
                                   (AFUNPTR)get_src_vector_vals);
 }
 
-UINT32 pin_decoder_add_after_args(const INS& ins, ctype_pin_inst* info, IARGLIST args, uns* nargs) {
+UINT32 pin_decoder_add_after_args(const INS& ins, Pc_Info* info, IARGLIST args, uns* nargs) {
   return add_reg_val_args(ins, args, nargs, IPOINT_AFTER, info->st.dst_regs, info->st.num_dst_regs,
                           (AFUNPTR)get_dst_vector_vals);
 }
 
 bool pin_decoder_dsts_fit_slots(ADDRINT prev_addr) {
-  const ctype_pin_inst* info = inst_info_storage.at(prev_addr);
+  const Pc_Info* info = inst_info_storage.at(prev_addr);
   uns n = 0;
   for (uns i = 0; i < info->st.num_dst_regs; i++)
     n += is_arch_gpr(info->st.dst_regs[i]);
@@ -261,45 +258,55 @@ bool pin_decoder_dsts_fit_slots(ADDRINT prev_addr) {
 
 UINT32 pin_decoder_add_prev_dst_args(const INS& ins, ADDRINT prev_addr, IARGLIST args, uns* nargs) {
   ASSERTX(pin_decoder_dsts_fit_slots(prev_addr));  // no per-register calls: they would pass ins's address
-  const ctype_pin_inst* info = inst_info_storage.at(prev_addr);
+  const Pc_Info* info = inst_info_storage.at(prev_addr);
   return add_reg_val_args(ins, args, nargs, IPOINT_BEFORE, info->st.dst_regs, info->st.num_dst_regs,
                           (AFUNPTR)get_dst_vector_vals);
 }
 
-// Completes the op in pin_decoder_build_slot(), which already holds the BEFORE values: the per-PC info's
-// fields around them, zeros for the operands without a value, and the translated x87 registers.
-void create_compressed_op(ADDRINT iaddr, ctype_pin_inst* info) {
+// The instruction's x87 registers become the absolute ones of its first execution, as scarab cracks it into uops once.
+static void translate_x87_regs(ctype_pin_inst_static* st) {
+  // no need to translate agen, since they won't be FP
+  for (int i = 0; i < st->num_src_regs; ++i)
+    st->src_regs[i] = absolute_reg(st->src_regs[i], glb_opcode, false);
+  for (int i = 0; i < st->num_dst_regs; ++i)
+    st->dst_regs[i] = absolute_reg(st->dst_regs[i], glb_opcode, true);
+}
+
+// Completes the op in pin_decoder_build_slot(), which already holds the BEFORE values: everything around them,
+// and zeros for the operands without a value.
+void create_compressed_op(ADDRINT iaddr, Pc_Info* info) {
   if(!fast_forward_count) {
     assert(info->st.instruction_addr == iaddr);
-    ctype_pin_inst* op = pin_decoder_build_slot();
-    memcpy(op, info, offsetof(ctype_pin_inst, srcs));
-    memcpy(&op->instruction_next_addr, &info->instruction_next_addr,
-           sizeof(ctype_pin_inst) - offsetof(ctype_pin_inst, instruction_next_addr));
-    for (uns i = 0; i < op->st.num_src_regs; ++i)
-      if (!is_arch_gpr(op->st.src_regs[i]))
-        op->srcs[i] = {};
-    memset(op->dests, 0, op->st.num_dst_regs * sizeof(Pin_Reg_Val));
-    filled_inst_info = op;
-    if(glb_translate_x87_regs) {
-      // translate registers (no need to translate agen, since they won't be FP)
-      for (int i = 0; i < op->st.num_src_regs; ++i) {
-        op->st.src_regs[i] = absolute_reg(op->st.src_regs[i], glb_opcode, false);
-      }
-      for (int i = 0; i < op->st.num_dst_regs; ++i) {
-        op->st.dst_regs[i] = absolute_reg(op->st.dst_regs[i], glb_opcode, true);
-      }
-      // update x87 state
+    if (glb_translate_x87_regs) {
+      if (!info->executed)
+        translate_x87_regs(&info->st);
       update_x87_stack_state(glb_opcode);
     }
-    if (!op->decoded)  // resolved once per PC (info is replaced when its bytes change)
-      op->decoded = info->decoded = pin_decoder_decoded(&op->st);
+    info->executed = true;
+    if (!info->decoded)  // resolved once per PC (info is replaced when its bytes change)
+      info->decoded = pin_decoder_decoded(&info->st);
+
+    ctype_pin_inst* op = pin_decoder_build_slot();
+    set_inst_static(op, &info->st);
+    op->inst_uid = 0;  // set when the op is consumed
+    op->decoded = info->decoded;
+    op->instruction_next_addr = info->next_addr;  // overwritten by the next instruction's address
+    op->exit = 0;
+    op->raised_exception = 0;
+    op->last_inst_from_trace = 0;
+    op->fetched_instruction = 1;
+    for (uns i = 0; i < op->st->num_src_regs; ++i)
+      if (!is_arch_gpr(op->st->src_regs[i]))
+        op->srcs[i] = {};
+    memset(op->dests, 0, op->st->num_dst_regs * sizeof(Pin_Reg_Val));
+    filled_inst_info = op;
 
     assert(glb_num_lds <= MAX_LD_NUM);
-    if (op->st.num_ld != glb_num_lds) {
+    if (op->num_ld != glb_num_lds) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::GATHER, glb_num_lds, op);
     }
     assert(glb_num_sts <= MAX_ST_NUM);
-    if (op->st.num_st != glb_num_sts) {
+    if (op->num_st != glb_num_sts) {
       update_gather_scatter_num_ld_or_st(iaddr, gather_scatter_info::SCATTER, glb_num_sts, op);
     }
     op->actually_taken = glb_actually_taken;
@@ -441,7 +448,7 @@ Dec_Vals pin_decoder_parse(UINT32 flags, const ADDRINT* a) {
   return v;
 }
 
-void pin_decoder_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const Dec_Vals& v) {
+void pin_decoder_before(Pc_Info* info, ADDRINT iaddr, UINT32 flags, const Dec_Vals& v) {
   if (!fast_forward_count) {
     if (flags & DEC_LD) {
       if (flags & DEC_LD2)
@@ -461,16 +468,16 @@ void pin_decoder_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const
 const ADDRINT* pin_decoder_after(ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   ctype_pin_inst* op = fast_forward_count ? nullptr : pin_decoder_after_slot(iaddr);
   if (op)
-    put_reg_slots(op->dests, op->st.dst_regs, op->st.num_dst_regs, flags, a);
+    put_reg_slots(op->dests, op->st->dst_regs, op->st->num_dst_regs, flags, a);
   return a + ((flags >> 8) & 7);
 }
 
-static ADDRINT decoder_before_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+static ADDRINT decoder_before_entry(Pc_Info* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_before(info, iaddr, flags, pin_decoder_parse(flags, a));
   return 0;
 }
 
-static ADDRINT decoder_after_entry(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
+static ADDRINT decoder_after_entry(Pc_Info* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a) {
   pin_decoder_after(iaddr, flags, a);
   return 0;
 }
@@ -513,8 +520,8 @@ void update_gather_scatter_num_ld_or_st(const ADDRINT                   iaddr,
                                         const gather_scatter_info::type type,
                                         const uint      num_maskon_memops,
                                         ctype_pin_inst* info) {
-  ASSERTX(info->st.is_simd);
-  ASSERTX(info->st.is_gather_scatter);
+  ASSERTX(info->st->is_simd);
+  ASSERTX(info->st->is_gather_scatter);
   ASSERTX(1 == scatter_info_storage.count(iaddr));
   ASSERTX(type == scatter_info_storage[iaddr].get_type());
   // number of actual mask on loads/stores should be less or equal to total of
@@ -524,11 +531,11 @@ void update_gather_scatter_num_ld_or_st(const ADDRINT                   iaddr,
   switch(type) {
     case gather_scatter_info::GATHER:
       assert(num_maskon_memops <= total_mask_on_and_off_mem_ops);
-      info->st.num_ld = num_maskon_memops;
+      info->num_ld = num_maskon_memops;
       break;
     case gather_scatter_info::SCATTER:
       assert(num_maskon_memops <= total_mask_on_and_off_mem_ops);
-      info->st.num_st = num_maskon_memops;
+      info->num_st = num_maskon_memops;
       break;
     default:
       ASSERTX(false);

@@ -72,7 +72,7 @@ Flag buf_map_find(uns proc_id, Addr line_addr) {
 // inserts the inst written to write_ptr location
 void buf_map_insert(uns proc_id) {
   TraceBufState &state = trace_buf_state[proc_id];
-  Addr line_addr = state.circ_buf[state.wrptr].st.instruction_addr & CLINE;
+  Addr line_addr = state.circ_buf[state.wrptr].instruction_addr & CLINE;
   auto it = state.buf_map.find(line_addr);
   if (it != state.buf_map.end()) {
     it->second++;
@@ -84,7 +84,7 @@ void buf_map_insert(uns proc_id) {
 
 void buf_map_remove(uns proc_id) {
   TraceBufState &state = trace_buf_state[proc_id];
-  Addr line_addr = state.circ_buf[state.rdptr].st.instruction_addr & CLINE;
+  Addr line_addr = state.circ_buf[state.rdptr].instruction_addr & CLINE;
   auto it = state.buf_map.find(line_addr);
   assert(it != state.buf_map.end());
   if (it->second > 1) {
@@ -100,11 +100,10 @@ void buf_map_remove(uns proc_id) {
 // inst is next_offpath_pi, whose value fields (srcs, dests, ld_data) only ever hold zero, so only the
 // rest is written.
 void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_addr, ctype_pin_inst* inst) {
-  static const ctype_pin_inst_static nop_st = create_dummy_nop(0, WPNM_WP_VNOP, DUMMY_NOP_SIZE).st;
   const uint64_t pc = *off_path_addr;
   DecodedInst* d = decode_cache_find_fetched(proc_id, inst->decoded, pc, inst_uid);  // inst: the previous one
-  inst->st = d ? d->inst : nop_st;
-  inst->st.instruction_addr = pc;
+  set_inst_static(inst, d ? &d->inst : fake_nop_static(WPNM_WP_VNOP));
+  inst->instruction_addr = pc;
   inst->inst_uid = 0;
   inst->decoded = d;
   inst->exit = 0;
@@ -113,7 +112,7 @@ void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_a
   if (!d) {  // one op up to the next fetched instruction or the line end
     const uint64_t line_end = (pc | (ICACHE_LINE_SIZE - 1)) + 1;
     const uint64_t next = decode_cache_next_fetched(proc_id, pc + 1, line_end, inst_uid);
-    inst->st.size = next - pc;
+    inst->size = next - pc;
     STAT_EVENT(proc_id, WP_VNOP_RUN);
     if (next < line_end)
       STAT_EVENT(proc_id, WP_VNOP_EXIT);
@@ -207,7 +206,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
   uint64_t *off_path_addr_ = &off_path_addr[proc_id][bp_id];
   if (uop_generator_get_bom(proc_id)) {
     if (!off_path_mode_) {
-      const uint64_t pc = next_onpath_pi[proc_id].st.instruction_addr;  // the trace PC, before decode converts it
+      const uint64_t pc = next_onpath_pi[proc_id].instruction_addr;  // the trace PC, before decode converts it
       DecodedInst* decoded = next_onpath_pi[proc_id].decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
       if (decoded)
@@ -240,7 +239,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
     }
   }
   DEBUG(proc_id, "Fetch op is_on_path:%i on_path:%lx off_path:%lx\n", off_path_mode_,
-        next_onpath_pi[proc_id].st.instruction_addr, next_offpath_pi_->st.instruction_addr);
+        next_onpath_pi[proc_id].instruction_addr, next_offpath_pi_->instruction_addr);
 }
 
 void ext_trace_consume(uns proc_id, uns64 inst_uid) {
@@ -249,7 +248,7 @@ void ext_trace_consume(uns proc_id, uns64 inst_uid) {
 // the next op is a WPNM_WP_VNOP run
 Flag ext_trace_next_is_vnop(uns proc_id, uns bp_id) {
   return off_path_mode[proc_id][bp_id] && uop_generator_get_bom(proc_id) &&
-         next_offpath_pi[proc_id][bp_id].st.fake_inst_reason == WPNM_WP_VNOP;
+         next_offpath_pi[proc_id][bp_id].st->fake_inst_reason == WPNM_WP_VNOP;
 }
 
 Flag ext_trace_can_fetch_op(uns proc_id, uns bp_id) {
@@ -275,8 +274,8 @@ void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr)
   off_path_addr[proc_id][bp_id] = fetch_addr;
   off_path_generate_inst(proc_id, off_path_uid[proc_id][bp_id], &off_path_addr[proc_id][bp_id],
                          &next_offpath_pi[proc_id][bp_id]);
-  DEBUG(proc_id, "Redirect on-path:%lx off-path:%lx", next_onpath_pi[proc_id].st.instruction_addr,
-        next_offpath_pi[proc_id][bp_id].st.instruction_addr);
+  DEBUG(proc_id, "Redirect on-path:%lx off-path:%lx", next_onpath_pi[proc_id].instruction_addr,
+        next_offpath_pi[proc_id][bp_id].instruction_addr);
 }
 
 void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid) {
@@ -293,14 +292,14 @@ void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid) {
   } else
     ASSERT(proc_id, off_path_mode[proc_id][bp_id]);
   off_path_mode[proc_id][bp_id] = false;
-  DEBUG(proc_id, "Recover CF:%lx ", next_onpath_pi[proc_id].st.instruction_addr);
+  DEBUG(proc_id, "Recover CF:%lx ", next_onpath_pi[proc_id].instruction_addr);
 }
 
 void ext_trace_retire(uns proc_id, uns64 inst_uid) {
 }
 
 Addr ext_trace_next_fetch_addr(uns proc_id) {
-  return next_onpath_pi[proc_id].st.instruction_addr;
+  return next_onpath_pi[proc_id].instruction_addr;
 }
 
 void ext_trace_init() {
@@ -395,7 +394,7 @@ typedef struct basic_block_info {
     std::vector<ctype_pin_inst>::size_type size =
         ins_list.size() < rhs.ins_list.size() ? ins_list.size() : rhs.ins_list.size();
     for (unsigned i = 0; i < size; i++) {
-      if (ins_list[i].st.instruction_addr < rhs.ins_list[i].st.instruction_addr) {
+      if (ins_list[i].instruction_addr < rhs.ins_list[i].instruction_addr) {
         return true;
       }
     }
@@ -413,7 +412,7 @@ typedef struct basic_block_info {
     }
 
     for (unsigned i = 0; i < this->ins_list.size(); i++) {
-      if (this->ins_list[i].st.instruction_addr != bb.ins_list[i].st.instruction_addr) {
+      if (this->ins_list[i].instruction_addr != bb.ins_list[i].instruction_addr) {
         return true;
       }
     }
@@ -450,8 +449,8 @@ void output_counts(uint64_t num_of_segments, bb_counts counts_dynamic, bb_counts
       for (unsigned j = 0; j < i->second.size(); j++) {
         printf("[%ld]: size %ld, freq %ld\n", i->second[j].bb_id, i->second[j].ins_list.size(), i->second[j].freq);
         for (unsigned k = 0; k < i->second[j].ins_list.size(); k++) {
-          printf("%s: %u, %d\n", hexstr64s(i->second[j].ins_list[k].st.instruction_addr),
-                 i->second[j].ins_list[k].st.true_op_type, i->second[j].ins_list[k].last_inst_from_trace);
+          printf("%s: %u, %d\n", hexstr64s(i->second[j].ins_list[k].instruction_addr),
+                 i->second[j].ins_list[k].st->true_op_type, i->second[j].ins_list[k].last_inst_from_trace);
         }
       }
     }
@@ -522,19 +521,19 @@ void ext_trace_extract_basic_block_vectors() {
   ctype_pin_inst *inst = &next_onpath_pi[proc_id];
   int success = true;
 
-  printf("read from initialization: %p\n", (void*)(inst->st.instruction_addr));
+  printf("read from initialization: %p\n", (void*)(inst->instruction_addr));
 
   // continue till trace end
   while (success) {
     if (inst->actually_taken) {
-      ASSERT(proc_id, inst->st.cf_type);
-      op_taken_count[inst->st.cf_type]++;
+      ASSERT(proc_id, inst->st->cf_type);
+      op_taken_count[inst->st->cf_type]++;
     }
-    if (inst->instruction_next_addr != inst->st.instruction_addr + inst->st.size) {
-      if (!inst->st.cf_type && !inst->st.is_repeat && !inst->last_inst_from_trace) {
-        fprintf(stderr, "the cf change is not due to cf or rep or trace end at %p\n", (void*)inst->st.instruction_addr);
+    if (inst->instruction_next_addr != inst->instruction_addr + inst->size) {
+      if (!inst->st->cf_type && !inst->st->is_repeat && !inst->last_inst_from_trace) {
+        fprintf(stderr, "the cf change is not due to cf or rep or trace end at %p\n", (void*)inst->instruction_addr);
       }
-      ASSERT(proc_id, inst->st.cf_type || inst->st.is_repeat || inst->last_inst_from_trace);
+      ASSERT(proc_id, inst->st->cf_type || inst->st->is_repeat || inst->last_inst_from_trace);
     }
 
     // add to current basic block
@@ -545,15 +544,15 @@ void ext_trace_extract_basic_block_vectors() {
     // increment fetched count if it is fetched
     if (inst->fetched_instruction) {
       // increment unique inst frequency
-      footprint[inst->st.instruction_addr]++;
+      footprint[inst->instruction_addr]++;
       cur_bb.inst_count_fetched++;
     }
 
     // read the next instruction from the trace, which overwrites inst
     success = trace_read(proc_id, inst);
 
-    if (cur_bb.ins_list.back().st.is_repeat && !inst->st.is_repeat) {
-      ASSERT(proc_id, cur_bb.ins_list.back().st.instruction_addr != inst->st.instruction_addr);
+    if (cur_bb.ins_list.back().st->is_repeat && !inst->st->is_repeat) {
+      ASSERT(proc_id, cur_bb.ins_list.back().instruction_addr != inst->instruction_addr);
     }
 
     // decide if it's the end of current basic block
@@ -565,10 +564,10 @@ void ext_trace_extract_basic_block_vectors() {
     // note that the next inst is available if success
     // if so, find the frequency counter and increment
 
-    if (cur_bb.ins_list.back().st.cf_type || !success || (!cur_bb.ins_list.back().st.is_repeat && inst->st.is_repeat) ||
-        cur_bb.ins_list.back().st.is_repeat) {
+    if (cur_bb.ins_list.back().st->cf_type || !success ||
+        (!cur_bb.ins_list.back().st->is_repeat && inst->st->is_repeat) || cur_bb.ins_list.back().st->is_repeat) {
       std::unordered_map<uint64_t, basic_block_info>::iterator map_lookup =
-          bb_map.find(cur_bb.ins_list.front().st.instruction_addr);
+          bb_map.find(cur_bb.ins_list.front().instruction_addr);
 
       // std::ofstream cinstf;
       // cinstf.open("cinst.log", std::ofstream::out | std::ofstream::app);
@@ -584,7 +583,7 @@ void ext_trace_extract_basic_block_vectors() {
         cur_bb.bb_id = map_lookup->second.bb_id;
 
         // sanity check: are they the same?
-        auto bb_key = cur_bb.ins_list.front().st.instruction_addr;
+        auto bb_key = cur_bb.ins_list.front().instruction_addr;
         bool find = false;
         // bb_identity_map is cleared at segment boundary
         // so the sieze could be zero
@@ -604,7 +603,7 @@ void ext_trace_extract_basic_block_vectors() {
           if (bb_identity_map[bb_key].size() > 1) {
             for (uint i = 0; i < cur_bb.ins_list.size(); i++) {
               fprintf(stderr, "[%lu]: ad: %p, op: %d\n", map_lookup->second.bb_id,
-                      (void*)cur_bb.ins_list[i].st.instruction_addr, cur_bb.ins_list[i].st.true_op_type);
+                      (void*)cur_bb.ins_list[i].instruction_addr, cur_bb.ins_list[i].st->true_op_type);
             }
             fprintf(stderr, "DUP bb detected%s\n", success ? "" : " at trace end");
           }
@@ -621,17 +620,17 @@ void ext_trace_extract_basic_block_vectors() {
         counts_as_built.fetched_size += cur_bb.inst_count_fetched;
 
         // enter bb map
-        bb_map[cur_bb.ins_list.front().st.instruction_addr] = cur_bb;
+        bb_map[cur_bb.ins_list.front().instruction_addr] = cur_bb;
         // sanity check
         cur_bb.freq++;
-        bb_identity_map[cur_bb.ins_list.front().st.instruction_addr].push_back(cur_bb);
-        ASSERT(proc_id, bb_identity_map[cur_bb.ins_list.front().st.instruction_addr].size() == 1);
+        bb_identity_map[cur_bb.ins_list.front().instruction_addr].push_back(cur_bb);
+        ASSERT(proc_id, bb_identity_map[cur_bb.ins_list.front().instruction_addr].size() == 1);
 
         // fprintf(stderr, "======================\n");
         static int bb_built_count = 0;
         for (uint i = 0; i < cur_bb.ins_list.size(); i++) {
-          fprintf(stderr, "[%d]: ad: %p, op: %d\n", bb_built_count, (void*)cur_bb.ins_list[i].st.instruction_addr,
-                  cur_bb.ins_list[i].st.true_op_type);
+          fprintf(stderr, "[%d]: ad: %p, op: %d\n", bb_built_count, (void*)cur_bb.ins_list[i].instruction_addr,
+                  cur_bb.ins_list[i].st->true_op_type);
         }
         bb_built_count++;
         fprintf(stderr, "new bb detected: %d\n", bb_built_count);
@@ -738,7 +737,7 @@ void ext_trace_extract_basic_block_vectors() {
           fingerprint[cur_bb.bb_id] += to_last_vector_count;
         } else {
           // TRACE_BBV_DISTRIBUTED_MODE
-          fingerprint[cur_bb.ins_list.front().st.instruction_addr] += to_last_vector_count;
+          fingerprint[cur_bb.ins_list.front().instruction_addr] += to_last_vector_count;
         }
       }
 
@@ -774,7 +773,7 @@ void ext_trace_extract_basic_block_vectors() {
             fingerprint.insert(std::make_pair(cur_bb.bb_id, to_new_vector_count));
           } else {
             // TRACE_BBV_DISTRIBUTED_MODE
-            uint64_t bb_addr = cur_bb.ins_list.front().st.instruction_addr;
+            uint64_t bb_addr = cur_bb.ins_list.front().instruction_addr;
             fingerprint.insert(std::make_pair(bb_addr, to_new_vector_count));
           }
 

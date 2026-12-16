@@ -110,7 +110,7 @@ KNOB<UINT64> KnobFastForward(
 /*** globals ***/
 FILE* output_stream;
 
-ctype_pin_inst mailbox;
+Flat_Pin_Inst mailbox = {};
 bool           mailbox_full = false;
 
 bool    need_to_change_rip        = false;
@@ -179,7 +179,7 @@ ctype_pin_inst* pin_decoder_build_slot() {
   return &build;
 }
 ctype_pin_inst* pin_decoder_after_slot(ADDRINT iaddr) {
-  return mailbox_full && mailbox.st.instruction_addr == iaddr ? &mailbox : nullptr;
+  return mailbox_full && mailbox.instruction_addr == iaddr ? &mailbox : nullptr;
 }
 
 void dump_instruction() {
@@ -188,10 +188,10 @@ void dump_instruction() {
 
   ctype_pin_inst* info = pin_decoder_get_latest_inst();
   if(mailbox_full) {
-    mailbox.instruction_next_addr = info->st.instruction_addr;
+    mailbox.instruction_next_addr = info->instruction_addr;
     fwrite(&mailbox, sizeof(mailbox), 1, output_stream);
   }
-  mailbox      = *info;
+  mailbox = Flat_Pin_Inst(*info);
   mailbox_full = true;
 }
 
@@ -244,7 +244,6 @@ int main(int argc, char* argv[]) {
   trace_insts_left        = KnobTraceLen.Value();
   fast_forward_insts_left = KnobFastForward.Value();
 
-  init_ctype_pin_inst(&mailbox);
   pin_decoder_init(true, &std::cerr);
 
   TRACE_AddInstrumentFunction(insert_instrumentation, 0);

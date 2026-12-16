@@ -260,16 +260,15 @@ class TraceReaderPT : public TraceReader {
     d.is_roi_marker = XED_INS_Opcode(&xed) == XED_ICLASS_XCHG && XED_INS_OperandReg(&xed, 0) == XED_REG_RCX &&
                       XED_INS_OperandReg(&xed, 1) == XED_REG_RCX;
 
-    ctype_pin_inst cinst;
-    init_ctype_pin_inst(&cinst);
-    cinst.st.instruction_addr = line.pc;
+    ctype_pin_inst_static cinst = {};
+    cinst.instruction_addr = line.pc;
     fill_in_basic_info(&cinst, &xed);
     uint32_t max_op_width = add_dependency_info(&cinst, &xed);
     fill_in_simd_info(&cinst, &xed, max_op_width);
     apply_x87_bug_workaround(&cinst, &xed);
     fill_in_cf_info(&cinst, &xed);
     print_err_if_invalid(&cinst, &xed);
-    d.inst = cinst.st;
+    d.inst = cinst;
     return decode_cache_insert(proc_id_, line.pc, d);
   }
 
@@ -313,11 +312,11 @@ class TraceReaderPT : public TraceReader {
       bool changes_cf = inserted_nop ? false : orig_changes_cf;
       bool incorrect_branch = !inserted_nop && orig_is_direct_br && next_line.pc != orig_direct_target &&
                               next_line.pc != (ins.pc + orig_size);
-      uint8_t prior_size = inserted_nop ? patch_inst_.st.size : orig_size;
+      uint8_t prior_size = inserted_nop ? patch_inst_.size : orig_size;
 
       if (_prior.valid && (!changes_cf || orig_is_syscall || incorrect_branch) &&
           next_line.pc != _prior.pc + prior_size) {
-        patch_inst_ = create_dummy_jump(_prior.pc, next_line.pc, XED_ICLASS_JMP);
+        patch_inst_ = create_dummy_jump(_prior.pc, next_line.pc);
         _prior.info = &patch_inst_;
         _prior.fake_inst = true;
         inserted_nop = false;
@@ -360,7 +359,7 @@ class TraceReaderPT : public TraceReader {
     }
     if (_prior.valid) {
       if (_prior.fake_inst)
-        _prior.taken = _info.pc != (_prior.pc + _prior.info->st.size);
+        _prior.taken = _info.pc != (_prior.pc + _prior.info->size);
       else
         _prior.taken = _info.pc != (_prior.pc + _prior.decoded->inst.size);
     }

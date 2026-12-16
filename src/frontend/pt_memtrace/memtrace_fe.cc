@@ -82,36 +82,36 @@ void fill_in_dynamic_info(uns proc_id, ctype_pin_inst* info, const InstInfo* ins
   uint8_t ld = 0;
   uint8_t st = 0;
 
-  info->st.instruction_addr = insi->pc;
+  info->instruction_addr = insi->pc;
   info->instruction_next_addr = insi->target;
   info->actually_taken = insi->taken;
   // For direct branches, fill_in_cf_info already set branch_target to the
-  // static destination in the cached ctype_pin_inst.  Preserve it so the
+  // static destination in the decode cache.  Preserve it so the
   // BTB/predictor sees the correct target even for not-taken CBRs.
   // Indirect branches have a different target on every execution, so always
   // use the dynamic target from the trace.
   // For REGDEPS CBRs not yet observed taken, branch_target is still 0; mark
   // it ADDR_INVALID so downstream code never silently uses the fall-through.
-  if (info->st.cf_type == CF_CBR) {
+  if (info->st->cf_type == CF_CBR) {
     // CBR: preserve static target from fill_in_cf_info / learning cache.
     // If still unknown (REGDEPS, never seen taken), mark ADDR_INVALID.
-    if (info->st.branch_target == 0) {
+    if (info->branch_target == 0) {
       if (!insi->taken)
-        info->st.branch_target = ADDR_INVALID;
+        info->branch_target = ADDR_INVALID;
       else
-        info->st.branch_target = insi->target;
+        info->branch_target = insi->target;
     }
   } else {
     // Everything else (BR, CALL, IBR, ICALL, RET, ICO, SYS, non-CF):
     // always use the dynamic target — covers indirect branches whose
     // target varies, and direct branches/jitted code whose target may change.
-    info->st.branch_target = insi->target;
+    info->branch_target = insi->target;
   }
   info->inst_uid = ins_id[proc_id];
   info->last_inst_from_trace = insi->last_inst_from_trace;
   info->fetched_instruction = insi->fetched_instruction;
 
-  if (info->st.cf_type == CF_RET)
+  if (info->st->cf_type == CF_RET)
     info->actually_taken = 1;
 
 #ifdef PRINT_INSTRUCTION_INFO
@@ -121,18 +121,18 @@ void fill_in_dynamic_info(uns proc_id, ctype_pin_inst* info, const InstInfo* ins
   std::cout << " uid " << std::dec << info->inst_uid << std::endl;
 #endif
 
-  assert(info->st.size);
+  assert(info->size);
 
   if (insi->mem_is_rd[0] || insi->mem_is_rd[1])
-    assert(info->st.num_ld);
+    assert(info->num_ld);
   if (insi->mem_is_wr[0] || insi->mem_is_wr[1])
-    assert(info->st.num_st);
+    assert(info->num_st);
 
   if (!insi->mem_is_rd[0] && !insi->mem_is_rd[1]) {
-    info->st.num_ld = 0;
+    info->num_ld = 0;
   }
   if (!insi->mem_is_wr[0] && !insi->mem_is_wr[1]) {
-    info->st.num_st = 0;
+    info->num_st = 0;
   }
 
   for (uint8_t op = 0; op < 2; op++) {
@@ -165,7 +165,7 @@ int ffwd(uns proc_id, const ctype_pin_inst_static* pi) {
 }
 
 int roi(const ctype_pin_inst* pi) {
-  return is_xchg_rcx_rcx(&pi->st) ? 1 : 0;
+  return is_xchg_rcx_rcx(pi->st) ? 1 : 0;
 }
 
 int memtrace_trace_read(int proc_id, ctype_pin_inst* next_onpath_pi) {
@@ -209,8 +209,10 @@ int memtrace_trace_read(int proc_id, ctype_pin_inst* next_onpath_pi) {
   // processInst / processDrIsaInst and cached in the decode cache (decode_cache.h).
   assert(insi->static_info != nullptr);
   memset(next_onpath_pi, 0, sizeof(ctype_pin_inst));
-  next_onpath_pi->st = *insi->static_info;
-  if (!insi->static_info->is_trace_patch)
+  set_inst_static(next_onpath_pi, insi->static_info);
+  if (insi->static_info->is_trace_patch)
+    next_onpath_pi->size = insi->patch_size;
+  else
     next_onpath_pi->decoded = const_cast<DecodedInst*>(insi->decoded);  // static_info is its inst
   fill_in_dynamic_info(proc_id, next_onpath_pi, insi);
 
@@ -219,13 +221,13 @@ int memtrace_trace_read(int proc_id, ctype_pin_inst* next_onpath_pi) {
       pcprof_fe_event(proc_id, next_onpath_pi->inst_uid, PCPROF_EV_SYSCALL, pcprof_pending_syscall);
       pcprof_pending_syscall = -1;
     }
-    if (next_onpath_pi->st.scarab_marker_roi_begin)
+    if (next_onpath_pi->st->scarab_marker_roi_begin)
       pcprof_fe_event(proc_id, next_onpath_pi->inst_uid, PCPROF_EV_MARK_BEGIN, 0);
-    else if (next_onpath_pi->st.scarab_marker_roi_end)
+    else if (next_onpath_pi->st->scarab_marker_roi_end)
       pcprof_fe_event(proc_id, next_onpath_pi->inst_uid, PCPROF_EV_MARK_END, 0);
   }
 
-  if (ROI_MARKER_DUMP && next_onpath_pi->st.scarab_marker_roi_begin == true) {
+  if (ROI_MARKER_DUMP && next_onpath_pi->st->scarab_marker_roi_begin == true) {
     // Windowed runs (memtrace_roi_begin / trace_bbv segments) can start inside
     // a marked region: a BEGIN while already began means we missed the END
     // (outside the window). Re-arm instead of asserting.
@@ -234,7 +236,7 @@ int memtrace_trace_read(int proc_id, ctype_pin_inst* next_onpath_pi) {
     std::cout << "Reached roi dump begin marker, reset stats" << std::endl;
     reset_stats(TRUE);
     roi_dump_began = TRUE;
-  } else if (ROI_MARKER_DUMP && next_onpath_pi->st.scarab_marker_roi_end == true) {
+  } else if (ROI_MARKER_DUMP && next_onpath_pi->st->scarab_marker_roi_end == true) {
     if (!roi_dump_began) {
       // Window started mid-region: END without a seen BEGIN. Ignore.
       std::cout << "Warning: roi end marker without begin (windowed run?); ignoring" << std::endl;

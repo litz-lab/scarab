@@ -25,8 +25,10 @@
  *
  *   ADDR(A[B[i]]) = (B[i] << shift) + base                          (paper Eq. 2)
  *
- *   1. Stream: a load PC that reads B one element at a time (PREF_IMP_STREAM_THRESH
- *      consecutive +size accesses) is an index stream. One PT entry per load PC.
+ *   1. Stream: a load PC that reads B at a fixed stride (PREF_IMP_STREAM_THRESH consecutive
+ *      accesses that move by +size, or by the same delta as the one before) is an index
+ *      stream: B may be a field of an array of structs (SSSP: WNode.v, 4B every 8B).
+ *      One PT entry per load PC.
  *   2. IPD: record two index values B[i], B[i+1] and the L1 misses (from any PC) that
  *      follow each. On the next index access, a base = miss - (B[k] << shift) shared by
  *      both (same shift) is the pattern; on failure, retry with the next two values.
@@ -116,6 +118,8 @@ typedef struct Imp_Entry_struct {
   Addr pc;
   Counter last_use;  // LRU
   Addr last_va;      // stream
+  int64 last_delta;  // address delta of the last access
+  int64 stride;      // delta of the last access that counted as stream: B[i+1] - B[i]
   uns stream_hits;
   Flag found;  // pattern
   int shift;
@@ -440,8 +444,12 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
 
   e->last_use = cycle_count;
 
-  /* 1. stream: same PC, next element */
-  e->stream_hits = (va == e->last_va + size) ? e->stream_hits + 1 : 0;
+  /* 1. stream: same PC, next element (+size) or the same stride as last time */
+  const int64 delta = (int64)(va - e->last_va);
+  e->stream_hits = (e->last_va && delta && (delta == (int64)size || delta == e->last_delta)) ? e->stream_hits + 1 : 0;
+  if (e->stream_hits)
+    e->stride = delta;
+  e->last_delta = delta;
   e->last_va = va;
 
   if ((!e->found && e->stream_hits < PREF_IMP_STREAM_THRESH) || size > 8)
@@ -464,7 +472,7 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
     if (!pat->found || pat->hit_cnt < IMP_CONF_THRESH)
       continue;
 
-    const Imp_Pending p = {va + e->dist * size, size, pat};
+    const Imp_Pending p = {va + e->dist * e->stride, size, pat};
 
     if (!imp_line_ready(proc_id, p.va) || !imp_issue(proc_id, &p))
       imp_pend[imp_pend_next++ % IMP_PENDING] = p;

@@ -978,6 +978,10 @@ int reg_table_alloc(struct reg_table* reg_table, Op* op, int parent_reg_id, uns 
 
   // get the entry from the free list and write the metadata
   struct reg_table_entry* entry;
+  if (op->micro_fused) {  // the register also holds the next uop's result
+    const Op* alu = op_inst_uop(op, op->uop->uop_seq_num + 1);
+    size = size <= 4 && alu->uop->dests[alu->ld_fused_dst - 1].size == 4 ? 4 : 8;
+  }
   // a 1/2-byte GPR write keeps the old upper bits; a TMP has none
   Flag is_tmp = parent_reg_id >= REG_TMP0 && parent_reg_id <= REG_TMP4;
   Flag pack = REG_TABLE_INTEGER_PACK && reg_table->reg_type == REG_FILE_REG_TYPE_GENERAL_PURPOSE &&
@@ -1148,8 +1152,6 @@ void reg_renaming_scheme_realistic_init(void) {
           "--reg_renaming_tmp_release needs the realistic renaming scheme\n");
   ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
           "--reg_table_integer_pack needs the realistic renaming scheme\n");
-  ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK || !MICRO_FUSION,
-          "a fused 64-bit result would not fit its load's 32-bit half\n");
   // when packing, each integer register is two half entries
   int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {
       REG_TABLE_INTEGER_PHYSICAL_SIZE * (REG_TABLE_INTEGER_PACK ? 2 : 1), REG_TABLE_VECTOR_PHYSICAL_SIZE,

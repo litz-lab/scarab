@@ -44,13 +44,13 @@ UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 // PinPlay restores the pinball's pages as rwx: every segment is put back to the permissions in its program header,
 // so a wrong-path store into code faults (and is handled) instead of changing the code.
 static std::map<ADDRINT, ADDRINT> app_images;
-// Where the routines of the app's images start (their symbols): the instruction boundaries of a routine follow from
-// decoding it from there.
-static std::set<ADDRINT> rtn_starts;
+// Where the routines (functions) of the app's images start, from their symbols. A routine's start is a known
+// instruction start: decoding from there gives the starts of the routine's other instructions.
+static std::set<ADDRINT> routine_starts;
 void app_image_load(IMG img, void*) {
   for (SEC sec = IMG_SecHead(img); SEC_Valid(sec); sec = SEC_Next(sec))
     for (RTN rtn = SEC_RtnHead(sec); RTN_Valid(rtn); rtn = RTN_Next(rtn))
-      rtn_starts.insert(RTN_Address(rtn));
+      routine_starts.insert(RTN_Address(rtn));
   std::vector<Elf64_Phdr> phdrs;
   if (FILE* f = fopen(IMG_Name(img).c_str(), "rb")) {
     Elf64_Ehdr eh;
@@ -137,9 +137,9 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   };
   // decode addr's routine from its start: ip passes addr if addr is inside one of its instructions
   ADDRINT ip = addr;
-  auto rtn = rtn_starts.upper_bound(addr);
-  if (fetchable(addr) && rtn != rtn_starts.begin())
-    ip = *std::prev(rtn);
+  auto next_routine = routine_starts.upper_bound(addr);
+  if (fetchable(addr) && next_routine != routine_starts.begin())
+    ip = *std::prev(next_routine);  // the start of addr's routine
   while (ip < addr && decodes(ip))
     ip += xed_decoded_inst_get_length(&xedd);
   if (!fetchable(addr)) {

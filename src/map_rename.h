@@ -116,6 +116,7 @@ struct reg_table_entry {
 
   // reference num for shared physical registers
   int num_refs;  // the number of in-flight operands using this entry
+  uns8 tmp_readers;  // --reg_renaming_tmp_release: uops of the writing instruction still to commit that read this TMP
 
   // consumer counter
   int onpath_consumers_num;   // the number of registered (at rename) consumers of a registers

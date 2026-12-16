@@ -106,6 +106,7 @@
 --zero_idiom                        1
 --reg_table_integer_physical_size   280
 --reg_table_vector_physical_size    332
+--reg_renaming_tmp_release          1
 
 ### Issue Stage
 --rs_fill_width                 0

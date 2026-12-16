@@ -63,7 +63,7 @@ class Fake_Scarab {
   std::unique_ptr<Server> server_communicator_ = nullptr;
 
   ScarabOpBuffer_type op_buffer_ = {};
-  std::deque<compressed_op> fetched_ops_ = {};
+  std::deque<Flat_Pin_Inst> fetched_ops_ = {};
 };
 
 }  // namespace testing

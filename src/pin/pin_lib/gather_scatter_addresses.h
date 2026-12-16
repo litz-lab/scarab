@@ -109,7 +109,7 @@ void set_gather_scatter_memory_operand_info(const ADDRINT        iaddr,
                                             const uint32_t       scale,
                                             const bool operandReadOnly,
                                             const bool operandWritenOnly);
-void finalize_scatter_info(const ADDRINT iaddr, ctype_pin_inst* info);
+void finalize_scatter_info(const ADDRINT iaddr, ctype_pin_inst_static* info);
 void init_reg_xed_to_pin_map();
 
 #endif  // __SCATTER_H__

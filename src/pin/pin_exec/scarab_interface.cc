@@ -39,7 +39,7 @@ void insert_scarab_op_in_buffer(compressed_op& cop) {
 
 bool scarab_buffer_ends_at_cf() {
   return lazy_ctxt && !scarab_op_buffer.empty() &&
-         (scarab_op_buffer.back().st.cf_type != NOT_CF || scarab_op_buffer.back().st.is_repeat);
+         (inst_cf_type(&scarab_op_buffer.back()) != NOT_CF || scarab_op_buffer.back().st->is_repeat);
 }
 
 bool scarab_buffer_full() {

@@ -634,22 +634,23 @@ PATCH_REP:
       //
       // Note bar_type BAR_FETCH is only legal together with CF_SYS: bp.c
       // asserts !(bar_type & BAR_FETCH) on every non-CF_SYS control flow op.
-      ctx_switch_barrier_ = create_dummy_jump(_prior->pc, _info->pc, XED_ICLASS_SYSCALL);
-      // create_dummy_jump() hardcodes a 5-byte size.  Keep the real size so the
-      // barrier's fall-through (addr + inst_size) stays the true fall-through:
+      static const ctype_pin_inst_static ctx_switch_barrier = [] {
+        ctype_pin_inst_static st = *fake_jump_static();
+        st.true_op_type = XED_ICLASS_SYSCALL;
+        // a real instruction whose semantics are being replaced, not wrong-path filler
+        st.fake_inst = 0;
+        st.fake_inst_reason = WPNM_NOT_IN_WPNM;
+        st.is_trace_patch = 1;
+        st.cf_type = CF_SYS;
+        st.is_ifetch_barrier = 1;
+        strcpy(st.pin_iclass, "CTX_SWITCH");
+        return st;
+      }();
+      _prior->static_info = &ctx_switch_barrier;
+      // Keep the real size so the barrier's fall-through (addr + inst_size) stays the true fall-through:
       // the FT continuity check accepts it as an alternative to npc, and the
       // icache/fetch-boundary logic works in real instruction bytes.
-      ctx_switch_barrier_.st.size = prior_isize;
-      // create_dummy_jump() marks its product a fake instruction; this one is a
-      // real instruction whose semantics are being replaced, not wrong-path
-      // filler, so clear that and the reason with it.
-      ctx_switch_barrier_.st.fake_inst = 0;
-      ctx_switch_barrier_.st.fake_inst_reason = WPNM_NOT_IN_WPNM;
-      ctx_switch_barrier_.st.is_trace_patch = 1;
-      ctx_switch_barrier_.st.cf_type = CF_SYS;
-      ctx_switch_barrier_.st.is_ifetch_barrier = 1;
-      strcpy(ctx_switch_barrier_.st.pin_iclass, "CTX_SWITCH");
-      _prior->static_info = &ctx_switch_barrier_.st;
+      _prior->patch_size = prior_isize;
       _prior->taken = true;
       _prior->mem_addr[0] = 0;
       _prior->mem_addr[1] = 0;
@@ -690,9 +691,13 @@ PATCH_REP:
       }
     } else if (_prior->pc && non_seq &&
                (!is_rep || (_prior->pc != _info->pc && (_prior->pc + prior_isize) != _info->pc))) {
-      gap_patch_jmp_ = create_dummy_jump(_prior->pc, _info->pc, XED_ICLASS_JMP);
-      gap_patch_jmp_.st.is_trace_patch = 1;
-      _prior->static_info = &gap_patch_jmp_.st;
+      static const ctype_pin_inst_static gap_patch_jmp = [] {
+        ctype_pin_inst_static st = *fake_jump_static();
+        st.is_trace_patch = 1;
+        return st;
+      }();
+      _prior->static_info = &gap_patch_jmp;
+      _prior->patch_size = DUMMY_JUMP_SIZE;
       _prior->target = _info->pc;
       _prior->taken = true;
       _prior->mem_addr[0] = 0;
@@ -720,19 +725,19 @@ PATCH_REP:
   return complete;
 }
 
-uint32_t TraceReaderMemtrace::add_dependency_info(ctype_pin_inst* info, instr_t* drinst) {
+uint32_t TraceReaderMemtrace::add_dependency_info(ctype_pin_inst_static* info, instr_t* drinst) {
   uint32_t max_op_width = 1;
-  info->st.ld_size = 8;
-  info->st.st_size = 8;
+  info->ld_size = 8;
+  info->st_size = 8;
   bool two_ops_first = true;
-  uint32_t mem_regs = info->st.num_ld + info->st.num_st;
+  uint32_t mem_regs = info->num_ld + info->num_st;
 
   assert(mem_regs < 3);
-  assert(!info->st.num_src_regs);
-  assert(!info->st.num_dst_regs);
-  assert(!info->st.num_ld1_addr_regs);
-  assert(!info->st.num_ld2_addr_regs);
-  assert(!info->st.num_st_addr_regs);
+  assert(!info->num_src_regs);
+  assert(!info->num_dst_regs);
+  assert(!info->num_ld1_addr_regs);
+  assert(!info->num_ld2_addr_regs);
+  assert(!info->num_st_addr_regs);
 
   /* Handle register sources. The Google traces do not contain info about
      whether operands are memory operands or regular register ops. We do some
@@ -746,7 +751,7 @@ uint32_t TraceReaderMemtrace::add_dependency_info(ctype_pin_inst* info, instr_t*
 
       if (mem_regs == 0) {
         add_reg(info, SRC_REGS, scarab_reg);  // regular src register
-      } else if (info->st.num_ld && info->st.num_st) {
+      } else if (info->num_ld && info->num_st) {
         if (two_ops_first) {
           add_reg(info, (Reg_Array_Id)(LD1_ADDR_REGS), scarab_reg);
           two_ops_first = false;
@@ -755,10 +760,10 @@ uint32_t TraceReaderMemtrace::add_dependency_info(ctype_pin_inst* info, instr_t*
           add_reg(info, (Reg_Array_Id)(ST_ADDR_REGS), scarab_reg);
           mem_regs--;
         }
-      } else if (info->st.num_ld) {
+      } else if (info->num_ld) {
         add_reg(info, (Reg_Array_Id)(LD1_ADDR_REGS), scarab_reg);
         mem_regs--;
-      } else if (info->st.num_st) {
+      } else if (info->num_st) {
         add_reg(info, (Reg_Array_Id)(ST_ADDR_REGS), scarab_reg);
         mem_regs--;
       }
@@ -777,9 +782,9 @@ uint32_t TraceReaderMemtrace::add_dependency_info(ctype_pin_inst* info, instr_t*
 
   /* REGDEPS carries arithmetic flags only as read/write bits; model them as the ZPS flags reg. */
   uint arith_flags = instr_get_arith_flags(drinst, DR_QUERY_DEFAULT);
-  if (TESTANY(EFLAGS_READ_ARITH, arith_flags) && info->st.num_src_regs < MAX_SRC_REGS_NUM)
+  if (TESTANY(EFLAGS_READ_ARITH, arith_flags) && info->num_src_regs < MAX_SRC_REGS_NUM)
     add_reg(info, SRC_REGS, SCARAB_REG_ZPS);
-  if (TESTANY(EFLAGS_WRITE_ARITH, arith_flags) && info->st.num_dst_regs < MAX_DST_REGS_NUM)
+  if (TESTANY(EFLAGS_WRITE_ARITH, arith_flags) && info->num_dst_regs < MAX_DST_REGS_NUM)
     add_reg(info, DST_REGS, SCARAB_REG_ZPS);
 
   return max_op_width;
@@ -832,53 +837,54 @@ const uint CAT_FP_STORE_SIMD = DR_INSTR_CATEGORY_FP | DR_INSTR_CATEGORY_STORE | 
 const uint CAT_MOVE = DR_INSTR_CATEGORY_MOVE;
 const uint CAT_SIMD = DR_INSTR_CATEGORY_SIMD;
 
-void TraceReaderMemtrace::fill_in_basic_info(ctype_pin_inst* info, instr_t* drinst, size_t size, trace_type_t type) {
+void TraceReaderMemtrace::fill_in_basic_info(ctype_pin_inst_static* info, instr_t* drinst, size_t size,
+                                             trace_type_t type) {
   uint cat = instr_get_category(drinst);
   xed_iclass_enum_t iclass = XED_ICLASS_INVALID;
-  info->st.cf_type = NOT_CF;
-  info->st.lane_width_bytes = instr_get_operation_size(drinst);
-  info->st.num_simd_lanes = 4;  // Guess
-  info->st.num_st = (cat & DR_INSTR_CATEGORY_STORE) ? 1 : 0;
-  info->st.num_ld = (cat & DR_INSTR_CATEGORY_LOAD) ? 1 : 0;
-  info->st.is_fp = (cat & DR_INSTR_CATEGORY_FP) ? 1 : 0;
-  info->st.is_simd = (cat & DR_INSTR_CATEGORY_SIMD) ? 1 : 0;
+  info->cf_type = NOT_CF;
+  info->lane_width_bytes = instr_get_operation_size(drinst);
+  info->num_simd_lanes = 4;  // Guess
+  info->num_st = (cat & DR_INSTR_CATEGORY_STORE) ? 1 : 0;
+  info->num_ld = (cat & DR_INSTR_CATEGORY_LOAD) ? 1 : 0;
+  info->is_fp = (cat & DR_INSTR_CATEGORY_FP) ? 1 : 0;
+  info->is_simd = (cat & DR_INSTR_CATEGORY_SIMD) ? 1 : 0;
 
   /* Reverse-engineer XED_ICLASS from the limited amount of information
      that the filtered Google traces provide */
   if (cat & DR_INSTR_CATEGORY_BRANCH) {
     switch (type) {
       case TRACE_TYPE_INSTR_DIRECT_JUMP:
-        info->st.cf_type = CF_BR;
+        info->cf_type = CF_BR;
         iclass = XED_ICLASS_JMP;
         break;
       case TRACE_TYPE_INSTR:  // For some branches, DRINST does not state type, they seem to be direct jumps
       case TRACE_TYPE_INSTR_INDIRECT_JUMP:
-        info->st.cf_type = CF_IBR;
+        info->cf_type = CF_IBR;
         iclass = XED_ICLASS_JMP;
         break;
       case TRACE_TYPE_INSTR_CONDITIONAL_JUMP:
       case TRACE_TYPE_INSTR_TAKEN_JUMP:
       case TRACE_TYPE_INSTR_UNTAKEN_JUMP:
-        info->st.cf_type = CF_CBR;
+        info->cf_type = CF_CBR;
         iclass = XED_ICLASS_JNZ;
         break;
       case TRACE_TYPE_INSTR_DIRECT_CALL:
-        info->st.cf_type = CF_CALL;
+        info->cf_type = CF_CALL;
         iclass = XED_ICLASS_CALL_NEAR;
         break;
       case TRACE_TYPE_INSTR_INDIRECT_CALL:
-        info->st.cf_type = CF_ICALL;
+        info->cf_type = CF_ICALL;
         iclass = XED_ICLASS_CALL_NEAR;
         break;
       case TRACE_TYPE_INSTR_RETURN:
-        info->st.cf_type = CF_RET;
+        info->cf_type = CF_RET;
         iclass = XED_ICLASS_RET_NEAR;
         break;
       default:
         printf("fill_in_basic_info: branch with unknown trace type %d at pc=0x%lx cat=0x%x size=%u\n", (int)type,
-               (unsigned long)info->st.instruction_addr, (unsigned)cat, (unsigned)size);
+               (unsigned long)info->instruction_addr, (unsigned)cat, (unsigned)size);
         fflush(stdout);
-        info->st.cf_type = CF_CBR;
+        info->cf_type = CF_CBR;
         iclass = XED_ICLASS_JNZ;
         assert(0);
         break;
@@ -967,27 +973,27 @@ void TraceReaderMemtrace::fill_in_basic_info(ctype_pin_inst* info, instr_t* drin
     }
   }
 
-  info->st.size = size;
-  assert(info->st.size);
-  info->st.true_op_type = 0;
-  info->st.op_type = iclass_to_scarab(iclass).opcode;
-  info->st.is_string = false;
-  info->st.is_call = false;
-  info->st.is_move = (iclass == XED_ICLASS_MOV);
-  info->st.is_prefetch = false;
-  info->st.has_push = false;
-  info->st.has_pop = false;
-  info->st.is_lock = false;
-  info->st.is_repeat = false;
-  info->st.is_gather_scatter = false;
+  info->size = size;
+  assert(info->size);
+  info->true_op_type = 0;
+  info->op_type = iclass_to_scarab(iclass).opcode;
+  info->is_string = false;
+  info->is_call = false;
+  info->is_move = (iclass == XED_ICLASS_MOV);
+  info->is_prefetch = false;
+  info->has_push = false;
+  info->has_pop = false;
+  info->is_lock = false;
+  info->is_repeat = false;
+  info->is_gather_scatter = false;
 
   uint64_t lsb, msb;  // st is packed: no pointers into it
   drIsaKeyBytes(drinst, &lsb, &msb);
-  info->st.inst_binary_lsb = lsb;
-  info->st.inst_binary_msb = msb;
+  info->inst_binary_lsb = lsb;
+  info->inst_binary_msb = msb;
 
-  info->st.scarab_marker_roi_begin = false;
-  info->st.scarab_marker_roi_end = false;
+  info->scarab_marker_roi_begin = false;
+  info->scarab_marker_roi_end = false;
 }
 
 // The key bytes of a DR_ISA instruction, as its decode-cache entry stores them: encoding bytes 0..7 in
@@ -1043,12 +1049,11 @@ void TraceReaderMemtrace::processDrIsaInst(InstInfo* _info, bool has_another_mem
   DecodedInst* decoded = lookupDecoded(predecoded);
   if (decoded == nullptr) {
     assert(predecoded != nullptr);
-    ctype_pin_inst cinst = {};
+    ctype_pin_inst_static cinst = {};
 
     fill_in_basic_info(&cinst, predecoded, mt_ref_.instr.size, mt_ref_.instr.type);
     add_dependency_info(&cinst, predecoded);
-    decoded =
-        decode_cache_insert(proc_id_, mt_ref_.instr.addr, {cinst.st, cinst.st.num_ld + cinst.st.num_st, false, false});
+    decoded = decode_cache_insert(proc_id_, mt_ref_.instr.addr, {cinst, cinst.num_ld + cinst.num_st, false, false});
   }
 
   mt_mem_ops_ = decoded->num_mem_ops;
@@ -1084,7 +1089,7 @@ void TraceReaderMemtrace::processInst(InstInfo* _info) {
 
   DecodedInst* decoded = lookupDecoded();
   if (decoded == nullptr) {
-    // XED decode into a stack-local inst (only the ctype_pin_inst is cached)
+    // XED decode into a stack-local inst (only the ctype_pin_inst_static is cached)
     xed_decoded_inst_t xed_inst;
     xed_decoded_inst_zero_set_mode(&xed_inst, &xed_state_);
     uint8_t* loc = nullptr;
@@ -1131,10 +1136,9 @@ void TraceReaderMemtrace::processInst(InstInfo* _info) {
 
     bool is_rep = xed_decoded_inst_get_attribute(xed_ins, XED_ATTRIBUTE_REP) > 0;
 
-    // Build the ctype_pin_inst
-    ctype_pin_inst cinst;
-    init_ctype_pin_inst(&cinst);
-    cinst.st.instruction_addr = mt_ref_.instr.addr;
+    // Build the ctype_pin_inst_static
+    ctype_pin_inst_static cinst = {};
+    cinst.instruction_addr = mt_ref_.instr.addr;
 
     ::fill_in_basic_info(&cinst, xed_ins);
     if (XED_INS_IsVgather(xed_ins) || XED_INS_IsVscatter(xed_ins)) {
@@ -1147,7 +1151,7 @@ void TraceReaderMemtrace::processInst(InstInfo* _info) {
     apply_x87_bug_workaround(&cinst, xed_ins);
     fill_in_cf_info(&cinst, xed_ins);
 
-    decoded = decode_cache_insert(proc_id_, mt_ref_.instr.addr, {cinst.st, n_used_mem_ops, unknown_type, is_rep});
+    decoded = decode_cache_insert(proc_id_, mt_ref_.instr.addr, {cinst, n_used_mem_ops, unknown_type, is_rep});
   }
 
   mt_mem_ops_ = decoded->num_mem_ops;

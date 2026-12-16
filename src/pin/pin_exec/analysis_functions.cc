@@ -457,7 +457,7 @@ void add_right_path_exec_br(const CONTEXT* ctxt) {
   // Create dummy jmp
   ADDRINT eip;
   PIN_GetContextRegval(ctxt, REG_INST_PTR, (UINT8*)&eip);
-  compressed_op cop = create_dummy_jump(saved_excp_next_eip, eip, 0);
+  compressed_op cop = create_dummy_jump(saved_excp_next_eip, eip);
   cop.inst_uid      = uid_ctr;
   DBG_PRINT(uid_ctr, dbg_print_start_uid, dbg_print_end_uid,
             "Prev EIPs %lx, %lx\n", saved_excp_eip, saved_excp_next_eip);
@@ -499,7 +499,7 @@ ctype_pin_inst* pin_decoder_build_slot() {
 // a faulting op, whose AFTER never runs, keeps zeros.
 ctype_pin_inst* pin_decoder_after_slot(ADDRINT iaddr) {
   compressed_op& staged = scarab_op_buffer.staged();
-  return op_mailbox_full && staged.st.instruction_addr == iaddr ? &staged : nullptr;
+  return op_mailbox_full && staged.instruction_addr == iaddr ? &staged : nullptr;
 }
 
 void before_ins_no_mem(const CONTEXT* ctxt) {

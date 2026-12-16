@@ -80,7 +80,7 @@ struct Pin_Op_Buffer {
   compressed_op mailbox, build;
   compressed_op& staged() { return mailbox; }
   compressed_op& build_slot() { return build; }
-  void push_back(const compressed_op& op) { ops.push_back(op); }
+  void push_back(const compressed_op& op) { ops.push_back(Flat_Pin_Inst(op)); }
   compressed_op& back() { return ops.back(); }
   size_t size() const { return ops.size(); }
   void clear() { ops.clear(); }

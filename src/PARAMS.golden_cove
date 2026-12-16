@@ -103,6 +103,7 @@
 # register renaming table
 --reg_renaming_scheme               1
 --reg_renaming_move_eliminate       1
+--zero_idiom                        1
 --reg_table_integer_physical_size   280
 --reg_table_vector_physical_size    332
 

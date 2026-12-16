@@ -116,6 +116,26 @@ static bool ends_trace(const xed_decoded_inst_t* xedd) {
 // system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
 // An address inside an instruction of its function does not run: its bytes are no code the compiler emitted, and PIN
 // asserts compiling some of what they decode to (an APX register, a 64-bit moffs).
+// measurement-only: cost of finding instruction starts, appended to <OUTPUT_DIR>/wpwalk.txt
+extern __attribute__((weak)) char* OUTPUT_DIR;
+static UINT64 ww_checks, ww_decodes, ww_tsc, ww_inside, ww_max;
+static void ww_report(UINT64 now) {
+  static UINT64 first = now, last = 0;
+  if (now - last < 60000000000ULL && ww_checks % 5000)
+    return;
+  last = now;
+  if (!&OUTPUT_DIR || !OUTPUT_DIR)
+    return;
+  char path[4096];
+  snprintf(path, sizeof path, "%s/wpwalk.txt", OUTPUT_DIR);
+  if (FILE* f = fopen(path, "a")) {
+    fprintf(f, "uid %llu ff %d functions %llu checks %llu decodes %llu max %llu inside %llu walk_tsc %llu elapsed_tsc %llu\n",
+            (unsigned long long)uid_ctr, (int)(fast_forward_count != 0), (unsigned long long)func_starts.size(),
+            (unsigned long long)ww_checks, (unsigned long long)ww_decodes, (unsigned long long)ww_max,
+            (unsigned long long)ww_inside, (unsigned long long)ww_tsc, (unsigned long long)(now - first));
+    fclose(f);
+  }
+}
 static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
   addr = ADDR_MASK(addr);
@@ -140,8 +160,17 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   auto next_func = func_starts.upper_bound(addr);
   if (fetchable(addr) && next_func != func_starts.begin())
     ip = *std::prev(next_func);  // the start of addr's function
-  while (ip < addr && decodes(ip))
+  const UINT64 ww_t0 = __builtin_ia32_rdtsc();
+  UINT64 ww_n = 0;
+  for (; ip < addr && decodes(ip); ww_n++)
     ip += xed_decoded_inst_get_length(&xedd);
+  const UINT64 ww_t1 = __builtin_ia32_rdtsc();
+  ww_tsc += ww_t1 - ww_t0;
+  ww_checks++;
+  ww_decodes += ww_n;
+  ww_max = std::max(ww_max, ww_n);
+  ww_inside += ip > addr;
+  ww_report(ww_t1);
   if (!fetchable(addr)) {
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
   } else if (ip > addr || !decodes(addr)) {  // inside an instruction

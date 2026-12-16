@@ -503,9 +503,11 @@ static inline uns reg_file_tmp_readers(const Op* op, int tmp) {
 }
 
 static inline void reg_file_drop_ref(struct reg_table* reg_table, struct reg_table_entry* entry) {
-  ASSERT(map_data->proc_id, entry->num_refs > 0 && entry->onpath_consumed_count == entry->onpath_consumers_num);
-  if (--entry->num_refs == 0)
-    reg_table->ops->free(reg_table, entry);
+  ASSERT(map_data->proc_id, entry->num_refs > 0);
+  if (--entry->num_refs > 0)
+    return;
+  ASSERT(map_data->proc_id, entry->onpath_consumed_count == entry->onpath_consumers_num);
+  reg_table->ops->free(reg_table, entry);
 }
 
 // allocate registers from free list, update SRT, and record reg id into the op
@@ -633,7 +635,9 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       struct reg_table_entry *entry = &reg_table->entries[reg_id];
 
       ASSERT(op->proc_id, entry != NULL && entry->onpath_consumers_num > 0);
-      if (reg_file_tmp_release(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])) {
+      if (op->ld_fused_src == ii + 1 && REG_RENAMING_TMP_RELEASE) {  // this op's result keeps the load's register
+        reg_file_drop_ref(reg_table, entry);
+      } else if (reg_file_tmp_release(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])) {
         ASSERT(op->proc_id, entry->tmp_readers > 0 && entry->reg_state == REG_TABLE_ENTRY_STATE_COMMIT);
         if (--entry->tmp_readers == 0)
           reg_file_drop_ref(reg_table, entry);
@@ -666,7 +670,7 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       int prev_reg_id = op->prev_dst_reg_id[ii][table_type];
       if (reg_file_tmp_release(op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])) {
         ASSERT(op->proc_id, prev_reg_id == REG_TABLE_REG_ID_INVALID);
-        if (entry->tmp_readers == 0)
+        if (entry->tmp_readers == 0 && !op->micro_fused)  // the fused op drops the load's reference
           reg_file_drop_ref(reg_table, entry);
         continue;
       }
@@ -1031,6 +1035,10 @@ int reg_table_alloc(struct reg_table* reg_table, Op* op, int parent_reg_id, uns 
 
   // get the entry from the free list and write the metadata
   struct reg_table_entry* entry;
+  if (op->micro_fused) {  // the register also holds the next uop's result
+    const Op* alu = op_inst_uop(op, op->uop->uop_seq_num + 1);
+    size = size <= 4 && alu->uop->dests[alu->ld_fused_dst - 1].size == 4 ? 4 : 8;
+  }
   // a 1/2-byte GPR write keeps the old upper bits; a TMP has none
   Flag is_tmp = parent_reg_id >= REG_TMP0 && parent_reg_id <= REG_TMP4;
   Flag pack = REG_TABLE_INTEGER_PACK && reg_table->reg_type == REG_FILE_REG_TYPE_GENERAL_PURPOSE &&
@@ -1199,12 +1207,8 @@ void reg_renaming_scheme_realistic_commit(Op *op);
 void reg_renaming_scheme_realistic_init(void) {
   ASSERTM(map_data->proc_id, !REG_RENAMING_TMP_RELEASE || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
           "--reg_renaming_tmp_release needs the realistic renaming scheme\n");
-  ASSERTM(map_data->proc_id, !REG_RENAMING_TMP_RELEASE || !MICRO_FUSION,
-          "--reg_renaming_tmp_release with --micro_fusion is untested\n");
   ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
           "--reg_table_integer_pack needs the realistic renaming scheme\n");
-  ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK || !MICRO_FUSION,
-          "a fused 64-bit result would not fit its load's 32-bit half\n");
   // when packing, each integer register is two half entries
   int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {
       REG_TABLE_INTEGER_PHYSICAL_SIZE * (REG_TABLE_INTEGER_PACK ? 2 : 1), REG_TABLE_VECTOR_PHYSICAL_SIZE,

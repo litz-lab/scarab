@@ -92,7 +92,8 @@
 --decode_cycles                 5
 
 ### Instruction Decode Queue
---dispatch_width                6
+# Golden Cove allocates 6 fused-domain uops per cycle; Scarab renames unfused uops (~1.1-1.3 per fused one), so 8
+--dispatch_width                8
 --idq_size                      144
 
 ### Map Stage
@@ -101,8 +102,13 @@
 
 # register renaming table
 --reg_renaming_scheme               1
+--reg_renaming_move_eliminate       1
+--zero_idiom                        1
 --reg_table_integer_physical_size   280
+--reg_table_integer_pack            1
+--reg_table_flags_physical_size     280
 --reg_table_vector_physical_size    332
+--reg_renaming_tmp_release          1
 
 ### Issue Stage
 --rs_fill_width                 0

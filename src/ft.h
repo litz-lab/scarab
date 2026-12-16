@@ -66,6 +66,7 @@ FT_Info ft_get_ft_info(FT* ft);
 /* An FT is an on-path prefix and an optional off-path suffix: is any of its ops off-path? */
 bool ft_is_off_path(FT* ft);
 bool ft_recovery_addr_is_consecutive(FT* ft, Addr next_start);
+Addr ft_last_op_addr(FT* ft);
 void assert_ft_after_recovery(uns8 proc_id, Op* op, Addr recovery_fetch_addr);
 void ft_free_op(Op* op);
 
@@ -182,7 +183,7 @@ void free_ft(FT* ft);
    the compiler do it (assign from a default-constructed FT) and only names what is deliberately
    carried over, and this check fails the build if the layout changes so the carried-over list gets
    re-examined. */
-static_assert(sizeof(FT) == 112, "FT layout changed -- re-check what FT::reinit() carries over");
+static_assert(sizeof(FT) == 120, "FT layout changed -- re-check what FT::reinit() carries over");
 
 #endif  // __cplusplus
 

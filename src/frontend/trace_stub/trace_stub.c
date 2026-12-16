@@ -42,6 +42,10 @@ Flag buf_map_find(uns proc_id, Addr line_addr) {
   NO_TRACE();
   return FALSE;
 }
+Flag ext_trace_next_is_vnop(uns proc_id, uns bp_id) {
+  NO_TRACE();
+  return FALSE;
+}
 Addr ext_trace_next_fetch_addr(uns proc_id) {
   NO_TRACE();
   return 0;

@@ -39,7 +39,8 @@ typedef enum FT_Ended_By_enum {
   FT_TAKEN_BRANCH,
   FT_BAR_FETCH,
   FT_APP_EXIT,
-  FT_REP_LIMIT  // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
+  FT_REP_LIMIT,        // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
+  FT_WP_VNOP_BOUNDARY  // a WPNM_WP_VNOP op is alone in its FT
 } FT_Ended_By;
 
 typedef struct FT_Info_Static_struct {
@@ -57,6 +58,9 @@ typedef struct FT_Info_Dynamic_struct {
   FT_Ended_By ended_by;
   // if the first op of this FT is off-path
   Flag first_op_off_path;
+  // the first op's conf_off_path and predicted global history once the FT is in the FTQ (FDIP's per-FT inputs)
+  Flag first_op_conf_off_path;
+  uns32 first_op_pred_ghist;
   // unique ID for this FT, used for debugging and tracking
   uint64_t FT_id;
 

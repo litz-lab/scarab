@@ -61,7 +61,7 @@ Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf
 #ifdef __cplusplus
 }
 
-#include <vector>
+#include <forward_list>
 
 // An instruction decoded once and reused on every later visit to its PC.
 struct DecodedInst {
@@ -87,7 +87,7 @@ struct DecodedInst {
 
   // uop decoder: the uops of each memory shape seen so far
   Uop_Variant uops;
-  std::vector<Uop_Variant>* more_uops;
+  std::forward_list<Uop_Variant> more_uops;
 
   struct PcEntry* pc_entry;  // its PC's entry (decode_cache.cc), so holders of the pointer need no lookup
   uint64_t trace_pc;         // the PC as the trace gives it
@@ -112,12 +112,14 @@ void decode_cache_make_current(uns proc_id, uint64_t pc, DecodedInst* decoded);
 // Wrong-path visibility: records the core fetching the PC on the path as inst inst_uid.
 void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid);
 // The same for an instruction that holds its entry (a current encoding of the PC).
-void decode_cache_note_fetch_entry(const DecodedInst* decoded, uint64_t inst_uid);
+void decode_cache_note_fetch_entry(uns proc_id, const DecodedInst* decoded, uint64_t inst_uid);
 // The PC's current encoding, for an instruction that holds an entry of that PC.
 DecodedInst* decode_cache_current(const DecodedInst* decoded);
 // The PC's current encoding if the core had fetched it on the path by inst inst_uid, else null;
 // prev as for decode_cache_find_after.
 DecodedInst* decode_cache_find_fetched(uns proc_id, DecodedInst* prev, uint64_t pc, uint64_t inst_uid);
+// The first PC in [pc, end) that decode_cache_find_fetched would find, else end
+uint64_t decode_cache_next_fetched(uns proc_id, uint64_t pc, uint64_t end, uint64_t inst_uid);
 #endif
 
 #endif

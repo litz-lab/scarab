@@ -45,6 +45,7 @@ extern "C" {
 #include "thread.h"
 }
 #include "frontend/frontend_intf.h"
+#include "frontend/pt_memtrace/trace_fe.h"
 #include "isa/isa_macros.h"
 
 #include "decoupled_frontend.h"
@@ -174,6 +175,7 @@ void FT::add_op(Op* op) {
 
 void FT::trim_unread_tail(const std::function<bool(Op*)>& should_remove) {
   ASSERT(proc_id, op_pos <= ops.size());
+  ft_info.dynamic_info.ended_by = FT_NOT_ENDED;  // a WPNM_WP_VNOP boundary ended only the flushed path
   while (ops.size() > op_pos) {
     Op* op = ops.back();
     if (!should_remove(op))
@@ -209,6 +211,10 @@ FT_Event FT::build(std::function<bool(uns8, uns8)> can_fetch_op_fn, std::functio
                    bool off_path, bool conf_off_path, std::function<uint64_t()> get_next_op_id_fn, bool collect_stats) {
   FT_Event event = FT_EVENT_NONE;
   do {
+    if (FRONTEND != FE_PIN_EXEC_DRIVEN && off_path && !ops.empty() && ext_trace_next_is_vnop(proc_id, bp_id)) {
+      ft_info.dynamic_info.ended_by = FT_WP_VNOP_BOUNDARY;  // a WPNM_WP_VNOP op gets an FT of its own
+      break;
+    }
     if (!can_fetch_op_fn(proc_id, bp_id)) {
       std::cout << "Warning could not fetch inst from frontend" << std::endl;
       free_ft(this);
@@ -560,6 +566,8 @@ bool FT::is_consecutive(const FT& previous_ft) const {
 }
 
 FT_Ended_By FT::get_end_reason() const {
+  if (ft_info.dynamic_info.ended_by == FT_WP_VNOP_BOUNDARY)
+    return FT_WP_VNOP_BOUNDARY;
   if (ops.empty()) {
     return FT_NOT_ENDED;
   }
@@ -580,6 +588,8 @@ FT_Ended_By FT::get_end_reason() const {
 
     if (op->exit) {
       return FT_APP_EXIT;
+    } else if (op->inst->fake_inst_reason == WPNM_WP_VNOP) {
+      return FT_WP_VNOP_BOUNDARY;
     } else if (bar_fetch) {
       return FT_BAR_FETCH;
     } else if (rep_repeats) {
@@ -615,6 +625,13 @@ void FT::generate_ft_info() {
     ft_info.dynamic_info.contains_rep_repeat |= op_rep_repeats(ops[i - 1], ops[i]);
   ASSERT(proc_id, ft_info.static_info.start && ft_info.static_info.length && ft_info.static_info.n_uops);
   STAT_EVENT(proc_id, POWER_BTB_READ);
+  // the frontend does not know where the branches are, so every FT reads all BTB banks
+  for (uns ii = 0; BTB_L0_PRESENT && ii < BTB_L0_BANKS; ii++)
+    STAT_EVENT(proc_id, BTB_L0_PRED_BANK_0 + ii);
+  for (uns ii = 0; BTB_L1_PRESENT && ii < BTB_L1_BANKS; ii++)
+    STAT_EVENT(proc_id, BTB_L1_PRED_BANK_0 + ii);
+  for (uns ii = 0; ii < BTB_BANKS; ii++)
+    STAT_EVENT(proc_id, BTB_MAIN_PRED_BANK_0 + ii);
 }
 
 void FT::clear_recovery_info() {
@@ -634,6 +651,10 @@ Op* ft_fetch_op(FT* ft) {
 
 FT_Info ft_get_ft_info(FT* ft) {
   return ft->get_ft_info();
+}
+
+Addr ft_last_op_addr(FT* ft) {
+  return ft->get_last_op()->inst->instruction_addr;
 }
 
 bool ft_is_off_path(FT* ft) {
@@ -697,6 +718,7 @@ void ft_free_op(Op* op) {
         free_op(tail);
       }
       // Regenerate ft_info to reflect the on-path-only ops, then mark all as fetched.
+      ft->ft_info.dynamic_info.ended_by = FT_NOT_ENDED;
       ft->op_pos = 0;
       ft->generate_ft_info();
       ft->op_pos = ft_ops.size();

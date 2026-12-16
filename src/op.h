@@ -229,6 +229,8 @@ struct Op_struct {
   uns8 lp_chain;  // 1 = value-predicted (or shadow) load, k = its depth-(k-1) consumer, 0 = none
   Counter load_pred_addr_known_cycle;  // early-AGEN: cycle the last address operand was produced (timeliness)
   Flag load_pred_mispredicted;         // the load's value/address prediction was wrong
+  Flag micro_fused;             // load sharing the ROB entry of the next uop of its macro (load+op)
+  uns8 ld_fused_src, ld_fused_dst;  // load+op: 1 + index of the src/dst sharing the load's register, 0 = none
   Flag replay;                  // is the op waiting to replay?
   Flag wake_up_signaled[NUM_DEP_TYPES];  // set to true once a wake up has been signaled by the op for the given type
   Flag marked;                           // for algorithms that mark already seen ops
@@ -313,6 +315,10 @@ static inline uns op_inst_num_uops(const Op* op) {
 static inline Op* op_inst_uop(const Op* op, uns i) {
   ASSERT(op->proc_id, op->dyn_inst && i < op->uop->num_uop);
   return op->dyn_inst->uops[i];
+}
+// does the op take a ROB entry of its own (fused ops share the entry of their partner)?
+static inline Flag op_has_rob_entry(const Op* op) {
+  return !op->macro_fused && !op->micro_fused;
 }
 static inline Op* op_inst_eom(const Op* op) {
   ASSERT(op->proc_id, op->dyn_inst);

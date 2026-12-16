@@ -9,6 +9,14 @@ project(scarab C CXX ASM)
 # Cost is a single JSON file; does not affect compilation.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Compiler cache where installed (scarab-infra's build images); keyed on content, so checkouts share it.
+# Not for in_pin: ccache's preprocessor run fails under the Pin kit's gcc specs (stddef.h not found).
+find_program(SCARAB_CCACHE ccache)
+if(SCARAB_CCACHE AND NOT SCARAB_IN_PIN)
+  set(CMAKE_C_COMPILER_LAUNCHER ${SCARAB_CCACHE})
+  set(CMAKE_CXX_COMPILER_LAUNCHER ${SCARAB_CCACHE})
+endif()
+
 option(SCARAB_ENABLE_LTO "Link-time optimization for the scarab executable" ON)
 # Scarab linked into the PIN tool (pin/pin_exec/in_pin.cc, make in_pin): a static library of
 # position-independent code, built with the Pin kit's runtime compilers, instead of the executable.
@@ -53,12 +61,20 @@ set(CMAKE_C_FLAGS_GPROF       "${CMAKE_CXX_FLAGS_SCARABOPT} -pg -g3 ${flags_lz4}
 set(CMAKE_CXX_FLAGS_GPROF     "${CMAKE_CXX_FLAGS_SCARABOPT} -pg -g3 ${flags_lz4}")
 # -Og rather than -O0: with ASan, -O0 makes the dbg simulation about twice as slow
 # (issue #714); -Og keeps asserts, ASan checks and a usable gdb.
-set(CMAKE_C_FLAGS_DEBUG       "-Og -g3 -DLINUX -DX86_64 -fsanitize=address -fsanitize-address-use-after-scope ${flags_lz4}")
-set(CMAKE_CXX_FLAGS_DEBUG     "-Og -g3 -DLINUX -DX86_64 -fsanitize=address -fsanitize-address-use-after-scope ${flags_lz4}")
+#
+# ASan is almost all of what dbg costs: on the CI simulation (perlbench_r, golden_cove) dbg runs
+# 7.05x the host instructions of opt, and -Og without ASan only 1.58x (issue #714). Its two stack
+# checks cost the most for the bugs they find, so dbg leaves them off and keeps the heap checks,
+# which cost little: use-after-scope (-fno-sanitize-address-use-after-scope, -16%) and
+# use-after-return (detect_stack_use_after_return=false below, -25%). libasan is linked statically
+# (-10%): the shared runtime looks up its own thread-locals through __tls_get_addr, 9% of dbg cycles.
+set(CMAKE_C_FLAGS_DEBUG       "-Og -g3 -DLINUX -DX86_64 -fsanitize=address -fno-sanitize-address-use-after-scope ${flags_lz4}")
+set(CMAKE_CXX_FLAGS_DEBUG     "-Og -g3 -DLINUX -DX86_64 -fsanitize=address -fno-sanitize-address-use-after-scope ${flags_lz4}")
 
-# Default ASan runtime options (embedded; ASAN_OPTIONS in the environment still overrides).
+# Default ASan runtime options (embedded; ASAN_OPTIONS in the environment still overrides, e.g.
+# ASAN_OPTIONS=detect_stack_use_after_return=true to hunt a stack bug).
 set(SCARAB_ASAN_DEFAULT_OPTIONS
-  "check_initialization_order=true:detect_stack_use_after_return=true:strict_string_checks=true")
+  "check_initialization_order=true:detect_stack_use_after_return=false:strict_string_checks=true")
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/support/asan_default_options.cc.in
   ${CMAKE_CURRENT_BINARY_DIR}/asan_default_options.cc
@@ -115,6 +131,10 @@ endif()
 target_sources(scarab PRIVATE
   $<$<CONFIG:Debug>:${CMAKE_CURRENT_BINARY_DIR}/asan_default_options.cc>
 )
+# Static libasan for the dbg binary (see CMAKE_C_FLAGS_DEBUG); GCC's flag, clang names it -static-libsan.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT SCARAB_IN_PIN)
+  target_link_options(scarab PRIVATE $<$<CONFIG:Debug>:-static-libasan>)
+endif()
 
 # The Ramulator 2 configs (src/ramulator2/*.yaml) built into the binary, so ramulator2_config can
 # name one without a path: scarab-infra runs binaries away from the source tree.

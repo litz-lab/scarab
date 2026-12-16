@@ -21,10 +21,54 @@
 
 #include "exception_handling.h"
 
+#include <cstdio>
+#include <cstring>
+
 #include "main_loop.h"
 #include "scarab_interface.h"
 
+// measurement-only: a fault inside PIN, the tool or scarab -> pc, registers, stack words that point at code, memory map
+extern KNOB<std::string> KnobScarabDir;
+static EXCEPT_HANDLING_RESULT report_internal_fault(THREADID tid, EXCEPTION_INFO* info, PHYSICAL_CONTEXT* pc, void* v) {
+  static bool reported = false;
+  if (reported)
+    return EHR_CONTINUE_SEARCH;
+  reported = true;
+  FILE* f = fopen((KnobScarabDir.Value() + "/crash.txt").c_str(), "w");
+  if (!f)
+    f = stderr;
+  fprintf(f, "%s\nuid %llu next_eip %llx wrongpath %d\n", PIN_ExceptionToString(info).c_str(),
+          (unsigned long long)uid_ctr, (unsigned long long)next_eip, (int)on_wrongpath);
+  static const REG regs[] = {REG_INST_PTR, REG_STACK_PTR, REG_GAX, REG_GBX, REG_GCX, REG_GDX, REG_GSI, REG_GDI, REG_GBP,
+                             LEVEL_BASE::REG_R8, LEVEL_BASE::REG_R9, LEVEL_BASE::REG_R10, LEVEL_BASE::REG_R11, LEVEL_BASE::REG_R12, LEVEL_BASE::REG_R13, LEVEL_BASE::REG_R14, LEVEL_BASE::REG_R15};
+  for (REG r : regs)
+    fprintf(f, "%s %llx\n", REG_StringShort(r).c_str(), (unsigned long long)PIN_GetPhysicalContextReg(pc, r));
+  fflush(f);
+  static unsigned long lo[4096], hi[4096];
+  int n = 0;
+  char line[4400], perm[8];
+  FILE* m = fopen("/proc/self/maps", "r");
+  while (m && fgets(line, sizeof line, m)) {
+    if (strchr(line, '/') || strchr(line, '['))
+      fputs(line, f);
+    if (n < 4096 && sscanf(line, "%lx-%lx %7s", &lo[n], &hi[n], perm) == 3 && perm[2] == 'x' && strchr(line, '/'))
+      n++;
+  }
+  ADDRINT sp = PIN_GetPhysicalContextReg(pc, REG_STACK_PTR);
+  for (int i = 0; i < 4096; i++) {
+    ADDRINT w;
+    if (PIN_SafeCopy(&w, (void*)(sp + 8 * i), 8) != 8)
+      break;
+    for (int j = 0; j < n; j++)
+      if (w >= lo[j] && w < hi[j])
+        fprintf(f, "stack+%d %llx\n", 8 * i, (unsigned long long)w);
+  }
+  fflush(f);
+  return EHR_CONTINUE_SEARCH;
+}
+
 void register_signal_handlers() {
+  PIN_AddInternalExceptionHandler(report_internal_fault, 0);
   // Intercept signals to see exceptions
   PIN_InterceptSignal(SIGFPE, signal_handler, 0);
   PIN_InterceptSignal(SIGILL, signal_handler, 0);

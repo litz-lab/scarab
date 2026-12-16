@@ -42,6 +42,7 @@ typedef struct Static_Reg_Info_struct {
   uns16 reg;  // register number within the register set
   uns16 id;   // flattened register number (unique across sets)
   uns8 type;  // Reg_Type (integer, floating point, extra), stored in one byte
+  uns8 size;  // destinations: bytes written (eax 4, rax 8, xmm0 16), 0 if unknown
 } Static_Reg_Info;
 
 // Max uops per macro-instruction. Observed max is 7 (SPEC gcc); 16 leaves headroom. The decoder

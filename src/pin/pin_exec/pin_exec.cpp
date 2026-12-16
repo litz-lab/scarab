@@ -34,10 +34,7 @@
 
 #include "pin.H"
 #ifdef ENABLE_PINPLAY
-#include <fcntl.h>
-#include <sstream>
 #include <sys/syscall.h>
-#include <unistd.h>
 
 #include "pinplay.H"
 #include "sde-init.H"
@@ -134,28 +131,6 @@ INT32 Usage() {
 }
 
 #ifdef ENABLE_PINPLAY
-// -replay:injection 0 runs the region's syscalls for real, but nullapp has none of the
-// recorded fds open. Reopen them from <basename>.fds ("<fd> <mode> <path> <offset>").
-void sync_fds() {
-  KNOB_BASE* basename = KNOB_BASE::FindKnob("replay:basename");
-  if (!basename || basename->NumberOfValues() == 0)
-    return;
-  std::ifstream in((basename->ValueString(0) + ".fds").c_str());
-  std::string line, mode, path;
-  int fd;
-  long long offset;
-  while (std::getline(in, line)) {
-    if (!(std::istringstream(line) >> fd >> mode >> path >> offset) || fd <= 2)
-      continue;
-    int src = open(path.c_str(), mode == "r" ? O_RDONLY : O_RDWR);
-    if (src < 0 || dup2(src, fd) < 0 || lseek(fd, offset, SEEK_SET) != offset) {
-      *out << "ERROR: sync_fds: fd " << fd << " " << path << " errno=" << errno << endl;
-      PIN_ExitProcess(1);
-    }
-    close(src);
-  }
-}
-
 void sync_fs_base(THREADID tid, CONTEXT* ctxt, INT32, VOID*) {
 #if PIN_PRODUCT_VERSION_MAJOR >= 4
   // Pin 4 loads the app's FS base from the CONTEXT itself.
@@ -735,7 +710,6 @@ int main(int argc, char* argv[]) {
 #if PIN_PRODUCT_VERSION_MAJOR >= 4
   sde_tracing_activate(argc, argv);
 #endif
-  sync_fds();
 #else
   if(PIN_Init(argc, argv)) {
     return Usage();

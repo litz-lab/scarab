@@ -47,6 +47,7 @@ class Command:
     self.process     = None
     self.name        = name
     self.snapshot_log = None
+    self.preexec_fn  = None  # run in the child before exec (run_in_background)
 
     # Batch Variables
     self.walltime        = CommandDefaults.walltime
@@ -109,7 +110,8 @@ class Command:
 
   def run_in_background(self):
     self.__prepare_to_run()
-    self.process = subprocess.Popen(shlex.split(self.cmd), stdin=None, stdout=self.stdout_fp, stderr=self.stderr_fp)
+    self.process = subprocess.Popen(shlex.split(self.cmd), stdin=None, stdout=self.stdout_fp, stderr=self.stderr_fp,
+                                    preexec_fn=self.preexec_fn, close_fds=self.preexec_fn is None)
     self.__clean_up()
     return self.process
 

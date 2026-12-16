@@ -255,16 +255,18 @@ void insert_pending_redirect(const INS& ins) {
 }
 
 void insert_branch_context_saves(const INS& ins) {
+  // a predicted load redirects long after later instructions ran, so its context is never captured lazily
+  const bool cf = INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins) || INS_HasRealRep(ins);
+  if (!cf && KnobCheckpointLoadsAfter.Value() && INS_IsMemoryRead(ins) && INS_IsValidForIpointAfter(ins))
+    INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
   if (lazy_ctxt)  // the context is captured on redirect instead
     return;
   // scarab control flow: branches, calls, rets, and REP string ops (CF_REP, one uid per iteration)
-  if (INS_IsRet(ins) || INS_IsBranch(ins) || INS_IsCall(ins) || INS_HasRealRep(ins)) {
+  if (cf) {
     if (INS_IsValidForIpointAfter(ins))
       INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
     if (INS_IsValidForIpointTakenBranch(ins))
       INS_InsertCall(ins, IPOINT_TAKEN_BRANCH, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
-  } else if (KnobCheckpointLoadsAfter.Value() && INS_IsMemoryRead(ins) && INS_IsValidForIpointAfter(ins)) {
-    INS_InsertCall(ins, IPOINT_AFTER, (AFUNPTR)save_branch_context, IARG_CONST_CONTEXT, IARG_END);
   }
 }
 

@@ -737,6 +737,7 @@ int main(int argc, char* argv[]) {
 #endif
   sync_fds();
 #else
+  PIN_InitSymbols();
   if(PIN_Init(argc, argv)) {
     return Usage();
   }

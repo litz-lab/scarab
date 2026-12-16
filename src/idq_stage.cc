@@ -273,6 +273,20 @@ void IDQ_Stage::process_input_stage_data(Stage_Data* consume_from_sd) {
   int op_count_before_consuming = consume_from_sd->op_count;
   for (int i = 0; i < op_count_before_consuming; i++) {
     Op* op = consume_from_sd->ops[i];
+    if (!op || op->op_num != next_op_num) {
+      fprintf(stderr, "DIAG src=%s i=%d count=%d next=%llu recov_op=%llu cyc=%llu\n",
+              consume_from_sd == dec->last_sd ? "dec" : "uopc", i, op_count_before_consuming, next_op_num,
+              bp_recovery_info->recovery_op_num, cycle_count);
+      for (int k = 0; k < consume_from_sd->max_op_count; k++) {
+        Op* o = consume_from_sd->ops[k];
+        if (!o)
+          fprintf(stderr, "  [%d] NULL\n", k);
+        else
+          fprintf(stderr, "  [%d] op=%llu off=%d pc=%llx sz=%d cf=%d uc=%d fake=%d fetch=%llu bom=%d eom=%d\n", k, o->op_num,
+                  o->off_path, o->inst->instruction_addr, o->inst->size, o->uop->cf_type, o->fetched_from_uop_cache,
+                  (int)o->inst->fake_inst_reason, o->fetch_cycle, o->bom, o->eom);
+      }
+    }
     ASSERT(proc_id, op && op->op_num == next_op_num);
     /* If the uops are fetched from the uop cache,
      * it is possible that they have not yet called decode_stage_process_op */

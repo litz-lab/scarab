@@ -303,7 +303,10 @@ static inline void reg_file_collect_released_entry_stat(struct reg_table_entry *
  */
 
 uns16 MOVE_ELIMINATION_OP_CODE[] = {
-    XED_ICLASS_MOV,
+    XED_ICLASS_MOV,      XED_ICLASS_MOVAPS,    XED_ICLASS_MOVAPD,    XED_ICLASS_MOVUPS,    XED_ICLASS_MOVUPD,
+    XED_ICLASS_MOVDQA,   XED_ICLASS_MOVDQU,    XED_ICLASS_VMOVAPS,   XED_ICLASS_VMOVAPD,   XED_ICLASS_VMOVUPS,
+    XED_ICLASS_VMOVUPD,  XED_ICLASS_VMOVDQA,   XED_ICLASS_VMOVDQU,   XED_ICLASS_VMOVDQA32, XED_ICLASS_VMOVDQA64,
+    XED_ICLASS_VMOVDQU8, XED_ICLASS_VMOVDQU16, XED_ICLASS_VMOVDQU32, XED_ICLASS_VMOVDQU64,
 };
 #define NUM_MOVE_ELIM_OP_CODES (sizeof(MOVE_ELIMINATION_OP_CODE) / sizeof(MOVE_ELIMINATION_OP_CODE[0]))
 
@@ -355,7 +358,15 @@ static inline void reg_file_move_eliminate(Op *op) {
   if (!reg_file_check_same_reg_width(src_reg_id, dst_reg_id))
     return;
 
+  // Intel does not eliminate a move to the same register (mov eax, eax)
+  if (src_reg_id == dst_reg_id)
+    return;
+
   if (!reg_file_check_move_elim_candidate(op->inst->true_op_type))
+    return;
+
+  // an 8/16-bit move merges into the destination's upper bits, so it is not a copy
+  if (src_reg_id <= REG_R15 && op->inst->lane_width_bytes < 4)
     return;
 
   op->move_eliminated = TRUE;
@@ -537,7 +548,7 @@ static inline void reg_file_flush_mispredict(Op *op, int *reg_table_types, int r
 
 // mark the previous entry with same archituctural id before the committed one as dead and remove it
 static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_table_num) {
-  for (uns ii = 0; ii < op->uop->num_src_regs; ++ii) {
+  for (uns ii = 0; ii < op->uop->num_src_regs && !op->move_eliminated; ++ii) {  // an eliminated move reads nothing
     int reg_type = reg_file_get_reg_type(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
     if (reg_type == REG_FILE_REG_TYPE_OTHER)
       continue;
@@ -723,6 +734,8 @@ void reg_table_entry_clear(struct reg_table_entry *entry) {
 
 /* update the metadata when it is read during renaming */
 void reg_table_entry_read(struct reg_table_entry *entry, Op *op) {
+  if (op->move_eliminated)  // shares the register without reading it
+    return;
   /*
     traditionally, fill src info from the entry and update not ready bit for wake up
     since the dependency is tracked in the map module, only update the metadata for the research reg file schemes

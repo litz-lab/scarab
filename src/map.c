@@ -487,6 +487,14 @@ void map_wakeup_list_add(Op* op, void (*wake_action)(Op*, Op*, uns)) {
     Src_Info* src_info = &op->src_info[ii];
     Op* src_op = src_info->op;
 
+    // an eliminated move does not execute: wait for the producer of its source instead
+    if (src_info->type == REG_DATA_DEP && src_op->op_pool_valid && src_op->unique_num == src_info->unique_num &&
+        src_op->move_eliminated) {
+      ASSERT(op->proc_id, src_op->num_srcs == 1);
+      *src_info = src_op->src_info[0];
+      src_op = src_info->op;
+    }
+
     if ((!OBEY_REG_DEP && src_info->type == REG_DATA_DEP) || !src_op->op_pool_valid ||
         src_op->unique_num != src_info->unique_num) {
       // the source op have already retired so it is not in the machine
@@ -495,6 +503,11 @@ void map_wakeup_list_add(Op* op, void (*wake_action)(Op*, Op*, uns)) {
       continue;
     }
     ASSERT(op->proc_id, op->proc_id == src_op->proc_id);
+
+    if (op->move_eliminated) {  // waits for nothing; src_info stays for its consumers
+      op_sources_clear_not_rdy(op, ii);
+      continue;
+    }
 
     // grow the pool when no free entry is left
     if (map_data->free_list_head == NULL) {

@@ -348,8 +348,15 @@ static void imp_input(uns8 proc_id, Imp_Entry* e, uns64 ld_val) {
   const uns k = e->pred_next;
   e->pred_next = (e->pred_next + 1) % IMP_CONF_WINDOW;
 
-  if (e->pred_pending[k] && e->hit_cnt > 0)
-    e->hit_cnt--;  // the old prediction in this slot never came true: wrong
+  if (e->pred_pending[k]) {  // the old prediction in this slot never came true: wrong
+    if (e->hit_cnt > 0) {
+      e->hit_cnt--;
+    } else {  // no confidence left: drop the pattern, IPD looks for another
+      e->found = FALSE;
+      memset(e->pred_pending, 0, sizeof(e->pred_pending));
+      return;
+    }
+  }
 
   e->pred_idx[k] = ld_val;
   e->pred_pending[k] = TRUE;

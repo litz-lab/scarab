@@ -126,6 +126,7 @@ enum Col {
   C_RECOV_FE_FTQ_LE2,
   C_RECOV_FE_FTQ_LE3,
   C_RECOV_FE_UNSTARTED_0,
+  C_RECOV_FE_AT_PRED,
   NUM_COLS
 };
 
@@ -175,7 +176,8 @@ const char* col_names[NUM_COLS] = {"insts",
                                    "recov_fe_ftq_0",
                                    "recov_fe_ftq_le2",
                                    "recov_fe_ftq_le3",
-                                   "recov_fe_unstarted_0"};
+                                   "recov_fe_unstarted_0",
+                                   "recov_fe_at_pred"};
 
 // exec-recovery source (Op::pcprof_misp)
 enum Misp_Src {
@@ -625,6 +627,8 @@ extern "C" void pcprof_retire(Op* op) {
       r.add(C_RECOV_FE_FTQ_LE3);
     if (op->pcprof_recov & 256)
       r.add(C_RECOV_FE_UNSTARTED_0);
+    if (op->pcprof_recov & 512)
+      r.add(C_RECOV_FE_AT_PRED);
   }
 
   const Mem_Type mt = op->uop->mem_type;

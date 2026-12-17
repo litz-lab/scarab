@@ -441,8 +441,11 @@ FT_PredictResult FT::predict_ft() {
       const uint64_t lookups = list_get_count(&ic->lookups);
       ASSERT(proc_id, ftq_fts >= lookups);
       const uint64_t unstarted = ftq_fts - lookups;
+      const bool cbr_dir_wrong = op->uop->cf_type == CF_CBR && btb_pred_hit_by(op->btb_pred_info, BP_L0_LATENCY) &&
+                                 op->pred->bp_pred_l0.pred_orig != op->oracle_info.dir;
+      const bool counted = !L0_CBR_DIR_ONLY || cbr_dir_wrong;
       const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
-                            !l0_perfect_pc(op->inst->instruction_addr, ftq_fts, unstarted);
+                            !(counted && l0_perfect_pc(op->inst->instruction_addr, ftq_fts, unstarted));
 
       const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
       const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||
@@ -451,10 +454,10 @@ FT_PredictResult FT::predict_ft() {
       if (l0_wrong && !main_wrong) {
         STAT_EVENT(proc_id, DFE_L0_WRONG_MAIN_CORRECT);
         if (!op->off_path) {
-          if (bp_id == MAIN_BP) {
+          if (bp_id == MAIN_BP && counted) {
             STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AT_PRED_0 + MIN2(ftq_fts, (uint64_t)33));
             op->pcprof_recov |= (ftq_fts <= 1 ? 16 : 0) | (ftq_fts == 0 ? 32 : 0) | (ftq_fts <= 2 ? 64 : 0) |
-                                (ftq_fts <= 3 ? 128 : 0) | (unstarted == 0 ? 256 : 0);
+                                (ftq_fts <= 3 ? 128 : 0) | (unstarted == 0 ? 256 : 0) | 512;
           }
           if (ended_by_exit()) {
             op_select_bp_pred_info(op, BP_PRED_MAIN);

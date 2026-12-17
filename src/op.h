@@ -306,7 +306,7 @@ static inline Flag cf_is_indirect(Cf_Type cf) {
   return cf == CF_IBR || cf == CF_ICALL || cf == CF_ICO || cf == CF_RET;
 }
 
-static inline Flag op_target_unknown(const Op* op) {
+static inline Flag op_indirect_target_unknown(const Op* op) {
   return cf_is_indirect(op->uop->cf_type) && op->oracle_info.target == ADDR_INVALID;
 }
 
@@ -323,7 +323,7 @@ static inline Flag op_rep_repeats(const Op* prev, const Op* op) {
 }
 
 static inline Flag op_oracle_known(const Op* op) {
-  return op->oracle_info.dir != DIR_INVALID && !op_target_unknown(op);
+  return op->oracle_info.dir != DIR_INVALID && !op_indirect_target_unknown(op);
 }
 
 static inline Flag op_dir_or_pred(const Op* op, Flag pred) {
@@ -334,7 +334,7 @@ static inline Flag op_dir_or_pred(const Op* op, Flag pred) {
 }
 
 static inline Addr op_target_or_pred(const Op* op, Addr pred_target) {
-  if (!op_target_unknown(op))
+  if (!op_indirect_target_unknown(op))
     return op->oracle_info.target;
   ASSERT(op->proc_id, op->off_path);
   return pred_target;

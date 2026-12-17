@@ -33,6 +33,7 @@
 #include "globals/enum.h"
 #include "globals/global_defs.h"
 #include "globals/global_types.h"
+#include "globals/utils.h"
 
 #include "dyn_inst.h"
 #include "ft_info.h"
@@ -300,14 +301,20 @@ static inline Op* op_inst_eom(const Op* op) {
 
 /* The trace frontends cannot know a wrong-path branch's outcome: a conditional branch gets
    oracle_info.dir = DIR_INVALID, an indirect one oracle_info.target = ADDR_INVALID, and both
-   oracle_info.npc = ADDR_INVALID. Where the wrong path needs an outcome, the prediction stands in.
-   (A conditional branch's ADDR_INVALID target means its static target is not known yet.) */
+   oracle_info.npc = ADDR_INVALID. Where the wrong path needs an outcome, the prediction stands in. */
 static inline Flag cf_is_indirect(Cf_Type cf) {
   return cf == CF_IBR || cf == CF_ICALL || cf == CF_ICO || cf == CF_RET;
 }
 
-static inline Flag op_target_unknown(const Op* op) {
+static inline Flag op_indirect_target_unknown(const Op* op) {
   return cf_is_indirect(op->uop->cf_type) && op->oracle_info.target == ADDR_INVALID;
+}
+
+/* In REGDEPS memtraces a conditional branch has no target until it is first taken. Until then,
+   memtrace_fe marks the missing target ADDR_INVALID, which decode_inst converts to a cmp address.
+   Only the target is unknown, not the outcome, so op_oracle_known does not depend on this. */
+static inline Flag op_cbr_target_unknown(const Op* op) {
+  return op->uop->cf_type == CF_CBR && op->oracle_info.target == convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
 }
 
 // op starts another iteration of the REP instruction prev ended
@@ -316,7 +323,7 @@ static inline Flag op_rep_repeats(const Op* prev, const Op* op) {
 }
 
 static inline Flag op_oracle_known(const Op* op) {
-  return op->oracle_info.dir != DIR_INVALID && !op_target_unknown(op);
+  return op->oracle_info.dir != DIR_INVALID && !op_indirect_target_unknown(op);
 }
 
 static inline Flag op_dir_or_pred(const Op* op, Flag pred) {
@@ -327,7 +334,7 @@ static inline Flag op_dir_or_pred(const Op* op, Flag pred) {
 }
 
 static inline Addr op_target_or_pred(const Op* op, Addr pred_target) {
-  if (!op_target_unknown(op))
+  if (!op_indirect_target_unknown(op))
     return op->oracle_info.target;
   ASSERT(op->proc_id, op->off_path);
   return pred_target;

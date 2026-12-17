@@ -360,7 +360,7 @@ FT_Event FT::predict_op_ft_event(Op* op, Bp_Pred_Level pred_level) {
   Bp_Pred_Info* bp_pred_info = (pred_level == BP_PRED_L0) ? &op->pred->bp_pred_l0 : &op->pred->bp_pred_main;
   bool trace_mode = false;
 
-  trace_mode |= (FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE);
+  trace_mode |= (FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE || FRONTEND == FE_SCARAB_TRACE);
   if (op->uop->cf_type) {
     ASSERT(proc_id, op->eom);
     bp_predict_op(g_bp_data, op, op->parent_FT->bp_id, 1, op->inst->instruction_addr, pred_level);

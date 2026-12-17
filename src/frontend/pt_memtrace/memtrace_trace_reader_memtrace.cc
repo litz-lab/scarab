@@ -33,21 +33,17 @@
 #include <iostream>
 
 #include "frontend/decode_cache.h"
-#include "pin/pin_lib/gather_scatter_addresses.h"
 #include "pin/pin_lib/x86_decoder.h"
 
 #include "compressed_file_reader.h"
 #include "directory_iterator.h"
+#include "dr_api.h"
+#include "dr_ir_instr.h"
+#include "elf.h"
 #include "file_reader.h"
 #include "lz4_file_reader.h"
 #include "snappy_file_reader.h"
 #include "zipfile_file_reader.h"
-
-extern scatter_info_map scatter_info_storage;
-
-#include "dr_api.h"
-#include "dr_ir_instr.h"
-#include "elf.h"
 
 #define warn(...) printf(__VA_ARGS__)
 #define panic(...) printf(__VA_ARGS__)
@@ -1112,42 +1108,9 @@ void TraceReaderMemtrace::processInst(InstInfo* _info) {
       xed_inst = *makeNop(isize);
     }
 
-    xed_decoded_inst_t* xed_ins = &xed_inst;
-
-    // Count memory ops (same logic as the PT reader's decodeInst)
-    int n_used_mem_ops = 0;
-    uint32_t n_mem_ops = xed_decoded_inst_number_of_memory_operands(xed_ins);
-    if (n_mem_ops > 0) {
-      xed_category_enum_t category = xed_decoded_inst_get_category(xed_ins);
-      if (category != XED_CATEGORY_NOP && category != XED_CATEGORY_WIDENOP) {
-        for (uint32_t i = 0; i < n_mem_ops; i++) {
-          if (xed_decoded_inst_mem_read(xed_ins, i))
-            n_used_mem_ops++;
-          if (xed_decoded_inst_mem_written(xed_ins, i))
-            n_used_mem_ops++;
-        }
-      }
-    }
-
-    bool is_rep = xed_decoded_inst_get_attribute(xed_ins, XED_ATTRIBUTE_REP) > 0;
-
-    // Build the ctype_pin_inst
-    ctype_pin_inst cinst;
-    init_ctype_pin_inst(&cinst);
-    cinst.st.instruction_addr = mt_ref_.instr.addr;
-
-    ::fill_in_basic_info(&cinst, xed_ins);
-    if (XED_INS_IsVgather(xed_ins) || XED_INS_IsVscatter(xed_ins)) {
-      xed_category_enum_t cat = XED_INS_Category(xed_ins);
-      scatter_info_storage[mt_ref_.instr.addr] = add_to_gather_scatter_info_storage(
-          mt_ref_.instr.addr, XED_INS_IsVgather(xed_ins), XED_INS_IsVscatter(xed_ins), cat);
-    }
-    uint32_t max_op_width = ::add_dependency_info(&cinst, xed_ins);
-    fill_in_simd_info(&cinst, xed_ins, max_op_width);
-    apply_x87_bug_workaround(&cinst, xed_ins);
-    fill_in_cf_info(&cinst, xed_ins);
-
-    decoded = decode_cache_insert(proc_id_, mt_ref_.instr.addr, {cinst.st, n_used_mem_ops, unknown_type, is_rep});
+    DecodedInst built = buildDecodedInst(mt_ref_.instr.addr, &xed_inst);
+    built.unknown_type = unknown_type;
+    decoded = decode_cache_insert(proc_id_, mt_ref_.instr.addr, built);
   }
 
   mt_mem_ops_ = decoded->num_mem_ops;

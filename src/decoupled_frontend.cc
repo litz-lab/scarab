@@ -232,7 +232,7 @@ Decoupled_FE::~Decoupled_FE() {
 }
 
 void Decoupled_FE::init(uns _proc_id, uns _bp_id, Bp_Data* _bp_data, uns _dfe_trigger_policy, uns _dfe_stop_policy) {
-  trace_mode |= (FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE);
+  trace_mode |= (FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE || FRONTEND == FE_SCARAB_TRACE);
   proc_id = _proc_id;
   bp_id = _bp_id;
   bp_data = _bp_data;
@@ -249,9 +249,10 @@ void Decoupled_FE::init(uns _proc_id, uns _bp_id, Bp_Data* _bp_data, uns _dfe_tr
   // state) and trace_redirect FATALs on any redirect call. Fail-fast at init
   // so misconfigured runs surface clearly instead of silently misbehaving.
   if (bp_id != MAIN_BP) {
-    ASSERTM(_proc_id, FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE,
-            "alt BP (bp_id=%u, trigger_policy=%u) requires FRONTEND in {FE_PT, FE_MEMTRACE}; got FRONTEND=%u\n", _bp_id,
-            dfe_trigger_policy, (uns)FRONTEND);
+    ASSERTM(_proc_id, FRONTEND == FE_PT || FRONTEND == FE_MEMTRACE || FRONTEND == FE_SCARAB_TRACE,
+            "alt BP (bp_id=%u, trigger_policy=%u) requires FRONTEND in {FE_PT, FE_MEMTRACE, FE_SCARAB_TRACE}; got "
+            "FRONTEND=%u\n",
+            _bp_id, dfe_trigger_policy, (uns)FRONTEND);
   }
   // _ON_H2P_* policies gate on is_h2p_at_exec, which only registers a branch
   // as H2P when its exec-stage mispred ratio crosses the threshold. To keep

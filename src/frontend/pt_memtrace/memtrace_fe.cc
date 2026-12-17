@@ -40,6 +40,7 @@ extern "C" {
 #include "bp/bp.param.h"
 
 #include "bp/bp.h"
+#include "frontend/frontend_intf.h"
 #include "frontend/pt_memtrace/memtrace_fe.h"
 #include "isa/isa.h"
 #include "pin/pin_lib/uop_generator.h"
@@ -61,6 +62,7 @@ typedef enum Scarab_Reg_Id_struct {
 #include <unordered_map>
 
 #include "frontend/pt_memtrace/memtrace_trace_reader_memtrace.h"
+#include "frontend/pt_memtrace/scarab_trace_reader.h"
 
 #include "pcprof.h"
 
@@ -294,7 +296,10 @@ void memtrace_setup(uns proc_id) {
   std::string path(trace_files[proc_id]);
   std::string trace(path);
 
-  trace_readers[proc_id] = new TraceReaderMemtrace(trace, 1, proc_id);
+  if (FRONTEND == FE_SCARAB_TRACE)
+    trace_readers[proc_id] = new TraceReaderScarab(trace, 1, proc_id);
+  else
+    trace_readers[proc_id] = new TraceReaderMemtrace(trace, 1, proc_id);
 
   if (FAST_FORWARD) {
     ASSERT(proc_id, !MEMTRACE_ROI_BEGIN && !MEMTRACE_ROI_END);

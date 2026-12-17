@@ -149,7 +149,7 @@ void trace_buf_init() {
         pt_trace_read(proc_id, &state.circ_buf[state.wrptr]);
         buf_map_insert(proc_id);
       }
-    } else if (FRONTEND == FE_MEMTRACE) {
+    } else {
       for (uint i = 0; i < TRACE_BUF_SIZE; i++) {
         memtrace_trace_read(proc_id, &state.circ_buf[state.wrptr]);
         buf_map_insert(proc_id);
@@ -162,7 +162,7 @@ int trace_read(int proc_id, ctype_pin_inst *next_onpath_pi) {
   if (!TRACE_BUF_SIZE) {
     if (FRONTEND == FE_PT)
       return pt_trace_read(proc_id, next_onpath_pi);
-    else if (FRONTEND == FE_MEMTRACE)
+    else
       return memtrace_trace_read(proc_id, next_onpath_pi);
   }
 
@@ -173,7 +173,7 @@ int trace_read(int proc_id, ctype_pin_inst *next_onpath_pi) {
   int ret = 0;
   if (FRONTEND == FE_PT)
     ret = pt_trace_read(proc_id, &state.circ_buf[state.wrptr]);
-  else if (FRONTEND == FE_MEMTRACE)
+  else
     ret = memtrace_trace_read(proc_id, &state.circ_buf[state.wrptr]);
   buf_map_insert(proc_id);
   return ret;
@@ -312,7 +312,7 @@ void ext_trace_init() {
 
   if (FRONTEND == FE_PT)
     pt_init();
-  else if (FRONTEND == FE_MEMTRACE)
+  else
     memtrace_init();
 
   trace_buf_init();
@@ -482,7 +482,7 @@ void ext_trace_extract_basic_block_vectors() {
 
   ASSERT(0, NUM_CORES == 1);
   uns8 proc_id = 0;
-  ASSERT(proc_id, (FRONTEND == FE_PT) || (FRONTEND == FE_MEMTRACE));
+  ASSERT(proc_id, (FRONTEND == FE_PT) || (FRONTEND == FE_MEMTRACE) || (FRONTEND == FE_SCARAB_TRACE));
 
   // global counters for the entire trace
   bb_counts counts_dynamic{}, counts_as_built{};

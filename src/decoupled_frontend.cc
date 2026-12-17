@@ -181,6 +181,10 @@ void decoupled_fe_set_ftq_num(uint64_t ftq_ft_num) {
   g_dfe->set_ftq_num(ftq_ft_num);
 }
 
+uns decoupled_fe_fts_since_flush(uns proc_id) {
+  return per_core_dfe[proc_id][MAIN_BP]->fts_since_flush;
+}
+
 uns decoupled_fe_last_redirect_bucket(uns proc_id) {
   return per_core_dfe[proc_id][MAIN_BP]->last_redirect_bucket;
 }
@@ -376,6 +380,8 @@ void Decoupled_FE::dfe_recover_op() {
   }
   if (bp_id == MAIN_BP)
     last_redirect_bucket = l0_misp ? MIN2(ftq.size(), (size_t)9) : 10;
+  if (bp_id == MAIN_BP && !l0_misp)
+    fts_since_flush = 0;
   if (l0_misp) {
     STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AFTER_0 + MIN2(ftq.size(), (size_t)33));
     if (ftq.empty())
@@ -1117,8 +1123,10 @@ void Decoupled_FE::check_consecutivity_and_push_to_ftq() {
         bp_id, (unsigned long long)current_ft_to_push->get_ft_info().dynamic_info.FT_id, current_ft_to_push->ops.size(),
         current_ft_to_push->get_ft_info().dynamic_info.first_op_off_path, (int)current_ft_to_push->get_end_reason(),
         ftq.size(), ftq.size() + 1);
-  if (bp_id == MAIN_BP && !current_ft_to_push->get_ft_info().dynamic_info.first_op_off_path)
+  if (bp_id == MAIN_BP && !current_ft_to_push->get_ft_info().dynamic_info.first_op_off_path) {
     STAT_EVENT(proc_id, DFE_FT_ENDED_BY_NOT_ENDED + current_ft_to_push->get_end_reason());
+    STAT_EVENT(proc_id, FTS_SINCE_FLUSH_ALL_LE2 + fts_since_flush_bucket(fts_since_flush++));
+  }
   ftq.emplace_back(std::move(current_ft_to_push));
 }
 

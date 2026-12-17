@@ -458,6 +458,12 @@ FT_PredictResult FT::predict_ft() {
             STAT_EVENT(proc_id, L0_MISP_FTQ_FTS_AT_PRED_0 + MIN2(ftq_fts, (uint64_t)33));
             op->pcprof_recov |= (ftq_fts <= 1 ? 16 : 0) | (ftq_fts == 0 ? 32 : 0) | (ftq_fts <= 2 ? 64 : 0) |
                                 (ftq_fts <= 3 ? 128 : 0) | (unstarted == 0 ? 256 : 0) | 512;
+            const uns since = decoupled_fe_fts_since_flush(proc_id);
+            STAT_EVENT(proc_id, FTS_SINCE_FLUSH_L0_MISP_LE2 + fts_since_flush_bucket(since));
+            if (ftq_fts <= 2)
+              STAT_EVENT(proc_id, FTS_SINCE_FLUSH_L0_MISP_FTQLE2_LE2 + fts_since_flush_bucket(since));
+            op->pcprof_recov |= (since < 8 ? 1024 : 0) | (since < 16 ? 2048 : 0) | (since < 32 ? 4096 : 0) |
+                                (since < 16 && ftq_fts <= 2 ? 8192 : 0);
           }
           if (ended_by_exit()) {
             op_select_bp_pred_info(op, BP_PRED_MAIN);

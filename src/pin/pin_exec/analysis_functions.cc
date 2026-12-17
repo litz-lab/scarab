@@ -116,10 +116,10 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   pageTableEntryStruct* entry;
   UINT8 bytes[XED_MAX_INSTRUCTION_BYTES];
   xed_decoded_inst_t xedd;
-  auto decodes = [&bytes, &xedd](ADDRINT a) {
+  auto decodes = [&bytes, &xedd](ADDRINT a, xed_chip_enum_t chip) {
     xed_decoded_inst_zero(&xedd);
     xed_decoded_inst_set_mode(&xedd, XED_MACHINE_MODE_LONG_64, XED_ADDRESS_WIDTH_64b);
-    xed_decoded_inst_set_input_chip(&xedd, XED_CHIP_SAPPHIRE_RAPIDS);
+    xed_decoded_inst_set_input_chip(&xedd, chip);
     const size_t n = PIN_SafeCopy(bytes, (void*)a, sizeof(bytes));
     return n && xed_decode(&xedd, bytes, (unsigned)n) == XED_ERROR_NONE;
   };
@@ -128,7 +128,7 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   };
   if (!fetchable(addr)) {
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
-  } else if (!decodes(addr)) {
+  } else if (!decodes(addr, XED_CHIP_SAPPHIRE_RAPIDS)) {
     reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;
   } else if (!fetchable(addr + xed_decoded_inst_get_length(&xedd) - 1)) {  // ends on the next page
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
@@ -140,13 +140,14 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
         iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV)
       reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
     // PIN compiles the trace (past conditional branches, up to an unconditional transfer) before running any of
-    // it, and asserts translating a 32-bit IRET: no IRET may follow in the trace
+    // it, and asserts translating a 32-bit IRET or an APX register (r16-r31): neither may follow in the trace. PIN
+    // decodes for every chip (XED_CHIP_INVALID), so bytes the host cannot run do not end the trace.
     for (ADDRINT a = addr + xed_decoded_inst_get_length(&xedd); reason == WPNM_NOT_IN_WPNM && !ends_trace(&xedd);
          a += xed_decoded_inst_get_length(&xedd)) {
-      if (!fetchable(a) || !decodes(a))  // PIN ends the trace here
+      if (!fetchable(a) || !decodes(a, XED_CHIP_INVALID))  // PIN ends the trace here
         break;
       const xed_iclass_enum_t ic = xed_decoded_inst_get_iclass(&xedd);
-      if (ic == XED_ICLASS_IRET || ic == XED_ICLASS_IRETD || ic == XED_ICLASS_IRETQ)
+      if (ic == XED_ICLASS_IRET || ic == XED_ICLASS_IRETD || ic == XED_ICLASS_IRETQ || xed_classify_apx(&xedd))
         reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
     }
   }

@@ -40,6 +40,7 @@
 
 #define DR_DO_NOT_DEFINE_int64
 #include "./pin/pin_lib/x86_decoder.h"
+#include "frontend/decode_cache.h"
 
 extern "C" {
 #include "xed-interface.h"
@@ -90,6 +91,7 @@ class TraceReader {
 
  protected:
   std::unique_ptr<xed_decoded_inst_t> makeNop(uint8_t _length);
+  DecodedInst buildDecodedInst(uint64_t pc, xed_decoded_inst_t* xed_ins);
   std::string trace_;
   InstInfo info_ = {};
   InstInfo invalid_info_ = {};

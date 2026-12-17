@@ -1,0 +1,16 @@
+# The pinball -> trace tool. PIN_ROOT must be an SDE pinkit (sde-example/ + pinplay/).
+TEST_TOOL_ROOTS := pinball_trace
+
+SDE_ROOT := $(PIN_ROOT)/sde-example
+PINPLAY_ROOT := $(PIN_ROOT)/pinplay
+PIN_CXX := $(or $(TOOL_CXX),$(CXX))
+PIN_LINKER := $(or $(TOOL_LINKER),$(LINKER))
+TOOL_CXXFLAGS += -isystem $(SDE_ROOT)/include -isystem $(PINPLAY_ROOT)/include -DSDE_INIT -DPINPLAY
+# pinplay/sde listed twice to break their circular dependency (per SDE example)
+PINPLAY_LIBS := -L$(SDE_ROOT)/lib/$(TARGET) -L$(PINPLAY_ROOT)/$(TARGET) -lpinplay -lsde -lpinplay -lsde -lbz2 -lzlib
+
+$(OBJDIR)pinball_trace$(OBJ_SUFFIX): pinball_trace.cpp pinball_trace_format.h
+	$(PIN_CXX) $(TOOL_CXXFLAGS) $(COMP_OBJ)$@ $<
+
+$(OBJDIR)pinball_trace$(PINTOOL_SUFFIX): $(OBJDIR)pinball_trace$(OBJ_SUFFIX)
+	$(PIN_LINKER) $(TOOL_LDFLAGS) $(LINK_EXE)$@ $< $(TOOL_LPATHS) $(PINPLAY_LIBS) $(TOOL_LIBS)

@@ -68,7 +68,8 @@ void frontend_init() {
       break;
     }
     case FE_PT:
-    case FE_MEMTRACE: {
+    case FE_MEMTRACE:
+    case FE_SCARAB_TRACE: {
       ext_trace_init();
       break;
     }
@@ -89,7 +90,8 @@ void frontend_done(Flag* retired_exit) {
       break;
     }
     case FE_PT:
-    case FE_MEMTRACE: {
+    case FE_MEMTRACE:
+    case FE_SCARAB_TRACE: {
       ext_trace_done();
       break;
     }
@@ -162,7 +164,8 @@ void collect_op_stats(Op* op) {
 void frontend_extract_basic_block_vectors() {
   switch (FRONTEND) {
     case FE_PT:
-    case FE_MEMTRACE: {
+    case FE_MEMTRACE:
+    case FE_SCARAB_TRACE: {
       ext_trace_extract_basic_block_vectors();
       break;
     }

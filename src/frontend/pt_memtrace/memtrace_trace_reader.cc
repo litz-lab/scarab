@@ -39,9 +39,13 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "pin/pin_lib/gather_scatter_addresses.h"
+
 #include "assert.h"
 #include "elf.h"
 // #include "log.h"
+
+extern scatter_info_map scatter_info_storage;
 
 #define warn(...) printf(__VA_ARGS__)
 #define panic(...) printf(__VA_ARGS__)
@@ -153,6 +157,43 @@ unique_ptr<xed_decoded_inst_t> TraceReader::makeNop(uint8_t _length) {
     warn("XED NOP decode error: %s", xed_error_enum_t2str(res));
   }
   return ptr;
+}
+
+DecodedInst TraceReader::buildDecodedInst(uint64_t pc, xed_decoded_inst_t* xed_ins) {
+  // Count memory ops (same logic as the PT reader's decodeInst)
+  int n_used_mem_ops = 0;
+  uint32_t n_mem_ops = xed_decoded_inst_number_of_memory_operands(xed_ins);
+  if (n_mem_ops > 0) {
+    xed_category_enum_t category = xed_decoded_inst_get_category(xed_ins);
+    if (category != XED_CATEGORY_NOP && category != XED_CATEGORY_WIDENOP) {
+      for (uint32_t i = 0; i < n_mem_ops; i++) {
+        if (xed_decoded_inst_mem_read(xed_ins, i))
+          n_used_mem_ops++;
+        if (xed_decoded_inst_mem_written(xed_ins, i))
+          n_used_mem_ops++;
+      }
+    }
+  }
+
+  bool is_rep = xed_decoded_inst_get_attribute(xed_ins, XED_ATTRIBUTE_REP) > 0;
+
+  // Build the ctype_pin_inst
+  ctype_pin_inst cinst;
+  init_ctype_pin_inst(&cinst);
+  cinst.st.instruction_addr = pc;
+
+  ::fill_in_basic_info(&cinst, xed_ins);
+  if (XED_INS_IsVgather(xed_ins) || XED_INS_IsVscatter(xed_ins)) {
+    xed_category_enum_t cat = XED_INS_Category(xed_ins);
+    scatter_info_storage[pc] =
+        add_to_gather_scatter_info_storage(pc, XED_INS_IsVgather(xed_ins), XED_INS_IsVscatter(xed_ins), cat);
+  }
+  uint32_t max_op_width = ::add_dependency_info(&cinst, xed_ins);
+  fill_in_simd_info(&cinst, xed_ins, max_op_width);
+  apply_x87_bug_workaround(&cinst, xed_ins);
+  fill_in_cf_info(&cinst, xed_ins);
+
+  return {cinst.st, n_used_mem_ops, false, is_rep};
 }
 
 void TraceReader::init_buffer() {

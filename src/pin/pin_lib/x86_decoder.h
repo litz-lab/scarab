@@ -34,8 +34,7 @@
 #include <unordered_map>
 
 // Global static instructions map
-typedef std::unordered_map<ADDRINT, ctype_pin_inst*> inst_info_map;
-typedef inst_info_map::iterator                      inst_info_map_p;
+typedef std::unordered_map<ADDRINT, ctype_pin_inst_static*> inst_info_map;
 
 /**************************** Public Functions ********************************/
 

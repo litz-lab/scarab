@@ -223,6 +223,8 @@ struct Op_struct {
   Flag recovery_scheduled;
   Flag redirect_scheduled;
   Flag fetched_from_uop_cache;
+  uns8 ld_pref;  // prefetcher_id of whatever served this load: the line it hit at any level, or the prefetch
+                 // in flight it waited on (0: no prefetcher)
   // pc_profile (pcprof.cc): bookkeeping only, never read by the timing model
   uns8 pcprof_mem_level;      // level that filled this op's dcache miss: 2=MLC 3=LLC 4=DRAM (0=unknown)
   uns8 pcprof_tage_comp;      // TAGE-SC-L component that made the final direction prediction (tage_component)

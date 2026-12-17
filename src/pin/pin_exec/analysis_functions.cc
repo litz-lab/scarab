@@ -84,10 +84,12 @@ void app_image_load(IMG img, void*) {
   }
   auto first = std::find_if(phdrs.begin(), phdrs.end(), [](const Elf64_Phdr& p) { return p.p_type == PT_LOAD; });
   if (first == phdrs.end()) {  // no ELF file to read (e.g. [vdso]): the whole image
+    fprintf(stderr, "IRETLOG image %s: not readable\n", IMG_Name(img).c_str());
     app_images[IMG_LowAddress(img)] = IMG_HighAddress(img);
     return;
   }
   ADDRINT bias = IMG_LowAddress(img) - first->p_vaddr;
+  fprintf(stderr, "IRETLOG image %s: %zu starts\n", IMG_Name(img).c_str(), starts.size());
   for (ADDRINT start : starts)
     func_insts[bias + start] = {bias + start};
   for (const Elf64_Phdr& p : phdrs) {
@@ -189,7 +191,7 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
         break;
       const xed_iclass_enum_t ic = xed_decoded_inst_get_iclass(&xedd);
       if (ic == XED_ICLASS_IRET || ic == XED_ICLASS_IRETD || ic == XED_ICLASS_IRETQ)
-        reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
+        fprintf(stderr, "IRETLOG iret at %lx follows target %lx\n", (unsigned long)a, (unsigned long)addr);
     }
   }
   if (reason == WPNM_NOT_IN_WPNM)

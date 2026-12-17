@@ -121,25 +121,11 @@ static bool in_app_image(ADDRINT addr) {
   return it != app_images.begin() && addr <= std::prev(it)->second;
 }
 
-static bool ends_trace(const xed_decoded_inst_t* xedd) {
-  switch (xed_decoded_inst_get_category(xedd)) {
-    case XED_CATEGORY_UNCOND_BR:
-    case XED_CATEGORY_CALL:
-    case XED_CATEGORY_RET:
-    case XED_CATEGORY_SYSCALL:
-    case XED_CATEGORY_SYSTEM:
-    case XED_CATEGORY_INTERRUPT:
-      return true;
-    default:
-      return false;
-  }
-}
-
 // The wrong path runs code PIN and scarab can run: on a mapped executable page of an app image, decoding for the host's
 // ISA (PIN raises SIGILL on undecodable bytes before any analysis call), and neither a far transfer, IRET,
 // system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
 // An address inside an instruction of its function does not run: its bytes are no code the compiler emitted, and PIN
-// asserts compiling some of what they decode to (an APX register, a 64-bit moffs).
+// asserts compiling some of what they decode to (an APX register, a 64-bit moffs, a 32-bit IRET).
 static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
   addr = ADDR_MASK(addr);
@@ -181,16 +167,6 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
         cat == XED_CATEGORY_INTERRUPT || cat == XED_CATEGORY_IO || cat == XED_CATEGORY_IOSTRINGOP ||
         iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV)
       reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
-    // PIN compiles the trace (past conditional branches, up to an unconditional transfer) before running any of
-    // it, and asserts translating a 32-bit IRET: no IRET may follow in the trace
-    for (ADDRINT a = addr + xed_decoded_inst_get_length(&xedd); reason == WPNM_NOT_IN_WPNM && !ends_trace(&xedd);
-         a += xed_decoded_inst_get_length(&xedd)) {
-      if (!fetchable(a) || !decodes(a))  // PIN ends the trace here
-        break;
-      const xed_iclass_enum_t ic = xed_decoded_inst_get_iclass(&xedd);
-      if (ic == XED_ICLASS_IRET || ic == XED_ICLASS_IRETD || ic == XED_ICLASS_IRETQ)
-        reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
-    }
   }
   if (reason == WPNM_NOT_IN_WPNM)
     runnable.insert(addr);

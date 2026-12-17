@@ -670,6 +670,10 @@ void Decoupled_FE::update() {
             stall(current_ft_to_push->get_last_op());
           }
         }
+        // the icache drops this op, so the next op takes its number and the IDQ sees no gap
+        const Op* last_op = current_ft_to_push->get_last_op();
+        if (last_op->inst->fake_inst_reason == WPNM_WP_VNOP)
+          set_off_path_op_num(last_op->op_num);
         break;
       }
     }

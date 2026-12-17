@@ -72,7 +72,7 @@ void reg_table_entry_produce(struct reg_table_entry *entry, Op *op, uns dst_reg_
 void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_table, uns reg_table_size, int reg_type,
                     int reg_table_type);
 int reg_table_read(struct reg_table *reg_table, Op *op, int parent_reg_id);
-int reg_table_alloc(struct reg_table *reg_table, Op *op, int parent_reg_id);
+int reg_table_alloc(struct reg_table* reg_table, Op* op, int parent_reg_id, uns size);
 void reg_table_free(struct reg_table *reg_table, struct reg_table_entry *entry);
 void reg_table_consume(struct reg_table *reg_table, int reg_id, Op *op);
 void reg_table_produce(struct reg_table *reg_table, int self_reg_id, Op *op, uns ii);
@@ -161,17 +161,38 @@ static inline void reg_file_debug_print_table(uns reg_table_type) {
   }
 }
 
-static inline Flag reg_file_check_reg_num(uns reg_table_type, uns op_count) {
+// check that every register file has the needed number of free entries
+static inline Flag reg_file_check_free(uns reg_table_type, const uns* needed) {
   for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     /* Per file, so each one normalizes against the calls that reached it. */
     STAT_EVENT(map_data->proc_id, REG_FILE_CHECKED_GENERAL_PURPOSE + ii);
-    if (map_data->reg_file[ii]->reg_table[reg_table_type]->free_list->reg_free_num <
-        REG_FILE_MAX_DESTS[ii] * op_count) {
+    if (map_data->reg_file[ii]->reg_table[reg_table_type]->free_list->reg_free_num < needed[ii]) {
       STAT_EVENT(map_data->proc_id, REG_FILE_NO_FREE_GENERAL_PURPOSE + ii);
       return FALSE;
     }
   }
   return TRUE;
+}
+
+// worst case: every op writes the maximum number of registers
+static inline Flag reg_file_check_reg_num(uns reg_table_type, uns op_count) {
+  uns needed[REG_FILE_REG_TYPE_NUM];
+  for (uns ii = 0; ii < REG_FILE_REG_TYPE_NUM; ++ii)
+    needed[ii] = REG_FILE_MAX_DESTS[ii] * op_count;
+  return reg_file_check_free(reg_table_type, needed);
+}
+
+// one register per destination; eliminated moves and fused ops may take fewer
+static inline Flag reg_file_check_ops(uns reg_table_type, Op** ops, uns num_ops) {
+  uns needed[REG_FILE_REG_TYPE_NUM] = {0};
+  for (uns ii = 0; ii < num_ops; ++ii) {
+    for (uns jj = 0; jj < ops[ii]->uop->num_dest_regs; ++jj) {
+      int reg_type = reg_file_get_reg_type(ops[ii]->uop->dests[jj].id);
+      if (reg_type != REG_FILE_REG_TYPE_OTHER)
+        needed[reg_type]++;
+    }
+  }
+  return reg_file_check_free(reg_table_type, needed);
 }
 
 // extract the valid architectural register id into the op from inst info
@@ -303,7 +324,10 @@ static inline void reg_file_collect_released_entry_stat(struct reg_table_entry *
  */
 
 uns16 MOVE_ELIMINATION_OP_CODE[] = {
-    XED_ICLASS_MOV,
+    XED_ICLASS_MOV,      XED_ICLASS_MOVAPS,    XED_ICLASS_MOVAPD,    XED_ICLASS_MOVUPS,    XED_ICLASS_MOVUPD,
+    XED_ICLASS_MOVDQA,   XED_ICLASS_MOVDQU,    XED_ICLASS_VMOVAPS,   XED_ICLASS_VMOVAPD,   XED_ICLASS_VMOVUPS,
+    XED_ICLASS_VMOVUPD,  XED_ICLASS_VMOVDQA,   XED_ICLASS_VMOVDQU,   XED_ICLASS_VMOVDQA32, XED_ICLASS_VMOVDQA64,
+    XED_ICLASS_VMOVDQU8, XED_ICLASS_VMOVDQU16, XED_ICLASS_VMOVDQU32, XED_ICLASS_VMOVDQU64,
 };
 #define NUM_MOVE_ELIM_OP_CODES (sizeof(MOVE_ELIMINATION_OP_CODE) / sizeof(MOVE_ELIMINATION_OP_CODE[0]))
 
@@ -355,7 +379,15 @@ static inline void reg_file_move_eliminate(Op *op) {
   if (!reg_file_check_same_reg_width(src_reg_id, dst_reg_id))
     return;
 
+  // Intel does not eliminate a move to the same register (mov eax, eax)
+  if (src_reg_id == dst_reg_id)
+    return;
+
   if (!reg_file_check_move_elim_candidate(op->inst->true_op_type))
+    return;
+
+  // an 8/16-bit move merges into the destination's upper bits, so it is not a copy
+  if (src_reg_id <= REG_R15 && op->inst->lane_width_bytes < 4)
     return;
 
   op->move_eliminated = TRUE;
@@ -397,6 +429,28 @@ static inline void reg_file_micro_fuse(Op* op) {
   STAT_EVENT(map_data->proc_id, MAP_STAGE_MICRO_FUSED_ONPATH + op->off_path);
 }
 
+static const uns16 ZERO_IDIOM_OP_CODE[] = {
+    XED_ICLASS_XOR,     XED_ICLASS_SUB,     XED_ICLASS_PXOR,   XED_ICLASS_VPXOR,   XED_ICLASS_VPXORD,
+    XED_ICLASS_VPXORQ,  XED_ICLASS_XORPS,   XED_ICLASS_XORPD,  XED_ICLASS_VXORPS,  XED_ICLASS_VXORPD,
+    XED_ICLASS_PSUBB,   XED_ICLASS_PSUBW,   XED_ICLASS_PSUBD,  XED_ICLASS_PSUBQ,   XED_ICLASS_VPSUBB,
+    XED_ICLASS_VPSUBW,  XED_ICLASS_VPSUBD,  XED_ICLASS_VPSUBQ, XED_ICLASS_PCMPGTB, XED_ICLASS_PCMPGTW,
+    XED_ICLASS_PCMPGTD, XED_ICLASS_PCMPGTQ,
+};
+
+// One register combined with itself (xor eax, eax; vpxor xmm0, xmm1, xmm1); 8/16-bit GPR forms merge, so not idioms.
+Flag reg_file_zero_idiom(const Op* op) {
+  if (!ZERO_IDIOM || op->uop->mem_type != NOT_MEM || op->inst->has_immediate || op->uop->num_src_regs != 1)
+    return FALSE;
+  uns src = op->uop->srcs[0].id;
+  if (reg_file_get_reg_type(src) == REG_FILE_REG_TYPE_OTHER || (src >= REG_ZPS && src < REG_ZMM0) ||
+      (src <= REG_R15 && op->inst->lane_width_bytes < 4))
+    return FALSE;
+  for (uns ii = 0; ii < sizeof(ZERO_IDIOM_OP_CODE) / sizeof(ZERO_IDIOM_OP_CODE[0]); ii++)
+    if (op->inst->true_op_type == ZERO_IDIOM_OP_CODE[ii])
+      return TRUE;
+  return FALSE;
+}
+
 /**************************************************************************************/
 /* reg file operation functions for all register schemes */
 
@@ -433,6 +487,29 @@ static inline void reg_file_read_src(Op *op, int self_reg_table_type, int parent
   }
 }
 
+static inline Flag reg_file_tmp_release(int arch_reg_id) {
+  return REG_RENAMING_TMP_RELEASE && arch_reg_id >= REG_TMP0 && arch_reg_id <= REG_TMP4;
+}
+
+// the later uops of op's instruction that read tmp
+static inline uns reg_file_tmp_readers(const Op* op, int tmp) {
+  uns readers = 0;
+  for (uns kk = op->uop->uop_seq_num + 1; kk < op_inst_num_uops(op); kk++) {
+    const Static_Op_Info* uop = op_inst_uop(op, kk)->uop;
+    for (uns ii = 0; ii < uop->num_src_regs; ii++)
+      readers += uop->srcs[ii].id == tmp;
+  }
+  return readers;
+}
+
+static inline void reg_file_drop_ref(struct reg_table* reg_table, struct reg_table_entry* entry) {
+  ASSERT(map_data->proc_id, entry->num_refs > 0);
+  if (--entry->num_refs > 0)
+    return;
+  ASSERT(map_data->proc_id, entry->onpath_consumed_count == entry->onpath_consumers_num);
+  reg_table->ops->free(reg_table, entry);
+}
+
 // allocate registers from free list, update SRT, and record reg id into the op
 static inline void reg_file_write_dst(Op *op, int self_reg_table_type, int parent_reg_table_type) {
   ASSERT(op->proc_id, op != &invalid_op);
@@ -447,14 +524,20 @@ static inline void reg_file_write_dst(Op *op, int self_reg_table_type, int paren
 
     // track the previous register id with the same parent table register before allocation
     ASSERT(op->proc_id, op->prev_dst_reg_id[ii][self_reg_table_type] == REG_TABLE_REG_ID_INVALID);
-    op->prev_dst_reg_id[ii][self_reg_table_type] = reg_table->parent_reg_table->entries[parent_reg_id].child_reg_id;
+    Flag tmp_release = reg_file_tmp_release(op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
+    if (!tmp_release)  // the previous TMP was freed by its own instruction
+      op->prev_dst_reg_id[ii][self_reg_table_type] = reg_table->parent_reg_table->entries[parent_reg_id].child_reg_id;
 
     // allocate the dst register and write meta info; a load+op result reuses the load's register
-    int self_reg_id = op->ld_fused_dst == ii + 1 ? op->src_reg_id[op->ld_fused_src - 1][self_reg_table_type]
-                                                 : reg_table->ops->alloc(reg_table, op, parent_reg_id);
+    int self_reg_id = op->ld_fused_dst == ii + 1
+                          ? op->src_reg_id[op->ld_fused_src - 1][self_reg_table_type]
+                          : reg_table->ops->alloc(reg_table, op, parent_reg_id, op->uop->dests[ii].size);
 
     // increase the reference number for register sharing
     reg_table->entries[self_reg_id].num_refs++;
+    if (tmp_release)
+      reg_table->entries[self_reg_id].tmp_readers =
+          reg_file_tmp_readers(op, op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
 
     // update the parent table to ensure the latest assignment
     reg_table->parent_reg_table->entries[parent_reg_id].child_reg_id = self_reg_id;
@@ -536,7 +619,8 @@ static inline void reg_file_flush_mispredict(Op *op, int *reg_table_types, int r
 
 // mark the previous entry with same archituctural id before the committed one as dead and remove it
 static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_table_num) {
-  for (uns ii = 0; ii < op->uop->num_src_regs; ++ii) {
+  Flag reads_srcs = !op->move_eliminated && !reg_file_zero_idiom(op);
+  for (uns ii = 0; ii < op->uop->num_src_regs && reads_srcs; ++ii) {
     int reg_type = reg_file_get_reg_type(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL]);
     if (reg_type == REG_FILE_REG_TYPE_OTHER)
       continue;
@@ -551,6 +635,13 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       struct reg_table_entry *entry = &reg_table->entries[reg_id];
 
       ASSERT(op->proc_id, entry != NULL && entry->onpath_consumers_num > 0);
+      if (op->ld_fused_src == ii + 1 && REG_RENAMING_TMP_RELEASE) {  // this op's result keeps the load's register
+        reg_file_drop_ref(reg_table, entry);
+      } else if (reg_file_tmp_release(op->src_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])) {
+        ASSERT(op->proc_id, entry->tmp_readers > 0 && entry->reg_state == REG_TABLE_ENTRY_STATE_COMMIT);
+        if (--entry->tmp_readers == 0)
+          reg_file_drop_ref(reg_table, entry);
+      }
     }
   }
 
@@ -569,7 +660,7 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       struct reg_table_entry *entry = &reg_table->entries[reg_id];
       ASSERT(op->proc_id, entry != NULL);
       ASSERT(op->proc_id, entry->reg_state == REG_TABLE_ENTRY_STATE_PRODUCED || REG_RENAMING_MOVE_ELIMINATE ||
-                              op->ld_fused_dst == ii + 1);
+                              op->ld_fused_dst == ii + 1 || reg_file_zero_idiom(op));
 
       // mark register as committed at retirement
       ASSERT(op->proc_id,
@@ -577,6 +668,12 @@ static inline void reg_file_release_prev(Op *op, int *reg_table_types, int reg_t
       entry->reg_state = REG_TABLE_ENTRY_STATE_COMMIT;
 
       int prev_reg_id = op->prev_dst_reg_id[ii][table_type];
+      if (reg_file_tmp_release(op->dst_reg_id[ii][REG_TABLE_TYPE_ARCHITECTURAL])) {
+        ASSERT(op->proc_id, prev_reg_id == REG_TABLE_REG_ID_INVALID);
+        if (entry->tmp_readers == 0 && !op->micro_fused)  // the fused op drops the load's reference
+          reg_file_drop_ref(reg_table, entry);
+        continue;
+      }
       ASSERT(op->proc_id, prev_reg_id != REG_TABLE_REG_ID_INVALID);
 
       struct reg_table_entry *prev_entry = &reg_table->entries[prev_reg_id];
@@ -701,7 +798,9 @@ void reg_table_entry_clear(struct reg_table_entry *entry) {
   entry->spec_release_cycle = MAX_CTR;
   entry->nonspec_release_cycle = MAX_CTR;
 
+  entry->packed = FALSE;
   entry->num_refs = 0;
+  entry->tmp_readers = 0;
 
   entry->onpath_consumers_num = 0;
   entry->onpath_consumed_count = 0;
@@ -721,6 +820,8 @@ void reg_table_entry_clear(struct reg_table_entry *entry) {
 
 /* update the metadata when it is read during renaming */
 void reg_table_entry_read(struct reg_table_entry *entry, Op *op) {
+  if (op->move_eliminated || reg_file_zero_idiom(op))  // reads no value
+    return;
   /*
     traditionally, fill src info from the entry and update not ready bit for wake up
     since the dependency is tracked in the map module, only update the metadata for the research reg file schemes
@@ -853,11 +954,16 @@ void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_ta
   reg_table->reg_type = reg_type;
   reg_table->reg_table_type = reg_table_type;
 
-  reg_table->size = reg_table_size;
-  reg_table->entries = (struct reg_table_entry *)malloc(sizeof(struct reg_table_entry) * reg_table_size);
+  ASSERTM(map_data->proc_id, !ZERO_IDIOM || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
+          "the zero register needs the realistic scheme\n");
+  reg_table->size = reg_table_size + ZERO_IDIOM;  // the last entry is the zero register
+  reg_table->entries = (struct reg_table_entry*)malloc(sizeof(struct reg_table_entry) * reg_table->size);
+  reg_table->open_half = REG_TABLE_REG_ID_INVALID;
+  Flag pack = REG_TABLE_INTEGER_PACK && reg_type == REG_FILE_REG_TYPE_GENERAL_PURPOSE;
 
-  // init and insert all the empty entries into the free list
-  for (uns ii = 0; ii < reg_table_size; ii++) {
+  // init and insert all the empty entries into the free list; when packing, entries 2k and 2k+1 are the halves of
+  // register k and only 2k is listed
+  for (uns ii = 0; ii < reg_table->size; ii++) {
     struct reg_table_entry *entry = &reg_table->entries[ii];
     entry->ops = &reg_table_entry_ops;
     entry->self_reg_id = ii;
@@ -865,7 +971,8 @@ void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_ta
     entry->reg_table_type = reg_table_type;
     entry->ops->clear(entry);
     entry->next_free = NULL;
-    reg_table->free_list->ops->free(reg_table->free_list, entry);
+    if (ii < reg_table_size && (!pack || ii % 2 == 0))
+      reg_table->free_list->ops->free(reg_table->free_list, entry);
   }
 
   /*
@@ -874,7 +981,7 @@ void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_ta
   */
   for (uns ii = 0; ii < reg_table->parent_reg_table->size; ii++) {
     // do not map the unallocated parent table entry
-    if (reg_table->parent_reg_table->entries[ii].reg_state == REG_TABLE_ENTRY_STATE_FREE) {
+    if (reg_table->parent_reg_table->entries[ii].reg_state == REG_TABLE_ENTRY_STATE_FREE || reg_file_tmp_release(ii)) {
       continue;
     }
 
@@ -882,6 +989,14 @@ void reg_table_init(struct reg_table *reg_table, struct reg_table *parent_reg_ta
     entry->ops->write(entry, &invalid_op, ii);
     entry->num_refs++;
     reg_table->parent_reg_table->entries[entry->parent_reg_id].child_reg_id = entry->self_reg_id;
+  }
+
+  if (ZERO_IDIOM) {  // its own reference keeps it allocated forever
+    struct reg_table_entry* zero = &reg_table->entries[reg_table_size];
+    zero->reg_val = 0;
+    zero->reg_state = REG_TABLE_ENTRY_STATE_COMMIT;
+    zero->parent_reg_id = reg_table->entries[reg_table_size - (pack ? 2 : 1)].parent_reg_id;  // any mapped arch reg
+    zero->num_refs = 1;
   }
 }
 
@@ -906,7 +1021,7 @@ int reg_table_read(struct reg_table *reg_table, Op *op, int parent_reg_id) {
   --- 1. allocate a current register table entry from free list
   --- 2. store the op info into the register entry
 */
-int reg_table_alloc(struct reg_table *reg_table, Op *op, int parent_reg_id) {
+int reg_table_alloc(struct reg_table* reg_table, Op* op, int parent_reg_id, uns size) {
   ASSERT(map_data->proc_id, REG_RENAMING_SCHEME && reg_table != NULL && op != NULL);
 
   if (op->move_eliminated) {
@@ -915,9 +1030,32 @@ int reg_table_alloc(struct reg_table *reg_table, Op *op, int parent_reg_id) {
     return op->src_reg_id[0][reg_table->reg_table_type];
   }
 
+  if (reg_file_zero_idiom(op))
+    return reg_table->size - 1;
+
   // get the entry from the free list and write the metadata
-  struct reg_table_entry *entry = reg_table->free_list->ops->alloc(reg_table->free_list);
+  struct reg_table_entry* entry;
+  if (op->micro_fused) {  // the register also holds the next uop's result
+    const Op* alu = op_inst_uop(op, op->uop->uop_seq_num + 1);
+    size = size <= 4 && alu->uop->dests[alu->ld_fused_dst - 1].size == 4 ? 4 : 8;
+  }
+  // a 1/2-byte GPR write keeps the old upper bits; a TMP has none
+  Flag is_tmp = parent_reg_id >= REG_TMP0 && parent_reg_id <= REG_TMP4;
+  Flag pack = REG_TABLE_INTEGER_PACK && reg_table->reg_type == REG_FILE_REG_TYPE_GENERAL_PURPOSE &&
+              (size == 4 || (is_tmp && size && size < 4));
+  if (pack && reg_table->open_half != REG_TABLE_REG_ID_INVALID) {
+    entry = &reg_table->entries[reg_table->open_half];
+    reg_table->open_half = REG_TABLE_REG_ID_INVALID;
+    STAT_EVENT(op->proc_id, REG_FILE_PACK_FILL);
+  } else {
+    entry = reg_table->free_list->ops->alloc(reg_table->free_list);
+    if (pack) {
+      reg_table->open_half = entry->self_reg_id + 1;
+      STAT_EVENT(op->proc_id, REG_FILE_PACK_OPEN);
+    }
+  }
   entry->ops->write(entry, op, parent_reg_id);
+  entry->packed = pack;
 
   return entry->self_reg_id;
 }
@@ -928,7 +1066,18 @@ void reg_table_free(struct reg_table *reg_table, struct reg_table_entry *entry) 
   reg_file_collect_released_entry_stat(entry);
 
   // clear the entry value
+  Flag packed = entry->packed;
   entry->ops->clear(entry);
+
+  // a packed register returns to the free list once both halves are free
+  if (packed) {
+    struct reg_table_entry* other = &reg_table->entries[entry->self_reg_id ^ 1];
+    if (other->self_reg_id == reg_table->open_half)
+      reg_table->open_half = REG_TABLE_REG_ID_INVALID;
+    else if (other->reg_state != REG_TABLE_ENTRY_STATE_FREE)
+      return;
+    entry = &reg_table->entries[entry->self_reg_id & ~1];
+  }
 
   // append to free list
   reg_table->free_list->ops->free(reg_table->free_list, entry);
@@ -966,6 +1115,7 @@ void reg_table_arch_init(struct reg_table *reg_table, struct reg_table *parent_r
                          int reg_type, int reg_table_type) {
   reg_table->parent_reg_table = parent_reg_table;
   reg_table->free_list = NULL;
+  reg_table->open_half = REG_TABLE_REG_ID_INVALID;
   reg_table->reg_type = reg_type;
   reg_table->reg_table_type = reg_table_type;
   reg_table->size = reg_table_size;
@@ -995,7 +1145,7 @@ struct reg_table_ops reg_table_ops_arch = {
 /* Infinite Register Scheme */
 
 void reg_renaming_scheme_infinite_init(void);
-Flag reg_renaming_scheme_infinite_available(uns stage_op_count);
+Flag reg_renaming_scheme_infinite_available(Op** ops, uns num_ops);
 void reg_renaming_scheme_infinite_rename(Op *op);
 Flag reg_renaming_scheme_infinite_issue(Op *op);
 void reg_renaming_scheme_infinite_consume(Op *op);
@@ -1008,7 +1158,7 @@ void reg_renaming_scheme_infinite_init(void) {
   return;
 }
 
-Flag reg_renaming_scheme_infinite_available(uns stage_op_count) {
+Flag reg_renaming_scheme_infinite_available(Op** ops, uns num_ops) {
   return TRUE;
 }
 
@@ -1044,7 +1194,7 @@ void reg_renaming_scheme_infinite_commit(Op *op) {
 /* Realistic Register Scheme */
 
 void reg_renaming_scheme_realistic_init(void);
-Flag reg_renaming_scheme_realistic_available(uns stage_op_count);
+Flag reg_renaming_scheme_realistic_available(Op** ops, uns num_ops);
 void reg_renaming_scheme_realistic_rename(Op *op);
 Flag reg_renaming_scheme_realistic_issue(Op *op);
 void reg_renaming_scheme_realistic_consume(Op *op);
@@ -1055,8 +1205,14 @@ void reg_renaming_scheme_realistic_commit(Op *op);
 
 // allocate entries and assign the parent-child relationship of the arch table and the physical table
 void reg_renaming_scheme_realistic_init(void) {
-  int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE,
-                                                       REG_TABLE_FLAGS_PHYSICAL_SIZE};
+  ASSERTM(map_data->proc_id, !REG_RENAMING_TMP_RELEASE || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
+          "--reg_renaming_tmp_release needs the realistic renaming scheme\n");
+  ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK || REG_RENAMING_SCHEME == REG_RENAMING_SCHEME_REALISTIC,
+          "--reg_table_integer_pack needs the realistic renaming scheme\n");
+  // when packing, each integer register is two half entries
+  int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {
+      REG_TABLE_INTEGER_PHYSICAL_SIZE * (REG_TABLE_INTEGER_PACK ? 2 : 1), REG_TABLE_VECTOR_PHYSICAL_SIZE,
+      REG_TABLE_FLAGS_PHYSICAL_SIZE};
 
   for (uns ii = 0; ii < reg_file_type_num(); ++ii) {
     ASSERT(map_data->proc_id, map_data->reg_file[ii] == NULL);
@@ -1081,8 +1237,8 @@ void reg_renaming_scheme_realistic_init(void) {
 }
 
 // check if there are enough register entries
-Flag reg_renaming_scheme_realistic_available(uns stage_op_count) {
-  return reg_file_check_reg_num(REG_TABLE_TYPE_PHYSICAL, stage_op_count);
+Flag reg_renaming_scheme_realistic_available(Op** ops, uns num_ops) {
+  return reg_file_check_ops(REG_TABLE_TYPE_PHYSICAL, ops, num_ops);
 }
 
 // allocate physical registers of the op and write the ptag info into the op
@@ -1151,7 +1307,7 @@ void reg_renaming_scheme_realistic_commit(Op *op) {
 /* Virtual Physical Register Scheme */
 
 void reg_renaming_scheme_late_allocation_init(void);
-Flag reg_renaming_scheme_late_allocation_available(uns stage_op_count);
+Flag reg_renaming_scheme_late_allocation_available(Op** ops, uns num_ops);
 void reg_renaming_scheme_late_allocation_rename(Op *op);
 Flag reg_renaming_scheme_late_allocation_issue(Op *op);
 void reg_renaming_scheme_late_allocation_consume(Op *op);
@@ -1165,6 +1321,7 @@ void reg_renaming_scheme_late_allocation_init(void) {
   ASSERT(map_data->proc_id, REG_TABLE_INTEGER_VIRTUAL_SIZE >= REG_TABLE_INTEGER_PHYSICAL_SIZE);
   ASSERT(map_data->proc_id, REG_TABLE_VECTOR_VIRTUAL_SIZE >= REG_TABLE_VECTOR_PHYSICAL_SIZE);
   ASSERTM(map_data->proc_id, !REG_TABLE_FLAGS_PHYSICAL_SIZE, "late allocation has no flags register file\n");
+  ASSERTM(map_data->proc_id, !REG_TABLE_INTEGER_PACK, "late allocation does not pack registers\n");
   int reg_file_physical_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_PHYSICAL_SIZE, REG_TABLE_VECTOR_PHYSICAL_SIZE};
   int reg_file_virtual_size[REG_FILE_REG_TYPE_NUM] = {REG_TABLE_INTEGER_VIRTUAL_SIZE, REG_TABLE_VECTOR_VIRTUAL_SIZE};
 
@@ -1198,8 +1355,8 @@ void reg_renaming_scheme_late_allocation_init(void) {
 }
 
 // check if there are enough registers in the virtual table instead of the physical registers
-Flag reg_renaming_scheme_late_allocation_available(uns stage_op_count) {
-  return reg_file_check_reg_num(REG_TABLE_TYPE_VIRTUAL, stage_op_count);
+Flag reg_renaming_scheme_late_allocation_available(Op** ops, uns num_ops) {
+  return reg_file_check_ops(REG_TABLE_TYPE_VIRTUAL, ops, num_ops);
 }
 
 // allocate only virtual registers and write the vtag info into the op
@@ -1783,7 +1940,7 @@ void reg_renaming_scheme_early_release_nonspec_atomic_consume(Op *op) {
 
 struct reg_renaming_scheme_func {
   void (*init)(void);
-  Flag (*available)(uns stage_op_count);
+  Flag (*available)(Op** ops, uns num_ops);
   void (*rename)(Op *op);
   Flag (*issue)(Op *op);
   void (*consume)(Op *op);
@@ -1915,10 +2072,10 @@ void reg_file_init(void) {
   Procedure:
   --- check if there are enough register entries
 */
-Flag reg_file_available(uns stage_op_count) {
+Flag reg_file_available(Op** ops, uns num_ops) {
   ASSERT(map_data->proc_id,
          REG_RENAMING_SCHEME >= REG_RENAMING_SCHEME_INFINITE && REG_RENAMING_SCHEME < REG_RENAMING_SCHEME_NUM);
-  return reg_renaming_scheme_func_table[REG_RENAMING_SCHEME].available(stage_op_count);
+  return reg_renaming_scheme_func_table[REG_RENAMING_SCHEME].available(ops, num_ops);
 }
 
 /*

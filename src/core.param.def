@@ -145,15 +145,21 @@ DEF_PARAM(idq_size, IDQ_SIZE, uns, uns, 140, )
  * PARAMETERS********************************************************/
 DEF_PARAM(rename_width, RENAME_WIDTH, uns, uns, 4, )
 DEF_PARAM(reg_renaming_scheme, REG_RENAMING_SCHEME, uns, uns, 0, )
+/* A TMP register is freed when the last uop of its instruction reading it commits, not when the next writer of that TMP commits. */
+DEF_PARAM(reg_renaming_tmp_release, REG_RENAMING_TMP_RELEASE, Flag, Flag, FALSE, )
 DEF_PARAM(reg_table_integer_physical_size, REG_TABLE_INTEGER_PHYSICAL_SIZE, uns, uns, 256, )
 DEF_PARAM(reg_table_vector_physical_size, REG_TABLE_VECTOR_PHYSICAL_SIZE, uns, uns, 256, )
 /* Flags (ZPS/OF/CF/DF) get their own physical register file of this size; 0 = they use integer registers. */
 DEF_PARAM(reg_table_flags_physical_size, REG_TABLE_FLAGS_PHYSICAL_SIZE, uns, uns, 0, )
+/* Two 32-bit integer results share one 64-bit physical register. */
+DEF_PARAM(reg_table_integer_pack, REG_TABLE_INTEGER_PACK, Flag, Flag, FALSE, )
 DEF_PARAM(reg_table_integer_virtual_size, REG_TABLE_INTEGER_VIRTUAL_SIZE, uns, uns, 256, )
 DEF_PARAM(reg_table_vector_virtual_size, REG_TABLE_VECTOR_VIRTUAL_SIZE, uns, uns, 256, )
 DEF_PARAM(reg_renaming_move_eliminate, REG_RENAMING_MOVE_ELIMINATE, Flag, Flag, FALSE, )
 /* Load+op micro-fusion: the load shares its consumer's ROB entry, retire slot and physical register. */
 DEF_PARAM(micro_fusion, MICRO_FUSION, Flag, Flag, FALSE, )
+/* Zero idioms (xor/sub/pxor... of a register with itself) map to a zero register at rename and do not execute. */
+DEF_PARAM(zero_idiom, ZERO_IDIOM, Flag, Flag, FALSE, )
 
 /********ISSUE QUEUE
  * PARAMETERS********************************************************/

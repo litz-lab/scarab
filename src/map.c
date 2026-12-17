@@ -482,19 +482,36 @@ void map_wakeup_action(Op* src_op, Op* dep_op, uns rdy_bit) {
 void map_wakeup_list_add(Op* op, void (*wake_action)(Op*, Op*, uns)) {
   ASSERT(map_data->proc_id, op);
   ASSERT(map_data->proc_id, op->proc_id == map_data->proc_id);
+  Flag zero_idiom = reg_file_zero_idiom(op);
+  if (zero_idiom)
+    STAT_EVENT(op->proc_id, MAP_STAGE_ZERO_IDIOM_ONPATH + op->off_path);
 
   for (uns ii = 0; ii < op->num_srcs; ii++) {
     Src_Info* src_info = &op->src_info[ii];
     Op* src_op = src_info->op;
 
-    if ((!OBEY_REG_DEP && src_info->type == REG_DATA_DEP) || !src_op->op_pool_valid ||
-        src_op->unique_num != src_info->unique_num) {
+    // an eliminated move does not execute: wait for the producer of its source instead
+    if (src_info->type == REG_DATA_DEP && src_op->op_pool_valid && src_op->unique_num == src_info->unique_num &&
+        src_op->move_eliminated) {
+      ASSERT(op->proc_id, src_op->num_srcs == 1);
+      *src_info = src_op->src_info[0];
+      src_op = src_info->op;
+    }
+
+    if ((!OBEY_REG_DEP && src_info->type == REG_DATA_DEP) || (zero_idiom && src_info->type == REG_DATA_DEP) ||
+        !src_op->op_pool_valid || src_op->unique_num != src_info->unique_num ||
+        (src_info->type == REG_DATA_DEP && reg_file_zero_idiom(src_op))) {
       // the source op have already retired so it is not in the machine
       src_info->op = &invalid_op;
       op_sources_clear_not_rdy(op, ii);
       continue;
     }
     ASSERT(op->proc_id, op->proc_id == src_op->proc_id);
+
+    if (op->move_eliminated) {  // waits for nothing; src_info stays for its consumers
+      op_sources_clear_not_rdy(op, ii);
+      continue;
+    }
 
     // grow the pool when no free entry is left
     if (map_data->free_list_head == NULL) {

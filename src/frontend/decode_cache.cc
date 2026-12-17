@@ -31,7 +31,9 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <unordered_map>
+#include <vector>
 
 #include "globals/assert.h"
 #include "globals/utils.h"
@@ -54,6 +56,7 @@ struct EncodingKeyHash {
 };
 static_assert(offsetof(DecodedInst, inst) == 0, "InstInfo aliases DecodedInst* with its inst");
 static std::unordered_map<EncodingKey, DecodedInst, EncodingKeyHash> encodings[MAX_NUM_PROCS];
+static std::unordered_map<EncodingKey, DecodedInst, EncodingKeyHash> patches[MAX_NUM_PROCS];
 struct PcEntry {
   DecodedInst* current = nullptr;        // the encoding the readers see
   const DecodedInst* fetched = nullptr;  // current, once fetched on the path
@@ -173,11 +176,25 @@ Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf
     first->cf_type = cf_type;
     return first;
   }
-  if (!decoded->more_uops)
-    decoded->more_uops = new std::vector<Uop_Variant>();  // lives as long as the entry
-  for (Uop_Variant& v : *decoded->more_uops)
+  for (Uop_Variant& v : decoded->more_uops)
     if (v.mem_shape == mem_shape && v.cf_type == cf_type)
       return &v;
-  decoded->more_uops->push_back(Uop_Variant{mem_shape, cf_type, 0, {}});
-  return &decoded->more_uops->back();
+  decoded->more_uops.push_front(Uop_Variant{mem_shape, cf_type, 0, nullptr});
+  return &decoded->more_uops.front();
+}
+
+Static_Op_Info* decode_cache_alloc_uops(uns n) {
+  static const uns CHUNK = 1024;
+  static std::vector<std::unique_ptr<Static_Op_Info[]>> chunks;
+  static uns used = CHUNK;
+  if (used + n > CHUNK) {
+    chunks.emplace_back(new Static_Op_Info[CHUNK]);
+    used = 0;
+  }
+  used += n;
+  return &chunks.back()[used - n];
+}
+
+DecodedInst* decode_cache_patch(uns proc_id, const ctype_pin_inst_static* st) {
+  return &patches[proc_id][EncodingKey{st->instruction_addr, st->inst_binary_lsb, st->inst_binary_msb, st->size}];
 }

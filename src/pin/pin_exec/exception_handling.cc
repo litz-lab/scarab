@@ -21,10 +21,52 @@
 
 #include "exception_handling.h"
 
+#include <cstdio>
+#include <cstring>
+
 #include "main_loop.h"
 #include "scarab_interface.h"
 
+// A fault in PIN, the tool or an in-PIN scarab. addr2line takes address - start of its image line + offset.
+static EXCEPT_HANDLING_RESULT report_internal_fault(THREADID tid, EXCEPTION_INFO* info, PHYSICAL_CONTEXT* ctxt,
+                                                    void* v) {
+  static bool reported = false;
+  if (reported)  // the report itself faulted
+    return EHR_CONTINUE_SEARCH;
+  reported = true;
+
+  fprintf(stderr, "PIN: internal fault: %s\nuid %" PRIu64 " next_eip %" PRIx64 " wrongpath %d\n",
+          PIN_ExceptionToString(info).c_str(), uid_ctr, (uint64_t)next_eip, on_wrongpath);
+  for (REG r : {REG_INST_PTR, REG_STACK_PTR, REG_GAX, REG_GBX, REG_GCX, REG_GDX, REG_GSI, REG_GDI, REG_GBP,
+                LEVEL_BASE::REG_R8, LEVEL_BASE::REG_R9, LEVEL_BASE::REG_R10, LEVEL_BASE::REG_R11, LEVEL_BASE::REG_R12,
+                LEVEL_BASE::REG_R13, LEVEL_BASE::REG_R14, LEVEL_BASE::REG_R15})
+    fprintf(stderr, "%s %" PRIx64 "\n", REG_StringShort(r).c_str(), (uint64_t)PIN_GetPhysicalContextReg(ctxt, r));
+
+  // the images' code, and the stack words that point into it: the return addresses, among stale ones
+  static const int MAX_RANGES = 256;
+  uint64_t lo[MAX_RANGES], hi[MAX_RANGES];
+  int num_ranges = 0;
+  char line[512];
+  FILE* maps = fopen("/proc/self/maps", "r");
+  while (maps && num_ranges < MAX_RANGES && fgets(line, sizeof(line), maps)) {
+    if (strstr(line, " r-xp ") && strchr(line, '/') &&
+        sscanf(line, "%" SCNx64 "-%" SCNx64, &lo[num_ranges], &hi[num_ranges]) == 2) {
+      fputs(line, stderr);
+      num_ranges++;
+    }
+  }
+  const ADDRINT sp = PIN_GetPhysicalContextReg(ctxt, REG_STACK_PTR);
+  ADDRINT word;
+  for (int off = 0; off < 4096 && PIN_SafeCopy(&word, (void*)(sp + off), sizeof(word)) == sizeof(word); off += 8)
+    for (int i = 0; i < num_ranges; i++)
+      if (word >= lo[i] && word < hi[i])
+        fprintf(stderr, "stack+%d %" PRIx64 "\n", off, (uint64_t)word);
+  return EHR_CONTINUE_SEARCH;
+}
+
 void register_signal_handlers() {
+  PIN_AddInternalExceptionHandler(report_internal_fault, 0);
+
   // Intercept signals to see exceptions
   PIN_InterceptSignal(SIGFPE, signal_handler, 0);
   PIN_InterceptSignal(SIGILL, signal_handler, 0);

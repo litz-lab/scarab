@@ -44,7 +44,6 @@
 #include "bp/bp.h"
 #include "frontend/decode_cache.h"
 #include "isa/isa.h"
-#include "libs/cpp_hash_lib_wrapper.h"
 #include "libs/hash_lib.h"
 
 #include "ctype_pin_inst.h"
@@ -88,7 +87,6 @@ static Uop_Variant fake_nop_uops;
 static Uop_Variant fake_jmp_uops;
 static ctype_pin_inst_static fake_nop_static_inst;
 static ctype_pin_inst_static fake_jmp_static_inst;
-static Uop_Variant patch_uops[MAX_NUM_PROCS];  // the uops of the trace patch being cracked
 static Flag fake_templates_ready = FALSE;
 
 /**************************************************************************************/
@@ -192,14 +190,14 @@ void uop_generator_init(uint32_t num_cores) {
   ASSERT(0, nop_nuop == 1);
   fake_nop_static_op.num_uop = 1;
   fake_nop_static_inst = nop_pi.st;
-  fake_nop_uops = (Uop_Variant){0, 0, 1, {&fake_nop_static_op}};
+  fake_nop_uops = (Uop_Variant){0, 0, 1, &fake_nop_static_op};
 
   ctype_pin_inst jmp_pi = create_dummy_jump(0, 0, 0);
   uns jmp_nuop = generate_uops(0, &jmp_pi, &fake_jmp_static_op);
   ASSERT(0, jmp_nuop == 1);
   fake_jmp_static_op.num_uop = 1;
   fake_jmp_static_inst = jmp_pi.st;
-  fake_jmp_uops = (Uop_Variant){0, 0, 1, {&fake_jmp_static_op}};
+  fake_jmp_uops = (Uop_Variant){0, 0, 1, &fake_jmp_static_op};
 
   fake_templates_ready = TRUE;
 }
@@ -281,12 +279,12 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
           inst->st.num_st, inst->st.num_ld, inst->st.is_fp, inst->st.cf_type, inst->st.size,
           hexstr64s(inst->st.branch_target), inst->st.ld_size, inst->st.st_size,
           ctype_pin_inst_ld_and_st_addrs(proc_id, inst), inst->actually_taken, num_uops[proc_id],
-          cur_uops[proc_id]->uops[num_uops[proc_id] - 1]->bar_type);
+          cur_uops[proc_id]->uops[num_uops[proc_id] - 1].bar_type);
   }
 
   const ctype_pin_inst* pi = cur_inst[proc_id];
   const uns uop_idx = num_sending_uop[proc_id]++;
-  Static_Op_Info* so = cur_uops[proc_id]->uops[uop_idx];
+  Static_Op_Info* so = &cur_uops[proc_id]->uops[uop_idx];
   eom[proc_id] = (uop_idx == num_uops[proc_id] - 1);
   bom[proc_id] = eom[proc_id];
 
@@ -458,6 +456,8 @@ static Static_Op_Info* new_uop(uns8 proc_id, const ctype_pin_inst* pi, Static_Op
   return uop;
 }
 
+_Static_assert(NUM_REGS <= 256, "Static_Reg_Info holds a register id in one byte");
+
 static Flag is_reg_already_added(Reg_Id reg, Static_Reg_Info* reg_array, uns num_regs) {
   for (uns i = 0; i < num_regs; ++i) {
     if (reg_array[i].id == reg)
@@ -471,20 +471,17 @@ static void add_src_reg(Static_Op_Info* uop, Reg_Id reg) {
     return;
 
   ASSERT(0, uop->num_src_regs < MAX_SRCS);
-  uop->srcs[uop->num_src_regs].type = INT_REG;
   uop->srcs[uop->num_src_regs].id = reg;
-  uop->srcs[uop->num_src_regs].reg = reg;
   uop->num_src_regs++;
 }
 
-static void add_dest_reg(Static_Op_Info* uop, Reg_Id reg) {
+static void add_dest_reg(Static_Op_Info* uop, Reg_Id reg, uns8 size) {
   if (is_reg_already_added(reg, uop->dests, uop->num_dest_regs))
     return;
 
   ASSERT(0, uop->num_dest_regs < MAX_DESTS);
-  uop->dests[uop->num_dest_regs].type = INT_REG;
   uop->dests[uop->num_dest_regs].id = reg;
-  uop->dests[uop->num_dest_regs].reg = reg;
+  uop->dests[uop->num_dest_regs].size = size;
   uop->num_dest_regs++;
 }
 
@@ -519,14 +516,14 @@ static void add_rep_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops,
     Static_Op_Info* uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_IADD;
     add_src_reg(uop, REG_RSI);
-    add_dest_reg(uop, REG_RSI);
+    add_dest_reg(uop, REG_RSI, 8);
   }
 
   if (add_rdi_add) {
     Static_Op_Info* uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_IADD;
     add_src_reg(uop, REG_RDI);
-    add_dest_reg(uop, REG_RDI);
+    add_dest_reg(uop, REG_RDI, 8);
   }
 
   if (pi->st.is_repeat) {
@@ -534,7 +531,7 @@ static void add_rep_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops,
     Static_Op_Info* uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_IADD;
     add_src_reg(uop, REG_RCX);
-    add_dest_reg(uop, REG_RCX);
+    add_dest_reg(uop, REG_RCX, 8);
     // Control flow micro-op
     uop = new_uop(proc_id, pi, uops, idx);
     uop->op_type = OP_CF;
@@ -601,14 +598,14 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
     if ((has_alu && !has_push && !has_pop) || has_store || has_control) {  // load result used further down
       Reg_Id dest_reg = REG_TMP0 + i;
       ASSERT(proc_id, dest_reg <= REG_OTHER);
-      add_dest_reg(uop, dest_reg);
+      add_dest_reg(uop, dest_reg, pi->st.ld_size);
     } else {
       for (uns j = 0; j < pi->st.num_dst_regs; ++j) {
         Reg_Id dest_reg = pi->st.dst_regs[j];
         ASSERT(proc_id, dest_reg <= REG_OTHER);
         if (has_pop && is_stack_reg(dest_reg))  // the ALU uop updates the stack pointer
           continue;
-        add_dest_reg(uop, dest_reg);
+        add_dest_reg(uop, dest_reg, pi->st.dst_reg_sizes[j]);
       }
     }
   }
@@ -624,7 +621,7 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
 
     if (has_push || has_pop) {  // ALU op only changes the stack pointer in stack insts
       add_src_reg(uop, REG_RSP);
-      add_dest_reg(uop, REG_RSP);
+      add_dest_reg(uop, REG_RSP, 8);
     } else if (!is_rep_st) {
       for (uns i = 0; i < pi->st.num_ld; ++i) {
         add_src_reg(uop, REG_TMP0 + i);
@@ -643,13 +640,13 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
     }
 
     if ((!has_push && !has_pop) && (has_store || has_control) && !is_rep_st) {
-      add_dest_reg(uop, REG_TMP2);
+      add_dest_reg(uop, REG_TMP2, has_store ? pi->st.st_size : 8);
     }
 
     if (!has_push && !has_pop) {
       for (uns j = 0; j < pi->st.num_dst_regs; ++j) {
         Reg_Id reg = pi->st.dst_regs[j];
-        add_dest_reg(uop, reg);
+        add_dest_reg(uop, reg, pi->st.dst_reg_sizes[j]);
       }
     }
   }
@@ -731,8 +728,7 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
   return idx;
 }
 
-// Crack pi into uops (generating them on the first instance of their variant) and intern them,
-// keyed like the variant, so ops can point to them for the whole run.
+// Crack pi into the variant's uops on its first instance; ops point to them for the whole run.
 static void fill_uops(uns8 proc_id, ctype_pin_inst* pi, Uop_Variant* v) {
   Static_Op_Info uops[STATIC_INST_MAX_UOPS];
   uns num_uop = generate_uops(proc_id, pi, uops);
@@ -742,10 +738,9 @@ static void fill_uops(uns8 proc_id, ctype_pin_inst* pi, Uop_Variant* v) {
     return;
   if (pi->st.is_ifetch_barrier && !IGNORE_BAR_FETCH)
     uops[num_uop - 1].bar_type = BAR_FETCH;
+  v->uops = decode_cache_alloc_uops(num_uop);
   for (uns ii = 0; ii < num_uop; ii++) {
-    unsigned char so_new = 0;  // an existing entry was generated from the same key, so it is identical
-    Static_Op_Info* so = cpp_static_op_access_create(proc_id, pi->st.instruction_addr, pi->st.inst_binary_lsb,
-                                                     pi->st.inst_binary_msb, ii, v->mem_shape, v->cf_type, &so_new);
+    Static_Op_Info* so = &v->uops[ii];
     *so = uops[ii];
     so->num_uop = num_uop;
     uns gpr_srcs = 0, gpr_dsts = 0;
@@ -754,7 +749,6 @@ static void fill_uops(uns8 proc_id, ctype_pin_inst* pi, Uop_Variant* v) {
     for (uns jj = 0; jj < so->num_dest_regs; jj++)
       gpr_dsts += reg_is_gpr(so->dests[jj].id);
     ASSERT(proc_id, gpr_srcs <= MAX_UOP_GPR_SRCS && gpr_dsts <= MAX_UOP_GPR_DSTS);
-    v->uops[ii] = so;
   }
   v->num_uop = num_uop;
 }
@@ -803,18 +797,9 @@ void decode_inst(uns8 proc_id, ctype_pin_inst* pi) {
     ctype_pin_inst_static* st = alloc_op_static_inst();
     *st = pi->st;
     cur_st[proc_id] = st;
-    Uop_Variant* v = &patch_uops[proc_id];
-    unsigned char so_new = 0;
-    Static_Op_Info* first = cpp_static_op_access_create(proc_id, pi->st.instruction_addr, pi->st.inst_binary_lsb,
-                                                        pi->st.inst_binary_msb, 0, mem_shape, pi->st.cf_type, &so_new);
-    *v = (Uop_Variant){mem_shape, pi->st.cf_type, 0, {}};
-    if (!so_new) {  // seen before: its interned uops are complete
-      v->num_uop = first->num_uop;
-      for (uns ii = 0; ii < v->num_uop; ii++)
-        v->uops[ii] = cpp_static_op_access_create(proc_id, pi->st.instruction_addr, pi->st.inst_binary_lsb,
-                                                  pi->st.inst_binary_msb, ii, mem_shape, pi->st.cf_type, &so_new);
-    }
-    fill_uops(proc_id, pi, v);
+    Uop_Variant* v = decode_cache_uops(decode_cache_patch(proc_id, st), mem_shape, st->cf_type);
+    if (v->num_uop == 0)
+      fill_uops(proc_id, pi, v);
     cur_uops[proc_id] = v;
     return;
   }

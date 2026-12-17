@@ -112,8 +112,11 @@ struct reg_table_entry {
   Counter spec_release_cycle;
   Counter nonspec_release_cycle;
 
+  Flag packed;  // --reg_table_integer_pack: a 32-bit half; self_reg_id ^ 1 is the other half
+
   // reference num for shared physical registers
   int num_refs;  // the number of in-flight operands using this entry
+  uns8 tmp_readers;  // --reg_renaming_tmp_release: uops of the writing instruction still to commit that read this TMP
 
   // consumer counter
   int onpath_consumers_num;   // the number of registered (at rename) consumers of a registers
@@ -158,6 +161,7 @@ struct reg_table {
 
   // track all free registers
   struct reg_free_list *free_list;
+  int open_half;  // --reg_table_integer_pack: free upper half of a register whose lower half is in use
 
   // reserve the parent table pointer for backtracking
   struct reg_table *parent_reg_table;
@@ -206,7 +210,7 @@ struct reg_table_ops {
   void (*init)(struct reg_table *reg_table, struct reg_table *parent_reg_table, uns reg_table_size, int reg_type,
                int reg_table_type);
   int (*read)(struct reg_table *reg_table, Op *op, int parent_reg_id);
-  int (*alloc)(struct reg_table *reg_table, Op *op, int parent_reg_id);
+  int (*alloc)(struct reg_table* reg_table, Op* op, int parent_reg_id, uns size);
   void (*free)(struct reg_table *reg_table, struct reg_table_entry *entry);
   void (*consume)(struct reg_table *reg_table, int reg_id, Op *op);
   void (*produce)(struct reg_table *reg_table, int reg_id, Op *op, uns dst_reg_idx);
@@ -217,8 +221,9 @@ struct reg_table_ops {
 
 // vanilla API
 void reg_file_init(void);                     // init the register file and its register map tables
-Flag reg_file_available(uns stage_op_count);  // check if there are enough register entries
+Flag reg_file_available(Op** ops, uns num_ops);  // check if there are enough register entries for the ops
 void reg_file_rename(Op *op);                 // alloc destination registers for the operand
+Flag reg_file_zero_idiom(const Op* op);       // the result is zero whatever the source holds
 Flag reg_file_issue(Op *op);                  // check the op before being issued into the FU
 void reg_file_consume(Op *op);                // consume the src registers
 void reg_file_produce(Op *op);                // write back the dst registers

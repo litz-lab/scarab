@@ -65,7 +65,7 @@ enum Reg_Array_Id {
   ST_ADDR_REGS,
   NUM_REG_ARRAYS
 };
-void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg);
+void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg, uint8_t size = 0);
 
 struct iclass_to_scarab {
   int opcode;

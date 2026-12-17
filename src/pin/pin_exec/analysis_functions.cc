@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <elf.h>
 #include <map>
-#include <set>
 #include <sys/mman.h>
 #include <unordered_set>
 #include <vector>
@@ -44,20 +43,42 @@ UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 // PinPlay restores the pinball's pages as rwx: every segment is put back to the permissions in its program header,
 // so a wrong-path store into code faults (and is handled) instead of changing the code.
 static std::map<ADDRINT, ADDRINT> app_images;
-// Where the functions of the app's images start, from their symbols. A function's start is a known instruction
-// start: decoding from there gives the starts of the function's other instructions.
-static std::set<ADDRINT> func_starts;
+// Per function of the app's images (by its start): where its instructions start, as far as decoded.
+static std::map<ADDRINT, std::vector<ADDRINT>> func_insts;
+
+template <typename T>
+static std::vector<T> read_elf_table(FILE* f, size_t offset, size_t n) {
+  std::vector<T> table(n);
+  table.resize(fseek(f, offset, SEEK_SET) == 0 ? fread(table.data(), sizeof(T), n, f) : 0);
+  return table;
+}
+
+// Function starts from the ELF symbols, and code section starts for code without symbols (the PLT), as link-time
+// addresses. Not from PIN's RTNs: they need PIN_InitSymbols, which costs over 100 MB on gcc.
+static std::vector<ADDRINT> read_func_starts(FILE* f, const Elf64_Ehdr& eh) {
+  std::vector<ADDRINT> starts;
+  for (const Elf64_Shdr& sec : read_elf_table<Elf64_Shdr>(f, eh.e_shoff, eh.e_shnum)) {
+    if (sec.sh_flags & SHF_EXECINSTR)
+      starts.push_back(sec.sh_addr);
+    if (sec.sh_type != SHT_SYMTAB && sec.sh_type != SHT_DYNSYM)
+      continue;
+    for (const Elf64_Sym& sym : read_elf_table<Elf64_Sym>(f, sec.sh_offset, sec.sh_size / sizeof(Elf64_Sym))) {
+      const int type = ELF64_ST_TYPE(sym.st_info);
+      if ((type == STT_FUNC || type == STT_GNU_IFUNC) && sym.st_shndx != SHN_UNDEF)
+        starts.push_back(sym.st_value);
+    }
+  }
+  return starts;
+}
+
 void app_image_load(IMG img, void*) {
-  for (SEC sec = IMG_SecHead(img); SEC_Valid(sec); sec = SEC_Next(sec))
-    for (RTN rtn = SEC_RtnHead(sec); RTN_Valid(rtn); rtn = RTN_Next(rtn))
-      func_starts.insert(RTN_Address(rtn));
   std::vector<Elf64_Phdr> phdrs;
+  std::vector<ADDRINT> starts;
   if (FILE* f = fopen(IMG_Name(img).c_str(), "rb")) {
     Elf64_Ehdr eh;
-    if (fread(&eh, sizeof eh, 1, f) == 1 && eh.e_phentsize == sizeof(Elf64_Phdr) &&
-        fseek(f, eh.e_phoff, SEEK_SET) == 0) {
-      phdrs.resize(eh.e_phnum);
-      phdrs.resize(fread(phdrs.data(), sizeof(Elf64_Phdr), eh.e_phnum, f));
+    if (fread(&eh, sizeof eh, 1, f) == 1 && eh.e_phentsize == sizeof(Elf64_Phdr)) {
+      phdrs = read_elf_table<Elf64_Phdr>(f, eh.e_phoff, eh.e_phnum);
+      starts = read_func_starts(f, eh);
     }
     fclose(f);
   }
@@ -67,6 +88,8 @@ void app_image_load(IMG img, void*) {
     return;
   }
   ADDRINT bias = IMG_LowAddress(img) - first->p_vaddr;
+  for (ADDRINT start : starts)
+    func_insts[bias + start] = {bias + start};
   for (const Elf64_Phdr& p : phdrs) {
     if (p.p_type != PT_LOAD)
       continue;
@@ -91,6 +114,7 @@ void app_image_load(IMG img, void*) {
 }
 void app_image_unload(IMG img, void*) {
   app_images.erase(app_images.lower_bound(IMG_LowAddress(img)), app_images.upper_bound(IMG_HighAddress(img)));
+  func_insts.erase(func_insts.lower_bound(IMG_LowAddress(img)), func_insts.upper_bound(IMG_HighAddress(img)));
 }
 static bool in_app_image(ADDRINT addr) {
   auto it = app_images.upper_bound(addr);
@@ -135,16 +159,18 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   auto fetchable = [&entry](ADDRINT a) {  // /proc maps 'x'
     return in_app_image(a) && page_table->get_entry(a, &entry) && (entry->permissions & 1);
   };
-  // decode addr's function from its start: ip passes addr if addr is inside one of its instructions
-  ADDRINT ip = addr;
-  auto next_func = func_starts.upper_bound(addr);
-  if (fetchable(addr) && next_func != func_starts.begin())
-    ip = *std::prev(next_func);  // the start of addr's function
-  while (ip < addr && decodes(ip))
-    ip += xed_decoded_inst_get_length(&xedd);
+  auto inside_inst = [&decodes, &xedd](ADDRINT a) {
+    auto next_func = func_insts.upper_bound(a);
+    if (next_func == func_insts.begin())
+      return false;
+    std::vector<ADDRINT>& insts = std::prev(next_func)->second;
+    while (insts.back() < a && decodes(insts.back()))
+      insts.push_back(insts.back() + xed_decoded_inst_get_length(&xedd));
+    return insts.back() > a && !std::binary_search(insts.begin(), insts.end(), a);
+  };
   if (!fetchable(addr)) {
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
-  } else if (ip > addr || !decodes(addr)) {  // inside an instruction
+  } else if (inside_inst(addr) || !decodes(addr)) {
     reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;
   } else if (!fetchable(addr + xed_decoded_inst_get_length(&xedd) - 1)) {  // ends on the next page
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;

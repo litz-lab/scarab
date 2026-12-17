@@ -5,7 +5,7 @@
 
 struct Infinite_Cache_struct {
   std::unordered_map<Addr, Cache_Entry*> lines;
-  Cache_Entry* next_line;
+  Cache_Entry* next_line = nullptr;
 };
 
 static Cache_Entry* alloc_line(uns data_size) {

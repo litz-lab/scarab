@@ -366,6 +366,6 @@ static inline void expand_op_pool() {
   op_pool_init_op(&new_pool[ii]);
 
   op_pool_free_head = &new_pool[0];
-  // leak check (held ops are not leaked)
-  ASSERT(0, op_pool_entries <= OP_POOL_ENTRIES_INC * 128 + op_pool_held_ops);
+  // leak check (held ops are not leaked; a ROB entry holds up to two fused ops)
+  ASSERT(0, op_pool_entries <= OP_POOL_ENTRIES_INC * 128 + 2 * NODE_TABLE_SIZE + op_pool_held_ops);
 }

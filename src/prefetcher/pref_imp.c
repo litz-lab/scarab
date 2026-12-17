@@ -97,17 +97,17 @@
 #define DEBUG(proc_id, args...) _DEBUG(proc_id, DEBUG_PREF, ##args)
 
 #define IMP_NSHIFT 5
-#define IMP_IPD_MISSES 8  // misses recorded per index value
-#define IMP_IPD_MISSES_ORACLE 128  // --pref_imp_oracle
-#define IMP_ORACLE_LINES 1024  // --pref_imp_oracle: prefetched lines remembered (direct mapped)
+#define IMP_IPD_MISSES 8            // misses recorded per index value
+#define IMP_IPD_MISSES_ORACLE 128   // --pref_imp_oracle
+#define IMP_ORACLE_LINES 1024       // --pref_imp_oracle: prefetched lines remembered (direct mapped)
 #define IMP_PT_ENTRIES_ORACLE 1024  // --pref_imp_oracle
 #define IMP_PENDING 64
 #define IMP_DIST_INIT 4  // adaptive distance (--pref_imp_dist 0): start, limit, graded accesses per step
 #define IMP_DIST_MAX 128
 #define IMP_DIST_WINDOW 64
 
-#define IMP_CONF_WINDOW 8  // recent index values awaiting their A[B[i]] (OoO: may arrive late)
-#define IMP_CONF_THRESH 4  // confirmations needed before prefetching
+#define IMP_CONF_WINDOW 8           // recent index values awaiting their A[B[i]] (OoO: may arrive late)
+#define IMP_CONF_THRESH 4           // confirmations needed before prefetching
 #define IMP_CONF_WINDOW_ORACLE 128  // --pref_imp_oracle: no index value is pushed out while its A[B[i]] is in the ROB
 #define IMP_CONF_N (PREF_IMP_ORACLE ? IMP_CONF_WINDOW_ORACLE : IMP_CONF_WINDOW)
 
@@ -133,14 +133,14 @@ typedef struct Imp_Entry_struct {
   uns64 idx[2];
   uns nmiss[2];
   Addr miss[2][IMP_IPD_MISSES_ORACLE];
-  uns hit_cnt;                         // confidence: +1 correct prediction, -1 wrong (0..7)
+  uns hit_cnt;                                // confidence: +1 correct prediction, -1 wrong (0..7)
   uns64 pred_idx[IMP_CONF_WINDOW_ORACLE];     // predictions: index value B[i] -> expect A[B[i]] soon
   Flag pred_pending[IMP_CONF_WINDOW_ORACLE];  // TRUE: prediction not graded yet
-  uns pred_next;                       // next slot to write (round robin)
-  uns size;                            // bytes of the element A[B[i]] (from the load that reads it)
-  uns dist, adapt_n, adapt_miss;       // adaptive distance: current, graded accesses and late ones in this window
-  uns prev_miss;                       // late ones in the window before
-  Flag shrink;                         // direction of the next step: FALSE doubles, TRUE halves
+  uns pred_next;                              // next slot to write (round robin)
+  uns size;                                   // bytes of the element A[B[i]] (from the load that reads it)
+  uns dist, adapt_n, adapt_miss;  // adaptive distance: current, graded accesses and late ones in this window
+  uns prev_miss;                  // late ones in the window before
+  Flag shrink;                    // direction of the next step: FALSE doubles, TRUE halves
 } Imp_Entry;
 
 /* A prefetch waiting for its input value: the value at va, once that line is in the L1, gives

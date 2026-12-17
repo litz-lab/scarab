@@ -1069,6 +1069,23 @@ void IssueQueues::schedule() {
   // reset the stats at the beginning of each cycle before aggregation
   stats_across_queue.clear();
 
+  if (ISSUE_QUEUE_STAT_COLLECT) {
+    ASSERT(node->proc_id, issue_queues.size() <= 3);
+    STAT_EVENT(node->proc_id, ISSUE_QUEUE_OCC_CYCLES);
+    for (size_t i = 0; i < issue_queues.size(); ++i) {
+      for (const IssueQueueEntry& entry : issue_queues[i].get_entries()) {
+        if (entry.state == ISSUE_QUEUE_ENTRY_STATE_EMPTY)
+          continue;
+        STAT_EVENT(node->proc_id, ISSUE_QUEUE_OCC_TOTAL);
+        STAT_EVENT(node->proc_id, ISSUE_QUEUE_0_OCC + i);
+        if (entry.op->off_path)
+          STAT_EVENT(node->proc_id, ISSUE_QUEUE_OCC_OFFPATH);
+        if (!op_sources_not_rdy_is_clear(entry.op))
+          STAT_EVENT(node->proc_id, ISSUE_QUEUE_OCC_WAIT_SRC);
+      }
+    }
+  }
+
   // each issue queue scans its ready ops and sends requests to the pickers
   for (IssueQueue& queue : issue_queues) {
     queue.bid(stats_across_queue);

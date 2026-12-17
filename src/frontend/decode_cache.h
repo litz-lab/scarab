@@ -44,7 +44,7 @@ typedef struct Uop_Variant_struct {
   uint16_t mem_shape;
   uns8 cf_type;
   uns8 num_uop;  // 0 until the uop decoder fills uops[]
-  struct Static_Op_Info_struct* uops[STATIC_INST_MAX_UOPS];
+  struct Static_Op_Info_struct* uops;  // num_uop of them
 } Uop_Variant;
 
 typedef struct DecodedInst DecodedInst;
@@ -58,6 +58,10 @@ DecodedInst* decode_cache_static(uns proc_id, const ctype_pin_inst_static* st);
 const ctype_pin_inst_static* decode_cache_entry_static(const DecodedInst* decoded);
 // The entry's uop variant for {mem_shape, cf_type}, added empty (num_uop == 0) on first use.
 Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf_type);
+// Room for n uops, kept for the whole run.
+struct Static_Op_Info_struct* decode_cache_alloc_uops(uns n);
+// The entry of a trace patch, which is not the instruction at its PC: only its uops are kept.
+DecodedInst* decode_cache_patch(uns proc_id, const ctype_pin_inst_static* st);
 #ifdef __cplusplus
 }
 

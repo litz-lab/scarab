@@ -262,7 +262,7 @@ static inline void reg_file_collect_released_entry_stat(struct reg_table_entry *
   entry->produced_cycle = entry->produced_cycle == MAX_CTR ? cycle_count : entry->produced_cycle;
   entry->onpath_consumed_cycle = entry->onpath_consumed_cycle == MAX_CTR ? cycle_count : entry->onpath_consumed_cycle;
   ASSERT(map_data->proc_id, entry->produced_cycle >= entry->allocated_cycle);
-  ASSERT(map_data->proc_id, entry->onpath_consumed_cycle >= entry->produced_cycle);
+  ASSERT(map_data->proc_id, !OBEY_REG_DEP || entry->onpath_consumed_cycle >= entry->produced_cycle);
   ASSERT(map_data->proc_id, cycle_count >= entry->onpath_consumed_cycle);
 
   // these cycle counters are only set in some specific schemes
@@ -957,8 +957,9 @@ void reg_table_entry_consume(struct reg_table_entry *entry, Op *op) {
   // == produced_cycle). Normal consumers are floored to that wake_cycle in map.c; floor this consume the
   // same way so onpath_consumed_cycle never precedes produced_cycle. Every consumable register is now
   // produced (real producers, or live-ins recorded at reg_table_init), so produced_cycle is set.
-  ASSERT(map_data->proc_id, entry->produced_cycle != MAX_CTR);
-  entry->onpath_consumed_cycle = MAX2(cycle_count, entry->produced_cycle);
+  // Without register dependencies a source may be read before it is produced.
+  ASSERT(map_data->proc_id, !OBEY_REG_DEP || entry->produced_cycle != MAX_CTR);
+  entry->onpath_consumed_cycle = OBEY_REG_DEP ? MAX2(cycle_count, entry->produced_cycle) : cycle_count;
 }
 
 /* An addr-predicted load skips reading its source registers at rename (it issued on the predicted

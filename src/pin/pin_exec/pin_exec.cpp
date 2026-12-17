@@ -711,6 +711,7 @@ int main(int argc, char* argv[]) {
   sde_tracing_activate(argc, argv);
 #endif
 #else
+  PIN_InitSymbols();
   if(PIN_Init(argc, argv)) {
     return Usage();
   }

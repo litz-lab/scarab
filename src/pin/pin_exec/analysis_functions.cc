@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <elf.h>
 #include <map>
+#include <set>
 #include <sys/mman.h>
 #include <unordered_set>
 #include <vector>
@@ -43,7 +44,13 @@ UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 // PinPlay restores the pinball's pages as rwx: every segment is put back to the permissions in its program header,
 // so a wrong-path store into code faults (and is handled) instead of changing the code.
 static std::map<ADDRINT, ADDRINT> app_images;
+// Where the functions of the app's images start, from their symbols. A function's start is a known instruction
+// start: decoding from there gives the starts of the function's other instructions.
+static std::set<ADDRINT> func_starts;
 void app_image_load(IMG img, void*) {
+  for (SEC sec = IMG_SecHead(img); SEC_Valid(sec); sec = SEC_Next(sec))
+    for (RTN rtn = SEC_RtnHead(sec); RTN_Valid(rtn); rtn = RTN_Next(rtn))
+      func_starts.insert(RTN_Address(rtn));
   std::vector<Elf64_Phdr> phdrs;
   if (FILE* f = fopen(IMG_Name(img).c_str(), "rb")) {
     Elf64_Ehdr eh;
@@ -107,6 +114,28 @@ static bool ends_trace(const xed_decoded_inst_t* xedd) {
 // The wrong path runs code PIN and scarab can run: on a mapped executable page of an app image, decoding for the host's
 // ISA (PIN raises SIGILL on undecodable bytes before any analysis call), and neither a far transfer, IRET,
 // system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
+// An address inside an instruction of its function does not run: its bytes are no code the compiler emitted, and PIN
+// asserts compiling some of what they decode to (an APX register, a 64-bit moffs).
+// measurement-only: cost of finding instruction starts, appended to <OUTPUT_DIR>/wpwalk.txt
+extern __attribute__((weak)) char* OUTPUT_DIR;
+static UINT64 ww_checks, ww_decodes, ww_tsc, ww_inside, ww_max;
+static void ww_report(UINT64 now) {
+  static UINT64 first = now, last = 0;
+  if (now - last < 60000000000ULL && ww_checks % 5000)
+    return;
+  last = now;
+  if (!&OUTPUT_DIR || !OUTPUT_DIR)
+    return;
+  char path[4096];
+  snprintf(path, sizeof path, "%s/wpwalk.txt", OUTPUT_DIR);
+  if (FILE* f = fopen(path, "a")) {
+    fprintf(f, "uid %llu ff %d functions %llu checks %llu decodes %llu max %llu inside %llu walk_tsc %llu elapsed_tsc %llu\n",
+            (unsigned long long)uid_ctr, (int)(fast_forward_count != 0), (unsigned long long)func_starts.size(),
+            (unsigned long long)ww_checks, (unsigned long long)ww_decodes, (unsigned long long)ww_max,
+            (unsigned long long)ww_inside, (unsigned long long)ww_tsc, (unsigned long long)(now - first));
+    fclose(f);
+  }
+}
 static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
   addr = ADDR_MASK(addr);
@@ -126,9 +155,25 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   auto fetchable = [&entry](ADDRINT a) {  // /proc maps 'x'
     return in_app_image(a) && page_table->get_entry(a, &entry) && (entry->permissions & 1);
   };
+  // decode addr's function from its start: ip passes addr if addr is inside one of its instructions
+  ADDRINT ip = addr;
+  auto next_func = func_starts.upper_bound(addr);
+  if (fetchable(addr) && next_func != func_starts.begin())
+    ip = *std::prev(next_func);  // the start of addr's function
+  const UINT64 ww_t0 = __builtin_ia32_rdtsc();
+  UINT64 ww_n = 0;
+  for (; ip < addr && decodes(ip); ww_n++)
+    ip += xed_decoded_inst_get_length(&xedd);
+  const UINT64 ww_t1 = __builtin_ia32_rdtsc();
+  ww_tsc += ww_t1 - ww_t0;
+  ww_checks++;
+  ww_decodes += ww_n;
+  ww_max = std::max(ww_max, ww_n);
+  ww_inside += ip > addr;
+  ww_report(ww_t1);
   if (!fetchable(addr)) {
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
-  } else if (!decodes(addr)) {
+  } else if (ip > addr || !decodes(addr)) {  // inside an instruction
     reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;
   } else if (!fetchable(addr + xed_decoded_inst_get_length(&xedd) - 1)) {  // ends on the next page
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;

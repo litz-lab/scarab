@@ -175,6 +175,8 @@ struct Mem_Req_struct {
   Flag wb_from_icache;                       /* is this a writeback the icache evicted (in icache_wb)? */
   Addr loadPC;                               /* load PC of the oldest load requesting this address */
   uns8 prefetcher_id;                        /* which Prefetcher sent this prefetch */
+  uns8 src_pref;                             /* prefetcher_id of the line it hit in the MLC or LLC, or of the prefetch it
+                                              * merged into (0: none) */
 
   uns pref_distance; /* prefetch distance (currently works for pref_stream only)
                       */

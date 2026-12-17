@@ -1495,6 +1495,8 @@ static void mem_complete_l1_access(Mem_Req* req) {
   data = (L1_Data*)cache_access(&L1(req->proc_id)->cache, req->addr, &line_addr,
                                 update_l1_lru);  // access L2
   req->l1_hit = data ? TRUE : FALSE;
+  if (data)
+    req->src_pref = data->prefetcher_id;
   cache_part_l1_access(req);
   if (FORCE_L1_MISS)
     data = NULL;
@@ -1682,6 +1684,8 @@ static void mem_complete_mlc_access(Mem_Req* req) {
     update_mlc_lru = FALSE;
   data = (MLC_Data*)cache_access(&MLC(req->proc_id)->cache, req->addr, &line_addr, update_mlc_lru);  // access MLC
   req->mlc_hit = data ? TRUE : FALSE;
+  if (data)
+    req->src_pref = data->prefetcher_id;
 
   if (data || PERFECT_MLC) { /* mlc hit */
     /* if exclusive cache, invalidate the line in L2 if there is a done function
@@ -2169,6 +2173,8 @@ static void mem_merge_at_level(Mshr* level, Mem_Req* req) {
     }
     fetcher->demand_match_prefetch = TRUE;
   }
+  if (fetcher->prefetcher_id)
+    req->src_pref = fetcher->prefetcher_id;
   fetcher->priority = MIN2(fetcher->priority, req->priority);
   mshr_add(level, req);
   req->state = MRS_MERGED;
@@ -2452,6 +2458,7 @@ static void mem_init_new_req(Mem_Req* new_req, Mem_Req_Type type, uns8 proc_id, 
   new_req->mlc_miss_satisfied = FALSE;
   new_req->mlc_miss_cycle = MAX_CTR;
   new_req->l1_hit = FALSE;
+  new_req->src_pref = 0;
   new_req->l1_miss = FALSE;
   new_req->l1_miss_satisfied = FALSE;
   new_req->l1_miss_cycle = MAX_CTR;

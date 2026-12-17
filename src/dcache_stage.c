@@ -625,6 +625,7 @@ static inline Flag dcache_miss_new_mem_req(Op* op, Addr line_addr, Mem_Req_Type 
 }
 
 static inline void dcache_cacheline_hit(Op* op, Addr line_addr, Dcache_Data* line, Counter access_done) {
+  op->ld_pref = line->prefetcher_id;
   /* prefetching handle */
   if (PREF_FRAMEWORK_ON && (PREF_UPDATE_ON_WRONGPATH || !op->off_path)) {
     // if framework is on use new prefetcher. otherwise old one
@@ -989,6 +990,7 @@ static inline void dcache_fill_process_cacheline(Mem_Req* req, Dcache_Data* data
       ASSERT(dc->proc_id, mt == MEM_ST || mt == MEM_PF || mt == MEM_WH);
     }
     op->state = OS_SCHEDULED;
+    op->ld_pref = req->prefetcher_id ? req->prefetcher_id : req->src_pref;
     if (PC_PROFILE)
       pcprof_dcache_fill(op, req);
 

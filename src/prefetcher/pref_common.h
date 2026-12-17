@@ -267,6 +267,13 @@ Flag pref_hwp_enabled(const HWP* hwp);  // instance at any training level
 // to the counters for the level it fills (dest).
 void pref_sent(uns8 proc_id, Addr addr, uns8 prefetcher_id, Destination dest);
 
+// Functional warmup (mem_warmup.c): hand each prefetch queued for the LLC to ul1_fill, in
+// order, then empty the core's queues (MLC and dcache prefetches are not filled).
+void pref_warmup_drain(uns8 proc_id, void (*ul1_fill)(const Pref_Mem_Req*));
+// Functional warmup has ended: move the prefetchers' warmup timestamps before the simulation's
+// cycle 0 (only the stream prefetcher keeps any).
+void pref_warmup_done(void);
+
 /*************************************************************/
 /* Misc functions */
 int pref_compare_hwp_priority(const void* const a, const void* const b);

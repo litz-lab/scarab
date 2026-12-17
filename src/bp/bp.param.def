@@ -96,6 +96,8 @@ DEF_PARAM(  btb_remap_rate            , BTB_REMAP_RATE            , uns     , un
 DEF_PARAM(  btb_switch_thresh_pct     , BTB_SWITCH_THRESH_PCT     , int     , int        , -1         ,        ) /* used when BTB_HASH == ENTROPY_INDEX */
 DEF_PARAM(  btb_csv_map_file          , BTB_CSV_MAP_FILE          , char*   , string     , NULL       ,        ) /* used when BTB_HASH == CSV_MAP */
 DEF_PARAM(  btb_off_path_writes       , BTB_OFF_PATH_WRITES       , Flag    , Flag       , TRUE       ,        ) /* const */
+DEF_PARAM(  btb_promote_at_lookup     , BTB_PROMOTE_AT_LOOKUP     , Flag    , Flag       , FALSE      ,        )
+DEF_PARAM(  btb_promote_at_update     , BTB_PROMOTE_AT_UPDATE     , Flag    , Flag       , TRUE       ,        )
 DEF_PARAM(  btb_main_latency         , BTB_MAIN_LATENCY          , uns     , uns        , 3          ,        )
 DEF_PARAM(  btb_l0_present           , BTB_L0_PRESENT            , Flag    , Flag       , FALSE      ,        )
 DEF_PARAM(  btb_l0_hash              , BTB_L0_HASH               , uns     , index_hash , ID_HASH    ,        )

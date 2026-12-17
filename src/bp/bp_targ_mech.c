@@ -527,7 +527,7 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
   Addr intra_bank_addr;
   Addr line_addr;
   Flag tag_aliasing;
-  Flag lru = bp_data->bp_id ? FALSE : TRUE;
+  Flag lru = bp_data->bp_id ? FALSE : BTB_PROMOTE_AT_LOOKUP;
 
   op->btb_pred_info->btb_index_addr = op->inst->instruction_addr;
 
@@ -584,7 +584,8 @@ static void btb_gen_update_level(Cache* cache, uns level, const Op* op) {
   } else {
     ASSERT(proc_id, FALSE);
   }
-  Addr* btb_line = (Addr*)cache_access_impl(&cache[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, TRUE);
+  Addr* btb_line =
+      (Addr*)cache_access_impl(&cache[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, BTB_PROMOTE_AT_UPDATE);
 
   if (!btb_line) {
     if (level == BTB_L0) {
@@ -695,8 +696,8 @@ void bp_btb_block_pred(Bp_Data* bp_data, Op* op) {
 
   Addr btb_line_addr;
   Flag tag_aliasing;
-  Blk_Btb_BrSlot* br_slots =
-      (Blk_Btb_BrSlot*)cache_access_impl(bp_data->btb, btb_index_addr, &btb_line_addr, &tag_aliasing, TRUE);
+  Blk_Btb_BrSlot* br_slots = (Blk_Btb_BrSlot*)cache_access_impl(bp_data->btb, btb_index_addr, &btb_line_addr,
+                                                                &tag_aliasing, BTB_PROMOTE_AT_LOOKUP);
   bpi->btb_main_tag_alias = tag_aliasing;
 
   bpi->btb_main_hit = FALSE;
@@ -742,8 +743,8 @@ void bp_btb_block_update(Bp_Data* bp_data, Op* op, Flag taken) {
       STAT_EVENT_BTB_BANK(op->proc_id, MAIN, UPDATE, 0);
       Addr btb_line_addr, repl_line_addr;
       Flag tag_aliasing;
-      Blk_Btb_BrSlot* br_slots =
-          (Blk_Btb_BrSlot*)cache_access_impl(bp_data->btb, btb_index_addr, &btb_line_addr, &tag_aliasing, TRUE);
+      Blk_Btb_BrSlot* br_slots = (Blk_Btb_BrSlot*)cache_access_impl(bp_data->btb, btb_index_addr, &btb_line_addr,
+                                                                    &tag_aliasing, BTB_PROMOTE_AT_UPDATE);
 
       if (!br_slots) {
         STAT_EVENT_BTB_BANK(op->proc_id, MAIN, INSERT, 0);

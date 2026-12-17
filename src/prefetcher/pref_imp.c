@@ -391,6 +391,9 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
     for (uns ii = 0; ii < IMP_TOTAL; ii++) {
       Imp_Entry* c = &imp_pt[ii];
 
+      if (imp_root(c)->pc == load_PC)
+        continue;  // the index load itself: see the grading below
+
       for (uns k = 0; k < c->nidx; k++) {
         if (c->nmiss[k] >= IMP_IPD_MISSES)
           continue;
@@ -406,6 +409,11 @@ void pref_imp_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit
     Imp_Entry* c = &imp_pt[ii];
 
     if (!c->found)
+      continue;
+
+    /* A[B[i]] is read by another load than B[i]: the index load explaining its own addresses
+     * (e.g. a sorted neighbor list read as the index of itself) is no evidence of the pattern. */
+    if (imp_root(c)->pc == load_PC)
       continue;
 
     for (uns k = 0; k < IMP_CONF_WINDOW; k++) {

@@ -406,6 +406,8 @@ struct Decoupled_FE {
   };
   std::unordered_map<Addr, Taken_Pair> taken_pairs;  // keyed by the first branch
   Addr pair_first_pc = 0;                            // first branch waiting for the next FT to show its second
+  FT* held_ft = nullptr;                             // predicted but not yet fully scanned (fe_pred_bytes_per_cycle)
+  uns held_scanned = 0;                              // bytes of held_ft scanned in earlier cycles
 
   DFE_STATE state;       // FSM state (applied each update)
   DFE_STATE next_state;  // requested next state, applied inside update()

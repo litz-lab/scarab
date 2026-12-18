@@ -288,6 +288,8 @@ void Decoupled_FE::init(uns _proc_id, uns _bp_id, Bp_Data* _bp_data, uns _dfe_tr
   next_state = state;
   ASSERTM(_proc_id, !FE_2TAKEN || (FE_FTQ_FT_PER_CYCLE == 1 && FE_FTQ_TAKEN_CFS_PER_CYCLE == 2),
           "fe_2taken needs fe_ftq_FT_per_cycle 1 and fe_ftq_taken_cfs_per_cycle 2\n");
+  ASSERTM(_proc_id, !FE_PRED_BYTES_PER_CYCLE || FE_FTQ_FT_PER_CYCLE == 1,
+          "fe_pred_bytes_per_cycle needs fe_ftq_FT_per_cycle 1\n");
 }
 
 Op* Decoupled_FE::get_last_fetch_op() {
@@ -304,6 +306,18 @@ void Decoupled_FE::dfe_recover_op() {
   off_path = false;
   sched_off_path = false;
   cur_op = nullptr;
+  if (held_ft) {
+    ASSERT(proc_id, held_ft->get_last_op()->op_num >= bp_recovery_info->recovery_op_num);
+    // a redirect from inside the open FT comes after the predictor finished scanning it
+    if (held_ft->get_first_op()->op_num <= bp_recovery_info->recovery_op_num) {
+      current_ft_to_push = held_ft;
+      check_consecutivity_and_push_to_ftq();
+    } else {
+      free_ft(held_ft);
+    }
+    held_ft = nullptr;
+    held_scanned = 0;
+  }
   recovery_addr = bp_recovery_info->recovery_fetch_addr;
   bool found_recovery_ft = false;
   FT* recovery_ft = nullptr;
@@ -512,6 +526,32 @@ void Decoupled_FE::update() {
   uint64_t cfs_taken_this_cycle = 0;
   uint64_t ft_pushed_this_cycle = 0;
   bool second_ft = false;
+  uns bytes_left = FE_PRED_BYTES_PER_CYCLE;
+  // push current_ft_to_push, or keep it open when the byte budget runs out; false ends the cycle
+  auto push = [&]() -> bool {
+    if (FE_PRED_BYTES_PER_CYCLE && bp_id == MAIN_BP) {
+      const uns cost = current_ft_to_push->get_ft_info().static_info.length - held_scanned;
+      if (cost > bytes_left) {
+        held_scanned += bytes_left;
+        held_ft = current_ft_to_push;
+        STAT_EVENT(proc_id, FTQ_PRED_BYTES_FT_HELD);
+        return false;
+      }
+      bytes_left -= cost;
+      held_scanned = 0;
+    }
+    STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT + is_off_path_state());
+    if (current_ft_to_push->get_end_reason() == FT_REP_LIMIT)
+      STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT_REP_LIMIT + is_off_path_state());
+    check_consecutivity_and_push_to_ftq();
+    cfs_taken_this_cycle += (current_ft_to_push->get_end_reason() == FT_TAKEN_BRANCH) ||
+                            (current_ft_to_push->get_end_reason() == FT_BAR_FETCH);
+    ft_pushed_this_cycle++;
+    const bool can_pair = FE_2TAKEN && bp_id == MAIN_BP && can_pair_second_ft(*current_ft_to_push);
+    const bool next_line = FE_PRED_BYTES_PER_CYCLE && current_ft_to_push->get_end_reason() == FT_ICACHE_LINE_BOUNDARY;
+    second_ft = (can_pair || next_line) && (!FE_PRED_BYTES_PER_CYCLE || bytes_left) && ft_pushed_this_cycle == 1;
+    return true;
+  };
   if (bp_id == MAIN_BP) {
     fwd_progress++;
     if (fwd_progress >= 1000000) {
@@ -576,6 +616,13 @@ void Decoupled_FE::update() {
     // RECOVERING: handle recovery after misprediction
     // SERVING_ON_PATH: normal execution mode
     // SERVING_OFF_PATH: fetching off-path operations
+    if (held_ft) {
+      current_ft_to_push = held_ft;
+      held_ft = nullptr;
+      if (!push())
+        break;
+      continue;
+    }
     FT_PredictResult result = {};
     switch (state) {
       case INACTIVE:
@@ -685,15 +732,8 @@ void Decoupled_FE::update() {
         break;
       }
     }
-    STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT + is_off_path_state());
-    if (current_ft_to_push->get_end_reason() == FT_REP_LIMIT)
-      STAT_EVENT(proc_id, DFE_GEN_ON_PATH_FT_REP_LIMIT + is_off_path_state());
-    check_consecutivity_and_push_to_ftq();
-    cfs_taken_this_cycle += (current_ft_to_push->get_end_reason() == FT_TAKEN_BRANCH) ||
-                            (current_ft_to_push->get_end_reason() == FT_BAR_FETCH);
-    ft_pushed_this_cycle++;
-    const bool can_pair = FE_2TAKEN && bp_id == MAIN_BP && can_pair_second_ft(*current_ft_to_push);
-    second_ft = can_pair && ft_pushed_this_cycle == 1;
+    if (!push())
+      break;
   }
 }
 

@@ -230,6 +230,7 @@ void FT::trim_unread_tail(const std::function<bool(Op*)>& should_remove) {
 void FT::remove_op_after_exec_recover() {
   ASSERT(proc_id, FRONTEND == FE_PIN_EXEC_DRIVEN);
   trim_unread_tail([](Op*) { return true; });
+  window_end = 0;  // refetched next cycle
   ASSERT(proc_id,
          get_end_reason() == FT_NOT_ENDED || get_end_reason() == FT_TAKEN_BRANCH || get_end_reason() == FT_REP_LIMIT);
 }
@@ -350,6 +351,7 @@ std::pair<FT*, FT*> FT::extract_off_path_ft(uns split_index) {
   }
   // Initialize off-path FT that will contain off-path ops after split position
   FT* off_path_ft = alloc_ft(proc_id, bp_id);
+  off_path_ft->window_end = window_end;
 
   bool has_trailing_ops = (index_uns + 1 < ops.size());
 
@@ -627,6 +629,8 @@ FT_Ended_By FT::get_end_reason() const {
       return FT_TAKEN_BRANCH;
     } else if (end_of_icache_line) {
       return FT_ICACHE_LINE_BOUNDARY;
+    } else if (window_end && ADDR_PLUS_OFFSET(op->inst->instruction_addr, op->inst->size) >= window_end) {
+      return FT_PRED_WINDOW;
     }
   }
 

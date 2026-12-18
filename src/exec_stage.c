@@ -458,6 +458,8 @@ static inline void exec_stage_dep_wakeup(Op* op) {
 
   // non-memory ops will always distribute their results after the op's latency
   if (op->uop->mem_type == NOT_MEM) {
+    if (op->load_value_predicted)  // oracle: produced at rename
+      return;
     op_set_wake_cycle(op, exec_cycle);
     map_wakeup_signal(op, REG_DATA_DEP, model->wake_hook);
     return;

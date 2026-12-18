@@ -76,6 +76,8 @@ typedef enum Load_Value_Pred_Scheme_enum {
   LOAD_VALUE_PRED_SCHEME_PERFECT_LAST_VALUE,  // last-value + oracle filter: only speculate correct predictions
   LOAD_VALUE_PRED_SCHEME_STRIDE,              // stride-value predictor (last value + stride)
   LOAD_VALUE_PRED_SCHEME_EVES,                // EVES (Seznec, CVP-1 2018): E-VTAGE + E-Stride
+  LOAD_VALUE_PRED_SCHEME_ORACLE_LOADS,        // limit study: every on-path load's value, never wrong
+  LOAD_VALUE_PRED_SCHEME_ORACLE_ALL,          // limit study: every op's result (both paths), never wrong
   LOAD_VALUE_PRED_SCHEME_NUM
 } Load_Value_Pred_Scheme;
 
@@ -121,6 +123,7 @@ void load_pred_retire_stats(Op* op);
 void load_pred_note_rename(Op* op);
 void load_pred_retire_chain_stats(Op* op);
 void load_pred_note_consumer_issue(Op* op);
+void load_pred_oracle_op(Op* op);
 
 #ifdef __cplusplus
 }

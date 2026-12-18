@@ -814,6 +814,9 @@ static std::unique_ptr<LoadPredictor> make_value_predictor() {
       return std::make_unique<StrideValuePredictor>();
     case LOAD_VALUE_PRED_SCHEME_EVES:
       return std::make_unique<EvesPredictor>();
+    case LOAD_VALUE_PRED_SCHEME_ORACLE_LOADS:
+    case LOAD_VALUE_PRED_SCHEME_ORACLE_ALL:
+      return std::make_unique<NoneLoadPredictor>();  // load_pred_oracle_op marks the ops
     default:
       ASSERT(0, 0);
       return std::make_unique<NoneLoadPredictor>();
@@ -900,4 +903,18 @@ Flag load_pred_predict_op(Op* op) {
 
   load_pred_collect_predict_stat(op);
   return is_mispred;
+}
+
+// Oracle schemes: the op's result is known at fetch and produced at rename, like a correct prediction.
+void load_pred_oracle_op(Op* op) {
+  Flag all = LOAD_VALUE_PRED_SCHEME == LOAD_VALUE_PRED_SCHEME_ORACLE_ALL;
+  if (!all && (op->off_path || op->uop->mem_type != MEM_LD))
+    return;
+  if (op->uop->num_dest_regs) {
+    op->load_value_predicted = TRUE;
+    op->load_pred_ready_delay = 0;
+    op_set_value_predicted_cycle(op, cycle_count);
+  }
+  if (op->uop->mem_type == MEM_LD)
+    load_pred_collect_predict_stat(op);
 }

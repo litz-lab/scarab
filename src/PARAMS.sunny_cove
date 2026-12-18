@@ -43,17 +43,14 @@
 
 # BTB model to use.
 --btb_mech                      generic
---btb_entries                   12288
---btb_assoc                     3                         # 4096 sets; entries / assoc must be a power of two
---btb_main_latency              3
+--btb_entries                   5120
+--btb_assoc                     10                        # 6 short + 4 long (currently not modeled correctly)
+--btb_main_latency              2
 --btb_l0_present                1
 --btb_l0_entries                256
---btb_l0_assoc                  4
+--btb_l0_assoc                  4                         # no source
 --btb_l0_latency                1
---btb_l1_present                1
---btb_l1_entries                5120
---btb_l1_assoc                  5                         # 1024 sets
---btb_l1_latency                2
+--btb_l1_present                0
 
 # Allow the BTB to be updated by off path ops.
 --btb_off_path_writes           1

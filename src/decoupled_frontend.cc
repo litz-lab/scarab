@@ -288,6 +288,8 @@ void Decoupled_FE::init(uns _proc_id, uns _bp_id, Bp_Data* _bp_data, uns _dfe_tr
   next_state = state;
   ASSERTM(_proc_id, !FE_2TAKEN || (FE_FTQ_FT_PER_CYCLE == 1 && FE_FTQ_TAKEN_CFS_PER_CYCLE == 2),
           "fe_2taken needs fe_ftq_FT_per_cycle 1 and fe_ftq_taken_cfs_per_cycle 2\n");
+  ASSERTM(_proc_id, !FE_PRED_BYTES_PER_CYCLE || (FE_FTQ_FT_PER_CYCLE == 1 && !LOOKAHEAD_BUF_SIZE),
+          "fe_pred_bytes_per_cycle needs fe_ftq_FT_per_cycle 1 and lookahead_buf_size 0\n");
 }
 
 Op* Decoupled_FE::get_last_fetch_op() {
@@ -512,6 +514,7 @@ void Decoupled_FE::update() {
   uint64_t cfs_taken_this_cycle = 0;
   uint64_t ft_pushed_this_cycle = 0;
   bool second_ft = false;
+  Addr window_end = 0;  // set when the second FT of this cycle must stop at fe_pred_bytes_per_cycle
   if (bp_id == MAIN_BP) {
     fwd_progress++;
     if (fwd_progress >= 1000000) {
@@ -581,7 +584,7 @@ void Decoupled_FE::update() {
       case INACTIVE:
         return;
       case RECOVERING: {
-        ASSERT(proc_id, bp_id == MAIN_BP);
+        ASSERT(proc_id, bp_id == MAIN_BP && !window_end);
         // After recovery, we expect to serve the saved recovery FT
         next_state = SERVING_ON_PATH;
         current_ft_to_push = saved_recovery_ft;
@@ -617,6 +620,7 @@ void Decoupled_FE::update() {
           ASSERT(proc_id, current_ft_to_push->get_is_prebuilt());
         } else {
           current_ft_to_push = alloc_ft(proc_id, bp_id);
+          current_ft_to_push->set_window_end(window_end);
           auto build_event =
               current_ft_to_push->build([](uns8 pid, uns8 bid) { return frontend_can_fetch_op(pid, bid); },
                                         [](uns8 pid, uns8 bid, Op* op) -> bool {
@@ -653,6 +657,7 @@ void Decoupled_FE::update() {
         if (exit_on_off_path)
           return;
         current_ft_to_push = alloc_ft(proc_id, bp_id);
+        current_ft_to_push->set_window_end(window_end);
         ASSERT(proc_id, !current_ft_to_push->has_unread_ops());
         while (current_ft_to_push->get_end_reason() == FT_NOT_ENDED) {
           auto build_event =
@@ -693,7 +698,15 @@ void Decoupled_FE::update() {
                             (current_ft_to_push->get_end_reason() == FT_BAR_FETCH);
     ft_pushed_this_cycle++;
     const bool can_pair = FE_2TAKEN && bp_id == MAIN_BP && can_pair_second_ft(*current_ft_to_push);
-    second_ft = can_pair && ft_pushed_this_cycle == 1;
+    const FT_Info_Static& info = current_ft_to_push->get_ft_info().static_info;
+    window_end = FE_PRED_BYTES_PER_CYCLE && ft_pushed_this_cycle == 1 &&
+                         current_ft_to_push->get_end_reason() == FT_ICACHE_LINE_BOUNDARY &&
+                         info.length < FE_PRED_BYTES_PER_CYCLE
+                     ? info.start + FE_PRED_BYTES_PER_CYCLE
+                     : 0;
+    if (window_end)
+      STAT_EVENT(proc_id, FTQ_PRED_WINDOW_SECOND_FT);
+    second_ft = (can_pair || window_end) && ft_pushed_this_cycle == 1;
   }
 }
 

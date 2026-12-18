@@ -40,6 +40,7 @@ typedef enum FT_Ended_By_enum {
   FT_BAR_FETCH,
   FT_APP_EXIT,
   FT_REP_LIMIT,        // FE_FTQ_REP_MAX_ITERS iterations of a REP; the next FT continues the same REP
+  FT_PRED_WINDOW,      // fe_pred_bytes_per_cycle reached
   FT_WP_VNOP_BOUNDARY  // a WPNM_WP_VNOP op is alone in its FT
 } FT_Ended_By;
 

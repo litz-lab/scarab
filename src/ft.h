@@ -141,6 +141,7 @@ struct FT {
   uint64_t get_op_pos() const { return op_pos; }
   void set_prebuilt(bool val) { is_prebuilt = val; }
   bool get_is_prebuilt() const { return is_prebuilt; }
+  void set_window_end(Addr end) { window_end = end; }
   uns get_bp_id() const { return bp_id; }
 
   std::set<Addr> get_pcs();
@@ -155,6 +156,7 @@ struct FT {
   FT_Info ft_info = {};
   bool is_prebuilt = false;
   uns rep_iters = 0;  // iterations of the REP the last added instruction belongs to (1 if not a repeat)
+  Addr window_end = 0;  // end of the predictor's scan window (0 = none)
   std::vector<Op*> ops = {};
   Dynamic_Inst* building_dyn_inst = nullptr;  // macro instance currently being grouped in add_op
   FT* pool_next = nullptr;                    // pool free-list link (valid only while recycled)
@@ -183,7 +185,7 @@ void free_ft(FT* ft);
    the compiler do it (assign from a default-constructed FT) and only names what is deliberately
    carried over, and this check fails the build if the layout changes so the carried-over list gets
    re-examined. */
-static_assert(sizeof(FT) == 120, "FT layout changed -- re-check what FT::reinit() carries over");
+static_assert(sizeof(FT) == 128, "FT layout changed -- re-check what FT::reinit() carries over");
 
 #endif  // __cplusplus
 

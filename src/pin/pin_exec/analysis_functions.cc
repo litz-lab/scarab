@@ -43,14 +43,42 @@ UINT64 wrongpath_blocks[WPNM_NUM_REASONS];
 // PinPlay restores the pinball's pages as rwx: every segment is put back to the permissions in its program header,
 // so a wrong-path store into code faults (and is handled) instead of changing the code.
 static std::map<ADDRINT, ADDRINT> app_images;
+// Per function of the app's images (by its start): where its instructions start, as far as decoded.
+static std::map<ADDRINT, std::vector<ADDRINT>> func_insts;
+
+template <typename T>
+static std::vector<T> read_elf_table(FILE* f, size_t offset, size_t n) {
+  std::vector<T> table(n);
+  table.resize(fseek(f, offset, SEEK_SET) == 0 ? fread(table.data(), sizeof(T), n, f) : 0);
+  return table;
+}
+
+// Function starts from the ELF symbols, and code section starts for code without symbols (the PLT), as link-time
+// addresses. Not from PIN's RTNs: they need PIN_InitSymbols, which costs over 100 MB on gcc.
+static std::vector<ADDRINT> read_func_starts(FILE* f, const Elf64_Ehdr& eh) {
+  std::vector<ADDRINT> starts;
+  for (const Elf64_Shdr& sec : read_elf_table<Elf64_Shdr>(f, eh.e_shoff, eh.e_shnum)) {
+    if (sec.sh_flags & SHF_EXECINSTR)
+      starts.push_back(sec.sh_addr);
+    if (sec.sh_type != SHT_SYMTAB && sec.sh_type != SHT_DYNSYM)
+      continue;
+    for (const Elf64_Sym& sym : read_elf_table<Elf64_Sym>(f, sec.sh_offset, sec.sh_size / sizeof(Elf64_Sym))) {
+      const int type = ELF64_ST_TYPE(sym.st_info);
+      if ((type == STT_FUNC || type == STT_GNU_IFUNC) && sym.st_shndx != SHN_UNDEF)
+        starts.push_back(sym.st_value);
+    }
+  }
+  return starts;
+}
+
 void app_image_load(IMG img, void*) {
   std::vector<Elf64_Phdr> phdrs;
+  std::vector<ADDRINT> starts;
   if (FILE* f = fopen(IMG_Name(img).c_str(), "rb")) {
     Elf64_Ehdr eh;
-    if (fread(&eh, sizeof eh, 1, f) == 1 && eh.e_phentsize == sizeof(Elf64_Phdr) &&
-        fseek(f, eh.e_phoff, SEEK_SET) == 0) {
-      phdrs.resize(eh.e_phnum);
-      phdrs.resize(fread(phdrs.data(), sizeof(Elf64_Phdr), eh.e_phnum, f));
+    if (fread(&eh, sizeof eh, 1, f) == 1 && eh.e_phentsize == sizeof(Elf64_Phdr)) {
+      phdrs = read_elf_table<Elf64_Phdr>(f, eh.e_phoff, eh.e_phnum);
+      starts = read_func_starts(f, eh);
     }
     fclose(f);
   }
@@ -60,6 +88,8 @@ void app_image_load(IMG img, void*) {
     return;
   }
   ADDRINT bias = IMG_LowAddress(img) - first->p_vaddr;
+  for (ADDRINT start : starts)
+    func_insts[bias + start] = {bias + start};
   for (const Elf64_Phdr& p : phdrs) {
     if (p.p_type != PT_LOAD)
       continue;
@@ -84,29 +114,18 @@ void app_image_load(IMG img, void*) {
 }
 void app_image_unload(IMG img, void*) {
   app_images.erase(app_images.lower_bound(IMG_LowAddress(img)), app_images.upper_bound(IMG_HighAddress(img)));
+  func_insts.erase(func_insts.lower_bound(IMG_LowAddress(img)), func_insts.upper_bound(IMG_HighAddress(img)));
 }
 static bool in_app_image(ADDRINT addr) {
   auto it = app_images.upper_bound(addr);
   return it != app_images.begin() && addr <= std::prev(it)->second;
 }
 
-static bool ends_trace(const xed_decoded_inst_t* xedd) {
-  switch (xed_decoded_inst_get_category(xedd)) {
-    case XED_CATEGORY_UNCOND_BR:
-    case XED_CATEGORY_CALL:
-    case XED_CATEGORY_RET:
-    case XED_CATEGORY_SYSCALL:
-    case XED_CATEGORY_SYSTEM:
-    case XED_CATEGORY_INTERRUPT:
-      return true;
-    default:
-      return false;
-  }
-}
-
 // The wrong path runs code PIN and scarab can run: on a mapped executable page of an app image, decoding for the host's
 // ISA (PIN raises SIGILL on undecodable bytes before any analysis call), and neither a far transfer, IRET,
 // system/interrupt/IO instruction nor one without a scarab op type. Addresses that passed are remembered.
+// An address inside an instruction of its function does not run: its bytes are no code the compiler emitted, and PIN
+// asserts compiling some of what they decode to (an APX register, a 64-bit moffs, a 32-bit IRET).
 static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   static std::unordered_set<ADDRINT> runnable;
   addr = ADDR_MASK(addr);
@@ -126,9 +145,18 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
   auto fetchable = [&entry](ADDRINT a) {  // /proc maps 'x'
     return in_app_image(a) && page_table->get_entry(a, &entry) && (entry->permissions & 1);
   };
+  auto inside_inst = [&decodes, &xedd](ADDRINT a) {
+    auto next_func = func_insts.upper_bound(a);
+    if (next_func == func_insts.begin())
+      return false;
+    std::vector<ADDRINT>& insts = std::prev(next_func)->second;
+    while (insts.back() < a && decodes(insts.back()))
+      insts.push_back(insts.back() + xed_decoded_inst_get_length(&xedd));
+    return insts.back() > a && !std::binary_search(insts.begin(), insts.end(), a);
+  };
   if (!fetchable(addr)) {
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
-  } else if (!decodes(addr)) {
+  } else if (inside_inst(addr) || !decodes(addr)) {
     reason = WPNM_REASON_WRONG_PATH_UNDECODABLE;
   } else if (!fetchable(addr + xed_decoded_inst_get_length(&xedd) - 1)) {  // ends on the next page
     reason = WPNM_REASON_WRONG_PATH_UNMAPPED;
@@ -139,16 +167,6 @@ static Wrongpath_Nop_Mode_Reason wrongpath_reason(ADDRINT addr) {
         cat == XED_CATEGORY_INTERRUPT || cat == XED_CATEGORY_IO || cat == XED_CATEGORY_IOSTRINGOP ||
         iclass_to_scarab(xed_decoded_inst_get_iclass(&xedd)).opcode == OP_INV)
       reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
-    // PIN compiles the trace (past conditional branches, up to an unconditional transfer) before running any of
-    // it, and asserts translating a 32-bit IRET: no IRET may follow in the trace
-    for (ADDRINT a = addr + xed_decoded_inst_get_length(&xedd); reason == WPNM_NOT_IN_WPNM && !ends_trace(&xedd);
-         a += xed_decoded_inst_get_length(&xedd)) {
-      if (!fetchable(a) || !decodes(a))  // PIN ends the trace here
-        break;
-      const xed_iclass_enum_t ic = xed_decoded_inst_get_iclass(&xedd);
-      if (ic == XED_ICLASS_IRET || ic == XED_ICLASS_IRETD || ic == XED_ICLASS_IRETQ)
-        reason = WPNM_REASON_WRONG_PATH_UNSUPPORTED;
-    }
   }
   if (reason == WPNM_NOT_IN_WPNM)
     runnable.insert(addr);

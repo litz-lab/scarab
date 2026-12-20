@@ -31,6 +31,8 @@
 
 #include "globals/global_types.h"
 
+#include "frontend/warm_inst.h"
+
 #include "thread.h"
 
 /**************************************************************************************/
@@ -66,6 +68,9 @@ typedef struct Model_struct {
   void (*op_fetched_hook)(Op*);
   void (*op_retired_hook)(Op*);  // called just before the op is freed
   void (*warmup_func)(Op* op);   // called for warmup(may be NULL)
+  // called for warmup of an instruction taken without ops (frontend_warm_inst); may be NULL, and
+  // then warmup takes every instruction as ops
+  void (*warmup_inst_func)(const Warm_Inst* wi);
   void (*warmup_done_func)(void);  // called once when warmup ends (may be NULL)
 
   /*      void (*l0_cache_miss_hook)      (Op *); */

@@ -751,6 +751,7 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
     }
   }
 
+  // A control-flow uop comes only from has_control and here: uop_generator_can_warm_inst mirrors both.
   if (pi->st.is_string) {
     add_rep_uops(proc_id, pi, uops, &idx);
   }

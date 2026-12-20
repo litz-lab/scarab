@@ -30,6 +30,7 @@
 #define __CMP_MODEL_H__
 
 #include "bp/bp.h"
+#include "frontend/warm_inst.h"
 #include "memory/memory.h"
 
 #include "cmp_model_support.h"

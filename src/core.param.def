@@ -349,6 +349,9 @@ DEF_PARAM(fe_ftq_FT_per_cycle, FE_FTQ_FT_PER_CYCLE, uns, uns, 1, )
 // taken, 3 also conditionals taken fe_2taken_bias_min times in a row, 4 also all other conditionals
 DEF_PARAM(fe_2taken, FE_2TAKEN, uns, uns, 0, )
 DEF_PARAM(fe_2taken_bias_min, FE_2TAKEN_BIAS_MIN, uns, uns, 15, )
+// bytes the branch predictor scans per cycle; an FT that does not fit stays open and is pushed once the rest of it
+// is scanned in later cycles (0 = off)
+DEF_PARAM(fe_pred_bytes_per_cycle, FE_PRED_BYTES_PER_CYCLE, uns, uns, 0, )
 // an FT holds up to this many iterations of a REP; a longer REP continues in the next FT (FT_REP_LIMIT)
 DEF_PARAM(fe_ftq_rep_max_iters, FE_FTQ_REP_MAX_ITERS, uns, uns, 64, )
 

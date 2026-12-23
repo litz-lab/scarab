@@ -70,6 +70,8 @@ DEF_PARAM(  bp_main_latency           , BP_MAIN_LATENCY           , uns     , un
 DEF_PARAM(  l0_perfect                , L0_PERFECT                , Flag    , Flag       , FALSE      ,        ) /* never redirect on an L0 miss that main gets right (stats only) */
 DEF_PARAM(  l0_perfect_ftq_max        , L0_PERFECT_FTQ_MAX        , int     , int        , -1         ,        ) /* same, when the FTQ holds at most this many FTs at prediction */
 DEF_PARAM(  l0_perfect_ftq_unstarted_max, L0_PERFECT_FTQ_UNSTARTED_MAX, int   , int        , -1         ,        ) /* same, when at most this many FTQ FTs have not started their icache lookup */
+DEF_PARAM(  l0_perfect_since_flush_max, L0_PERFECT_SINCE_FLUSH_MAX, int   , int        , -1         ,        ) /* same, within this many on-path FTs after a decode/exec recovery */
+DEF_PARAM(  l0_perfect_and           , L0_PERFECT_AND            , Flag    , Flag       , FALSE      ,        ) /* l0_perfect_pc_file AND the FTQ/flush gates, instead of OR */
 DEF_PARAM(  l0_perfect_pc_file        , L0_PERFECT_PC_FILE        , char*   , string     , NULL       ,        ) /* same, only for the "<workload> <hex pc>" lines of this run's workload */
 DEF_PARAM(  l0_cbr_dir_only           , L0_CBR_DIR_ONLY           , Flag    , Flag       , FALSE      ,        ) /* l0_perfect* and the pcprof FTQ columns only see conditionals that hit the L0 BTB with a wrong direction */
 DEF_PARAM(  l0_hist_bits              , L0_HIST_BITS              , uns     , uns        , 0          ,        ) /* L0 bimodal: listed PCs index an unbounded 3-bit counter table by PC and this many history bits (<=128) */

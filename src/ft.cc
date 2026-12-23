@@ -62,7 +62,7 @@ uint64_t FT_id_counter = 0;
 
 // L0_PERFECT / L0_PERFECT_PC_FILE: treat L0 as agreeing with main. The file holds "<workload> <hex pc>" lines;
 // the workload is the run directory's parent (sci runs in <workload>/<simpoint>).
-static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts, uint64_t unstarted) {
+static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts, uint64_t unstarted, uns since_flush) {
   static const std::unordered_set<Addr> pcs = [] {
     std::unordered_set<Addr> set;
     if (L0_PERFECT_PC_FILE) {
@@ -76,8 +76,12 @@ static bool l0_perfect_pc(Addr pc, uint64_t ftq_fts, uint64_t unstarted) {
     }
     return set;
   }();
-  return L0_PERFECT || (L0_PERFECT_FTQ_MAX >= 0 && ftq_fts <= (uint64_t)L0_PERFECT_FTQ_MAX) ||
-         (L0_PERFECT_FTQ_UNSTARTED_MAX >= 0 && unstarted <= (uint64_t)L0_PERFECT_FTQ_UNSTARTED_MAX) || pcs.count(pc);
+  const bool gate = (L0_PERFECT_FTQ_MAX >= 0 && ftq_fts <= (uint64_t)L0_PERFECT_FTQ_MAX) ||
+                    (L0_PERFECT_FTQ_UNSTARTED_MAX >= 0 && unstarted <= (uint64_t)L0_PERFECT_FTQ_UNSTARTED_MAX) ||
+                    (L0_PERFECT_SINCE_FLUSH_MAX >= 0 && since_flush <= (uns)L0_PERFECT_SINCE_FLUSH_MAX);
+  if (L0_PERFECT_AND)
+    return gate && pcs.count(pc);
+  return L0_PERFECT || gate || pcs.count(pc);
 }
 
 static inline const Bp_Pred_Info* ft_active_or_main_bp_pred_info(const Op* op) {
@@ -445,7 +449,7 @@ FT_PredictResult FT::predict_ft() {
                                  op->pred->bp_pred_l0.pred_orig != op->oracle_info.dir;
       const bool counted = !L0_CBR_DIR_ONLY || cbr_dir_wrong;
       const Flag l0_wrong = op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
-                            !(counted && l0_perfect_pc(op->inst->instruction_addr, ftq_fts, unstarted));
+                            !(counted && l0_perfect_pc(op->inst->instruction_addr, ftq_fts, unstarted, decoupled_fe_fts_since_flush(proc_id)));
 
       const FT_Event main_event = predict_op_ft_event(op, BP_PRED_MAIN);
       const Flag main_wrong = op->pred->bp_pred_main.recovery_point == RECOVER_AT_DECODE ||

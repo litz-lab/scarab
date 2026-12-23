@@ -490,7 +490,11 @@ FT_PredictResult FT::predict_ft() {
     // Load-value/addr prediction on a plain load. A load whose macro ends in a control transfer
     // (RET/CALL pop the stack, REP's CF_REP uop) has a CF eom not yet branch-predicted, so a
     // recovery there would find no bp_pred_info; require a NOT_CF eom.
-    if (bp_id == MAIN_BP && LOAD_VALUE_PRED_SCHEME >= LOAD_VALUE_PRED_SCHEME_ORACLE_LOADS) {
+    if (LOAD_VALUE_PRED_SCHEME && !op->off_path && bp_id == MAIN_BP && op->uop->mem_type == MEM_LD &&
+        op_inst_eom(op)->uop->cf_type != NOT_CF)
+      STAT_EVENT(proc_id, LVP_SKIP_CF_EOM);
+    if (bp_id == MAIN_BP && (LOAD_VALUE_PRED_SCHEME == LOAD_VALUE_PRED_SCHEME_ORACLE_LOADS ||
+                             LOAD_VALUE_PRED_SCHEME == LOAD_VALUE_PRED_SCHEME_ORACLE_ALL)) {
       load_pred_oracle_op(op);  // never wrong: no recovery
     } else if (!op->off_path && bp_id == MAIN_BP && op->uop->mem_type == MEM_LD &&
                op_inst_eom(op)->uop->cf_type == NOT_CF && load_pred_predict_op(op)) {

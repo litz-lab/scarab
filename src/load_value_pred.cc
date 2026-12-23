@@ -418,22 +418,30 @@ class ValuePredictor : public LoadPredictor {
   Flag infer(Op* op, PredictorEntry* /*entry*/) override {
     ASSERT(op->proc_id, op->uop->mem_type == MEM_LD);
     uns ndest = op->uop->num_dest_regs;
-    if (ndest < 1)
+    if (ndest < 1) {
+      STAT_EVENT(op->proc_id, LVP_SKIP_NO_DEST);
       return FALSE;
+    }
 
     Flag any_mispred = FALSE;
     for (uns i = 0; i < ndest; i++) {
-      if (!reg_is_value_predictable(op->uop->dests[i].id))
+      if (!reg_is_value_predictable(op->uop->dests[i].id)) {
+        STAT_EVENT(op->proc_id, op->uop->dests[i].id == REG_RSP ? LVP_SKIP_RSP : LVP_SKIP_NON_GP);
         return FALSE;  // only architectural GP value regs (no RSP/flags/segment/vector)
+      }
       uns64 actual_value = 0;
       if (!load_pred_read_dest_value(op, i, &actual_value))
         return FALSE;  // value unavailable -> do not speculate
       uns64 pred_value;
-      if (!predict(dest_key(op->inst->instruction_addr, i), &pred_value))
+      if (!predict(dest_key(op->inst->instruction_addr, i), &pred_value)) {
+        STAT_EVENT(op->proc_id, LVP_SKIP_NOT_CONFIDENT);
         return FALSE;  // not trained / not confident -> do not speculate
+      }
       if (pred_value != actual_value) {
-        if (!speculate_on_mismatch())
+        if (!speculate_on_mismatch()) {
+          STAT_EVENT(op->proc_id, LVP_SKIP_FILTERED_WRONG);
           return FALSE;  // e.g. perfect predictor: skip a would-be mispredict
+        }
         any_mispred = TRUE;
       }
     }
@@ -535,10 +543,13 @@ class StrideValuePredictor : public ValuePredictor {
  * probabilistic counters; history is capped at the 32 bits global_hist holds.
  */
 class EvesPredictor : public ValuePredictor {
+ protected:
+  bool speculate_on_mismatch() const override { return LOAD_VALUE_PRED_SCHEME != LOAD_VALUE_PRED_SCHEME_PERFECT_EVES; }
+
  private:
   static constexpr uns NUM_TABLES = 6;
-  static constexpr uns LOG_ENTRIES = 10;
-  static constexpr uns TAG_BITS = 12;
+  const uns LOG_ENTRIES = LOAD_VALUE_PRED_EVES_LOG_ENTRIES;
+  const uns TAG_BITS = LOAD_VALUE_PRED_EVES_TAG_BITS;
   static constexpr uns HIST_LEN[NUM_TABLES] = {2, 4, 8, 12, 20, 32};
 
   struct Entry {
@@ -561,10 +572,10 @@ class EvesPredictor : public ValuePredictor {
     ASSERT(0, g_bp_data);
     return HIST_LEN[t] == 32 ? g_bp_data->global_hist : g_bp_data->global_hist >> (32 - HIST_LEN[t]);
   }
-  static uns64 index(uint64_t key, uns t) {
+  uns64 index(uint64_t key, uns t) const {
     return (key ^ (key >> LOG_ENTRIES) ^ fold(hist(t), LOG_ENTRIES)) & N_BIT_MASK(LOG_ENTRIES);
   }
-  static uns16 tag(uint64_t key, uns t) {
+  uns16 tag(uint64_t key, uns t) const {
     return (key ^ (key >> TAG_BITS) ^ fold(hist(t) * 3, TAG_BITS) ^ t) & N_BIT_MASK(TAG_BITS);
   }
   // Longest-history tagged hit, or -1.
@@ -624,6 +635,7 @@ class EvesPredictor : public ValuePredictor {
 
  public:
   EvesPredictor() {
+    ASSERT(0, TAG_BITS <= 16);
     for (auto& tbl : tables)
       tbl.assign(1 << LOG_ENTRIES, Entry{(uns16)~0, 0, 0, FALSE});
   }
@@ -813,6 +825,7 @@ static std::unique_ptr<LoadPredictor> make_value_predictor() {
     case LOAD_VALUE_PRED_SCHEME_STRIDE:
       return std::make_unique<StrideValuePredictor>();
     case LOAD_VALUE_PRED_SCHEME_EVES:
+    case LOAD_VALUE_PRED_SCHEME_PERFECT_EVES:
       return std::make_unique<EvesPredictor>();
     case LOAD_VALUE_PRED_SCHEME_ORACLE_LOADS:
     case LOAD_VALUE_PRED_SCHEME_ORACLE_ALL:

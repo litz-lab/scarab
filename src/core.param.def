@@ -206,6 +206,9 @@ DEF_PARAM(load_value_pred_scheme, LOAD_VALUE_PRED_SCHEME, uns, uns, 0, )
 DEF_PARAM(load_value_pred_threshold, LOAD_VALUE_PRED_THRESHOLD, uns, uns, 10, )
 /* Profiling: find the loads the value predictor would predict, but do not use the prediction. */
 DEF_PARAM(load_value_pred_shadow, LOAD_VALUE_PRED_SHADOW, Flag, Flag, FALSE, )
+/* EVES E-VTAGE tagged tables: log2 entries per table and tag bits (<= 16). */
+DEF_PARAM(load_value_pred_eves_log_entries, LOAD_VALUE_PRED_EVES_LOG_ENTRIES, uns, uns, 10, )
+DEF_PARAM(load_value_pred_eves_tag_bits, LOAD_VALUE_PRED_EVES_TAG_BITS, uns, uns, 12, )
 /* Address category (predicts the effective address): see Load_Addr_Pred_Scheme.  */
 DEF_PARAM(load_addr_pred_scheme, LOAD_ADDR_PRED_SCHEME, uns, uns, 0, )
 /* Effect of a correct address prediction: 0=early-AGEN, 1=RFP (Load_Addr_Pred_Mode). */

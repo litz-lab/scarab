@@ -78,6 +78,7 @@ typedef enum Load_Value_Pred_Scheme_enum {
   LOAD_VALUE_PRED_SCHEME_EVES,                // EVES (Seznec, CVP-1 2018): E-VTAGE + E-Stride
   LOAD_VALUE_PRED_SCHEME_ORACLE_LOADS,        // limit study: every on-path load's value, never wrong
   LOAD_VALUE_PRED_SCHEME_ORACLE_ALL,          // limit study: every op's result (both paths), never wrong
+  LOAD_VALUE_PRED_SCHEME_PERFECT_EVES,        // EVES + oracle filter: only speculate correct predictions
   LOAD_VALUE_PRED_SCHEME_NUM
 } Load_Value_Pred_Scheme;
 

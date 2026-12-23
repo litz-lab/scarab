@@ -160,6 +160,8 @@ typedef struct ctype_pin_inst_static_struct {
   Wrongpath_Nop_Mode_Reason fake_inst_reason;
 
   char pin_iclass[16];
+
+  struct DecodedInst* decoded;  // its decode-cache entry (frontend/decode_cache.h), NULL if none
 } __attribute__((packed)) ctype_pin_inst_static;
 
 typedef struct ctype_pin_inst_struct {
@@ -168,7 +170,6 @@ typedef struct ctype_pin_inst_struct {
   /* dynamic information: different for each instance */
 
   uint64_t inst_uid;  // unique ID produced by the frontend
-  struct DecodedInst* decoded;  // the instance's decode-cache entry (frontend/decode_cache.h), NULL if none
 
   Pin_Reg_Val srcs[MAX_SRCS];
   Pin_Reg_Val dests[MAX_DESTS];

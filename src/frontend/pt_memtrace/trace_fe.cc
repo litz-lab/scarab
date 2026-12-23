@@ -102,11 +102,11 @@ void buf_map_remove(uns proc_id) {
 void off_path_generate_inst(uns proc_id, uint64_t inst_uid, uint64_t* off_path_addr, ctype_pin_inst* inst) {
   static const ctype_pin_inst_static nop_st = create_dummy_nop(0, WPNM_WP_VNOP, DUMMY_NOP_SIZE).st;
   const uint64_t pc = *off_path_addr;
-  DecodedInst* d = decode_cache_find_fetched(proc_id, inst->decoded, pc, inst_uid);  // inst: the previous one
+  DecodedInst* d = decode_cache_find_fetched(proc_id, inst->st.decoded, pc, inst_uid);  // inst: the previous one
   inst->st = d ? d->inst : nop_st;
   inst->st.instruction_addr = pc;
   inst->inst_uid = 0;
-  inst->decoded = d;
+  inst->st.decoded = d;
   inst->exit = 0;
   inst->last_inst_from_trace = 0;
   inst->fetched_instruction = 1;
@@ -208,7 +208,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
   if (uop_generator_get_bom(proc_id)) {
     if (!off_path_mode_) {
       const uint64_t pc = next_onpath_pi[proc_id].st.instruction_addr;  // the trace PC, before decode converts it
-      DecodedInst* decoded = next_onpath_pi[proc_id].decoded;
+      DecodedInst* decoded = next_onpath_pi[proc_id].st.decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
       if (decoded)
         decode_cache_note_fetch_entry(proc_id, decoded, op->inst_uid);

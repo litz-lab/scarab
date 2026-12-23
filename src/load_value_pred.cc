@@ -62,6 +62,7 @@ extern "C" {
 #include "statistics.h"
 }
 
+#include <cmath>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -73,6 +74,10 @@ extern "C" {
 
 /**************************************************************************************/
 /* Shared pipeline effect / recovery helpers */
+
+// instructions left without value prediction after a mispredict (LOAD_VALUE_PRED_EVES_PAUSE)
+static uns pause_left = 0;
+static void value_pred_retire(Op* op);
 
 /*
  * Read one architectural destination value of the load.  Ops carry their
@@ -119,6 +124,7 @@ void load_pred_mark_recovery(Op* op) {
  */
 void predicted_load_schedule_recovery(Op* op, Counter recovery_cycle) {
   ASSERT(op->proc_id, !op->off_path);
+  pause_left = LOAD_VALUE_PRED_EVES_PAUSE;
 
   Op* eom = op_inst_eom(op);
   ASSERT(op->proc_id, eom);
@@ -157,6 +163,7 @@ void load_pred_account_saved_cycles(Op* op) {
  */
 void load_pred_retire_stats(Op* op) {
   ASSERT(op->proc_id, op->uop->mem_type == MEM_LD && !op->off_path);
+  value_pred_retire(op);
   STAT_EVENT(op->proc_id, LOAD_PRED_RETIRED_LOADS);
   if (!op->load_value_predicted && !op->load_addr_predicted)
     return;
@@ -357,6 +364,8 @@ class LoadPredictor {
   virtual void train(Op* op, PredictorEntry* entry) = 0;
   // Returns TRUE if this predictor speculated and the prediction is wrong.
   virtual Flag infer(Op* op, PredictorEntry* entry) = 0;
+  virtual void note_branch(Op* op) {}
+  virtual void retire(Op* op) {}
 };
 
 /* None predictor (category disabled). */
@@ -418,6 +427,10 @@ class ValuePredictor : public LoadPredictor {
   Flag infer(Op* op, PredictorEntry* /*entry*/) override {
     ASSERT(op->proc_id, op->uop->mem_type == MEM_LD);
     uns ndest = op->uop->num_dest_regs;
+    if (pause_left) {
+      STAT_EVENT(op->proc_id, LVP_SKIP_PAUSE);
+      return FALSE;
+    }
     if (ndest < 1) {
       STAT_EVENT(op->proc_id, LVP_SKIP_NO_DEST);
       return FALSE;
@@ -470,9 +483,10 @@ class LastValuePredictor : public ValuePredictor {
   std::unordered_map<uint64_t, LastValuePredEntry> prediction_table;
 
  public:
+  uns threshold = LOAD_VALUE_PRED_THRESHOLD;
   bool predict(uint64_t key, uns64* value) override {
     auto it = prediction_table.find(key);
-    if (it == prediction_table.end() || it->second.confidence <= LOAD_VALUE_PRED_THRESHOLD)
+    if (it == prediction_table.end() || it->second.confidence <= threshold)
       return false;
     *value = it->second.last_value;
     return true;
@@ -509,9 +523,10 @@ class StrideValuePredictor : public ValuePredictor {
   std::unordered_map<uint64_t, Entry> prediction_table;
 
  public:
+  uns threshold = LOAD_VALUE_PRED_THRESHOLD;
   bool predict(uint64_t key, uns64* value) override {
     auto it = prediction_table.find(key);
-    if (it == prediction_table.end() || it->second.confidence <= LOAD_VALUE_PRED_THRESHOLD)
+    if (it == prediction_table.end() || it->second.confidence <= threshold)
       return false;
     *value = it->second.last_value + it->second.stride;
     return true;
@@ -536,11 +551,12 @@ class StrideValuePredictor : public ValuePredictor {
 
 /*
  * EVES (Seznec, CVP-1 2018): E-VTAGE, a last-value base plus tagged tables indexed
- * with increasing global branch history (g_bp_data->global_hist, newest outcome in
- * bit 31), combined with E-Stride. E-VTAGE's longest confident hit is used first,
- * else a confident E-Stride. A wrong VTAGE provider allocates one longer-history
- * entry. Deterministic confidence (> LOAD_VALUE_PRED_THRESHOLD) in place of EVES'
- * probabilistic counters; history is capped at the 32 bits global_hist holds.
+ * with increasing branch history, combined with E-Stride. E-VTAGE's longest confident
+ * hit is used first, else a confident E-Stride. A wrong VTAGE provider allocates one
+ * longer-history entry. Deterministic confidence (> threshold) in place of EVES'
+ * probabilistic counters. History: g_bp_data->global_hist (32 bits) by default, or
+ * with LOAD_VALUE_PRED_EVES_MAX_HIST a folded on-path path history (2 bits per branch)
+ * with geometric lengths up to that many bits.
  */
 class EvesPredictor : public ValuePredictor {
  protected:
@@ -548,9 +564,11 @@ class EvesPredictor : public ValuePredictor {
 
  private:
   static constexpr uns NUM_TABLES = 6;
+  static constexpr uns LEGACY_HIST_LEN[NUM_TABLES] = {2, 4, 8, 12, 20, 32};
   const uns LOG_ENTRIES = LOAD_VALUE_PRED_EVES_LOG_ENTRIES;
   const uns TAG_BITS = LOAD_VALUE_PRED_EVES_TAG_BITS;
-  static constexpr uns HIST_LEN[NUM_TABLES] = {2, 4, 8, 12, 20, 32};
+  const uns MAX_HIST = LOAD_VALUE_PRED_EVES_MAX_HIST;
+  const Flag UNLIMITED = LOAD_VALUE_PRED_EVES_UNLIMITED;
 
   struct Entry {
     uns16 tag;
@@ -558,7 +576,24 @@ class EvesPredictor : public ValuePredictor {
     uns confidence;
     Flag useful;
   };
+  // TAGE-style circular fold of the newest len history bits into width bits.
+  struct Folded {
+    uns64 comp = 0;
+    uns len = 0, width = 1;
+    void update(uns8 in, uns8 out) {
+      comp = (comp << 1) | in;
+      comp ^= (uns64)out << (len % width);
+      comp ^= comp >> width;
+      comp &= N_BIT_MASK(width);
+    }
+  };
   std::vector<Entry> tables[NUM_TABLES];
+  std::unordered_map<uint64_t, Entry> utables[NUM_TABLES];
+  uns hist_len[NUM_TABLES];
+  std::vector<uns8> hbuf;
+  uns hpos = 0;
+  Folded fidx[NUM_TABLES], ftag1[NUM_TABLES], ftag2[NUM_TABLES], fhash[NUM_TABLES];
+  std::unordered_map<Addr, uns> last_latency;
   LastValuePredictor base;
   StrideValuePredictor stride;
 
@@ -568,37 +603,65 @@ class EvesPredictor : public ValuePredictor {
       r ^= x & N_BIT_MASK(bits);
     return r;
   }
-  static uns64 hist(uns t) {
+  static uns64 legacy_hist(uns t) {
     ASSERT(0, g_bp_data);
-    return HIST_LEN[t] == 32 ? g_bp_data->global_hist : g_bp_data->global_hist >> (32 - HIST_LEN[t]);
+    return LEGACY_HIST_LEN[t] == 32 ? g_bp_data->global_hist : g_bp_data->global_hist >> (32 - LEGACY_HIST_LEN[t]);
   }
   uns64 index(uint64_t key, uns t) const {
-    return (key ^ (key >> LOG_ENTRIES) ^ fold(hist(t), LOG_ENTRIES)) & N_BIT_MASK(LOG_ENTRIES);
+    uns64 h = MAX_HIST ? fidx[t].comp : fold(legacy_hist(t), LOG_ENTRIES);
+    return (key ^ (key >> LOG_ENTRIES) ^ h) & N_BIT_MASK(LOG_ENTRIES);
   }
   uns16 tag(uint64_t key, uns t) const {
-    return (key ^ (key >> TAG_BITS) ^ fold(hist(t) * 3, TAG_BITS) ^ t) & N_BIT_MASK(TAG_BITS);
+    uns64 h = MAX_HIST ? ftag1[t].comp ^ (ftag2[t].comp << 1) : fold(legacy_hist(t) * 3, TAG_BITS);
+    return (key ^ (key >> TAG_BITS) ^ h ^ t) & N_BIT_MASK(TAG_BITS);
+  }
+  uint64_t ukey(uint64_t key, uns t) const {
+    uns64 h = MAX_HIST ? fhash[t].comp : legacy_hist(t);
+    return (key * 0x9E3779B97F4A7C15ULL) ^ (h * 0xC2B2AE3D27D4EB4FULL) ^ ((uns64)t << 59);
+  }
+  // Tagged entry for key in table t, or nullptr.
+  Entry* find(uint64_t key, uns t) {
+    if (UNLIMITED) {
+      auto it = utables[t].find(ukey(key, t));
+      return it == utables[t].end() ? nullptr : &it->second;
+    }
+    Entry& e = tables[t][index(key, t)];
+    return e.tag == tag(key, t) ? &e : nullptr;
   }
   // Longest-history tagged hit, or -1.
   int provider(uint64_t key) {
     for (int t = NUM_TABLES - 1; t >= 0; t--)
-      if (tables[t][index(key, t)].tag == tag(key, t))
+      if (find(key, t))
         return t;
     return -1;
+  }
+  uns threshold(uint64_t key) {
+    auto it = last_latency.find(key >> 3);
+    Flag slow =
+        LOAD_VALUE_PRED_EVES_SLOW_LAT && it != last_latency.end() && it->second >= LOAD_VALUE_PRED_EVES_SLOW_LAT;
+    return slow ? LOAD_VALUE_PRED_EVES_SLOW_THRESHOLD : LOAD_VALUE_PRED_THRESHOLD;
   }
 
  public:
   bool predict(uint64_t key, uns64* value) override {
+    uns th = threshold(key);
+    base.threshold = stride.threshold = th;
     int t = provider(key);
     if (t >= 0) {
-      Entry& e = tables[t][index(key, t)];
-      if (e.confidence > LOAD_VALUE_PRED_THRESHOLD) {
-        *value = e.value;
+      Entry* e = find(key, t);
+      if (e->confidence > th) {
+        *value = e->value;
+        STAT_EVENT(proc_id, LVP_EVES_PRED_VTAGE);
         return true;
       }
     } else if (base.predict(key, value)) {
+      STAT_EVENT(proc_id, LVP_EVES_PRED_BASE);
       return true;
     }
-    return stride.predict(key, value);
+    if (!stride.predict(key, value))
+      return false;
+    STAT_EVENT(proc_id, LVP_EVES_PRED_STRIDE);
+    return true;
   }
 
   void update(uint64_t key, uns64 actual) override {
@@ -606,38 +669,83 @@ class EvesPredictor : public ValuePredictor {
     int t = provider(key);
     bool correct;
     if (t >= 0) {
-      Entry& e = tables[t][index(key, t)];
-      correct = e.value == actual;
-      e.useful = correct;
+      Entry* e = find(key, t);
+      correct = e->value == actual;
+      e->useful = correct;
       if (correct) {
-        e.confidence++;
+        e->confidence++;
       } else {
-        e.value = actual;
-        e.confidence = 0;
+        e->value = actual;
+        e->confidence = 0;
       }
     } else {
       uns64 v;
+      base.threshold = threshold(key);
       correct = base.predict(key, &v) && v == actual;
     }
     base.update(key, actual);
     if (correct)
       return;
     for (uns u = t + 1; u < NUM_TABLES; u++) {
+      if (UNLIMITED) {
+        auto [it, fresh] = utables[u].try_emplace(ukey(key, u), Entry{0, actual, 0, FALSE});
+        if (fresh || !it->second.useful) {
+          it->second = {0, actual, 0, FALSE};
+          return;
+        }
+        continue;
+      }
       Entry& e = tables[u][index(key, u)];
       if (!e.useful) {
         e = {tag(key, u), actual, 0, FALSE};
         return;
       }
     }
-    for (uns u = t + 1; u < NUM_TABLES; u++)
-      tables[u][index(key, u)].useful = FALSE;
+    for (uns u = t + 1; u < NUM_TABLES; u++) {
+      Entry* e = UNLIMITED ? &utables[u][ukey(key, u)] : &tables[u][index(key, u)];
+      e->useful = FALSE;
+    }
   }
 
- public:
+  void note_branch(Op* op) override {
+    if (!MAX_HIST)
+      return;
+    uns8 bits[2] = {(uns8)(op->oracle_info.dir == TAKEN), (uns8)((op->inst->instruction_addr >> 2) & 1)};
+    uns mask = hbuf.size() - 1;
+    for (uns8 b : bits) {
+      hpos = (hpos + 1) & mask;
+      hbuf[hpos] = b;
+      for (uns t = 0; t < NUM_TABLES; t++) {
+        uns8 out = hbuf[(hpos - hist_len[t]) & mask];
+        fidx[t].update(b, out);
+        ftag1[t].update(b, out);
+        ftag2[t].update(b, out);
+        fhash[t].update(b, out);
+      }
+    }
+  }
+
+  void retire(Op* op) override {
+    last_latency[op->inst->instruction_addr] = op_get_done_cycle(op) - op_get_sched_cycle(op);
+  }
+
   EvesPredictor() {
-    ASSERT(0, TAG_BITS <= 16);
+    ASSERT(0, TAG_BITS <= 16 && TAG_BITS >= 2 && MAX_HIST <= 4096);
     for (auto& tbl : tables)
-      tbl.assign(1 << LOG_ENTRIES, Entry{(uns16)~0, 0, 0, FALSE});
+      tbl.assign(UNLIMITED ? 0 : 1 << LOG_ENTRIES, Entry{(uns16)~0, 0, 0, FALSE});
+    uns size = 1;
+    while (size <= MAX_HIST)
+      size <<= 1;
+    hbuf.assign(size, 0);
+    for (uns t = 0; t < NUM_TABLES; t++) {
+      // geometric from 2 to MAX_HIST
+      hist_len[t] = MAX_HIST ? (uns)(2 * pow(MAX_HIST / 2.0, (double)t / (NUM_TABLES - 1)) + 0.5) : LEGACY_HIST_LEN[t];
+      fidx[t].len = ftag1[t].len = ftag2[t].len = fhash[t].len = hist_len[t];
+      fidx[t].width = LOG_ENTRIES;
+      ftag1[t].width = TAG_BITS;
+      ftag2[t].width = TAG_BITS - 1;
+      fhash[t].width = 63;
+    }
   }
 };
 
@@ -930,4 +1038,16 @@ void load_pred_oracle_op(Op* op) {
   }
   if (op->uop->mem_type == MEM_LD)
     load_pred_collect_predict_stat(op);
+}
+
+// Every on-path op at prediction: branch history and the post-mispredict pause.
+void load_pred_note_op(Op* op) {
+  if (op->uop->cf_type)
+    active->value_pred->note_branch(op);
+  if (op->eom && pause_left)
+    pause_left--;
+}
+
+static void value_pred_retire(Op* op) {
+  active->value_pred->retire(op);
 }

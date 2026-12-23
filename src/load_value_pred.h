@@ -125,6 +125,7 @@ void load_pred_note_rename(Op* op);
 void load_pred_retire_chain_stats(Op* op);
 void load_pred_note_consumer_issue(Op* op);
 void load_pred_oracle_op(Op* op);
+void load_pred_note_op(Op* op);
 
 #ifdef __cplusplus
 }

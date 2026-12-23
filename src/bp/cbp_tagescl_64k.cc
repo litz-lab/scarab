@@ -443,11 +443,15 @@ int TAGE64K::MYRANDOM(long long on_path_phist, int on_path_ptghist, bool off_pat
   return (Seed);
 };
 
-void TAGE64K::SavePredictorStates(Counter key) {
+void TAGE64K::SaveOnPathSeed() {
   if (RANDOM_DETERMINISTIC) {
     Pstate.on_path_phist = Sstate.phist;
     Pstate.on_path_ptghist = Sstate.ptghist;
   }
+}
+
+void TAGE64K::SavePredictorStates(Counter key) {
+  SaveOnPathSeed();
   if (SPEC_LEVEL == BP_PRED_ON)
     return;
 

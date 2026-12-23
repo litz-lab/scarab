@@ -585,6 +585,7 @@ class TAGE64K {
   void L2WriteBack(int bank, int slot, uint newtag);
   int L2Promote(bool stat_on, uns proc_id);
   void HistoryUpdate(UINT64 PC, OpType opType, bool taken, UINT64 target);
+  void SaveOnPathSeed();  // the RANDOM_DETERMINISTIC seed SavePredictorStates records, without the snapshot
   void SavePredictorStates(Counter key);
   void TakeCheckpoint(Counter key);
   void RetireCheckpoint(Counter key);

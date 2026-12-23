@@ -835,6 +835,23 @@ static void pref_drain_queue(uns proc_id, List* q, Destination dest) {
   }
 }
 
+void pref_warmup_drain(uns8 proc_id, void (*ul1_fill)(const Pref_Mem_Req*)) {
+  if (!PREF_FRAMEWORK_ON)
+    return;
+  HWP_Core* core = pref.cores[proc_id]; /* with PREF_SHARED_QUEUES, every core's queues */
+  for (List_Entry* e = core->ul1req_queue.head; e; e = e->next)
+    ul1_fill((const Pref_Mem_Req*)&e->data);
+  clear_list(&core->ul1req_queue);
+  clear_list(&core->umlc_req_queue);
+  clear_list(&core->dl0req_queue);
+}
+
+void pref_warmup_done(void) {
+  if (!PREF_FRAMEWORK_ON)
+    return;
+  pref_stream_warmup_done();
+}
+
 /* The icache queue, after the cycle's demand fetch and FDIP walk. */
 void pref_update_icache(uns8 proc_id) {
   pref_drain_queue(proc_id, &cmp_model.icache_stage[proc_id].pref_queue, DEST_ICACHE);

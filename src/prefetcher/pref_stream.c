@@ -577,6 +577,31 @@ void pref_stream_throttle_stream(int index) {
   // FIXME: why is this here?
 }
 
+/* Functional warmup ran the stream buffers on the uncore clock, which restarts at 0 for the
+   simulation. Keep each buffer set's recency order, but in the past: every warmed stream is then
+   older than any the simulation touches, as it would be had the clock kept running. */
+static void pref_stream_rebase_lru(Pref_Stream* pref_stream_core) {
+  if (!pref_stream_core)
+    return;
+  for (uns proc_id = 0; proc_id < (PREF_STREAM_PER_CORE_ENABLE ? NUM_CORES : 1); proc_id++) {
+    Stream_Buffer* stream = pref_stream_core[proc_id].stream;
+    int rank[STREAM_BUFFER_N];
+    for (uns ii = 0; ii < STREAM_BUFFER_N; ii++) {
+      rank[ii] = 0;
+      for (uns jj = 0; jj < STREAM_BUFFER_N; jj++)
+        rank[ii] += stream[jj].lru < stream[ii].lru || (stream[jj].lru == stream[ii].lru && jj < ii);
+    }
+    for (uns ii = 0; ii < STREAM_BUFFER_N; ii++)
+      stream[ii].lru = rank[ii] - (int)STREAM_BUFFER_N;
+  }
+}
+
+void pref_stream_warmup_done(void) {
+  pref_stream_rebase_lru(stream_prefetchers_array.pref_stream_core_dcache);
+  pref_stream_rebase_lru(stream_prefetchers_array.pref_stream_core_umlc);
+  pref_stream_rebase_lru(stream_prefetchers_array.pref_stream_core_ul1);
+}
+
 void pref_stream_per_core_done(uns proc_id) {
   Pref_Stream* cores[] = {stream_prefetchers_array.pref_stream_core_dcache,
                           stream_prefetchers_array.pref_stream_core_umlc,

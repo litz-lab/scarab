@@ -258,28 +258,65 @@ static char* ctype_pin_inst_ld_and_st_addrs(uns proc_id, ctype_pin_inst* inst) {
 
 #endif
 
+// Start cracking inst, the next macro: decode it and make it the one whose uops are sent.
+static void begin_inst(uns proc_id, ctype_pin_inst* inst) {
+  ASSERT(proc_id, inst != NULL);
+  decode_inst(proc_id, inst);
+  cur_inst[proc_id] = inst;
+  num_uops[proc_id] = cur_uops[proc_id]->num_uop;
+  num_sending_uop[proc_id] = 0;
+  fetched_instruction[proc_id] = inst->fetched_instruction;
+
+  DEBUG(proc_id,
+        "read pi, addr is 0x%s next_addr: 0x%s op_type:%s num_st:%d "
+        "num_ld:%d is_fp:%d cf_type:%d size:%d branch_target:%s ld_size:%d "
+        "st_size:%d %s taken:%d "
+        "num_uop:%d bar:%i\n",
+        hexstr64s(inst->st.instruction_addr), hexstr64s(inst->instruction_next_addr), Op_Type_str(inst->st.op_type),
+        inst->st.num_st, inst->st.num_ld, inst->st.is_fp, inst->st.cf_type, inst->st.size,
+        hexstr64s(inst->st.branch_target), inst->st.ld_size, inst->st.st_size,
+        ctype_pin_inst_ld_and_st_addrs(proc_id, inst), inst->actually_taken, num_uops[proc_id],
+        cur_uops[proc_id]->uops[num_uops[proc_id] - 1].bar_type);
+}
+
+// The address uop so of pi accesses (its op's oracle_info.va). A memory uop the instance gave no
+// address gets the last address seen.
+static Addr uop_oracle_va(uns proc_id, const ctype_pin_inst* pi, const Static_Op_Info* so) {
+  Addr va = 0;
+  if (!so->cf_type && so->mem_type == MEM_ST) {
+    ASSERT(proc_id, so->store_seq_num < MAX_ST_NUM);
+    ASSERT(proc_id, so->store_seq_num < pi->st.num_st);
+    va = pi->st_vaddr[so->store_seq_num];
+    DEBUG(proc_id,
+          "Generating a store: inst @%llx opcode: %s num_ld: %i "
+          "num_st: %u va: 0x%s store size: %u\n",
+          (long long unsigned int)pi->st.instruction_addr, Op_Type_str(pi->st.op_type), pi->st.num_ld, pi->st.num_st,
+          hexstr64s(va), pi->st.st_size);
+  } else if (!so->cf_type && so->mem_type == MEM_LD) {
+    ASSERT(proc_id, so->load_seq_num < MAX_LD_NUM);
+    ASSERT(proc_id, so->load_seq_num < pi->st.num_ld);
+    va = pi->ld_vaddr[so->load_seq_num];
+    DEBUG(proc_id,
+          "Generating a load: inst @%llx opcode: %s num_ld: %i "
+          "num_st: %u va: 0x%s load size: %u\n",
+          (long long unsigned int)pi->st.instruction_addr, Op_Type_str(pi->st.op_type), pi->st.num_ld, pi->st.num_st,
+          hexstr64s(va), pi->st.ld_size);
+  }
+
+  if (so->mem_type && !va) {
+    // QUESTION why? //TODO: Really why?
+    va = last_ga_va[proc_id];
+  } else if (va)
+    last_ga_va[proc_id] = va;
+  return va;
+}
+
 void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   uns ii;
 
   if (bom[proc_id]) {
-    ASSERT(proc_id, inst != NULL);
-    decode_inst(proc_id, inst);
-    cur_inst[proc_id] = inst;
-    num_uops[proc_id] = cur_uops[proc_id]->num_uop;
-    num_sending_uop[proc_id] = 0;
-    fetched_instruction[proc_id] = inst->fetched_instruction;
+    begin_inst(proc_id, inst);
     op->bom = TRUE;
-
-    DEBUG(proc_id,
-          "read pi, addr is 0x%s next_addr: 0x%s op_type:%s num_st:%d "
-          "num_ld:%d is_fp:%d cf_type:%d size:%d branch_target:%s ld_size:%d "
-          "st_size:%d %s taken:%d "
-          "num_uop:%d bar:%i\n",
-          hexstr64s(inst->st.instruction_addr), hexstr64s(inst->instruction_next_addr), Op_Type_str(inst->st.op_type),
-          inst->st.num_st, inst->st.num_ld, inst->st.is_fp, inst->st.cf_type, inst->st.size,
-          hexstr64s(inst->st.branch_target), inst->st.ld_size, inst->st.st_size,
-          ctype_pin_inst_ld_and_st_addrs(proc_id, inst), inst->actually_taken, num_uops[proc_id],
-          cur_uops[proc_id]->uops[num_uops[proc_id] - 1].bar_type);
   }
 
   const ctype_pin_inst* pi = cur_inst[proc_id];
@@ -359,31 +396,15 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   }
 
   Addr target = 0;
-  Addr va = 0;
   uns mem_size = 0;
+  const Addr va = uop_oracle_va(proc_id, pi, so);
   if (so->cf_type) {
     target = pi->st.branch_target;  // FIXME
   } else if (so->mem_type == MEM_ST) {
-    ASSERT(proc_id, so->store_seq_num < MAX_ST_NUM);
-    ASSERT(proc_id, so->store_seq_num < pi->st.num_st);
-    va = pi->st_vaddr[so->store_seq_num];
     mem_size = so->mem_size;
-    DEBUG(proc_id,
-          "Generating a store: inst @%llx opcode: %s num_ld: %i "
-          "num_st: %u va: 0x%s store size: %u\n",
-          (long long unsigned int)pi->st.instruction_addr, Op_Type_str(pi->st.op_type), pi->st.num_ld, pi->st.num_st,
-          hexstr64s(va), pi->st.st_size);
   } else if (so->mem_type == MEM_LD) {
-    ASSERT(proc_id, so->load_seq_num < MAX_LD_NUM);
-    ASSERT(proc_id, so->load_seq_num < pi->st.num_ld);
-    va = pi->ld_vaddr[so->load_seq_num];
     mem_size = so->mem_size;
     op->dst_val[0] = pi->ld_data[so->load_seq_num];
-    DEBUG(proc_id,
-          "Generating a load: inst @%llx opcode: %s num_ld: %i "
-          "num_st: %u va: 0x%s load size: %u\n",
-          (long long unsigned int)pi->st.instruction_addr, Op_Type_str(pi->st.op_type), pi->st.num_ld, pi->st.num_st,
-          hexstr64s(va), pi->st.ld_size);
   }
   const Addr npc = op->eom ? pi->instruction_next_addr : pi->st.instruction_addr;
 
@@ -410,12 +431,6 @@ void uop_generator_get_uop(uns proc_id, Op* op, ctype_pin_inst* inst) {
   if (op->uop->cf_type == CF_BR || op->uop->cf_type == CF_CALL)
     ASSERT(op->proc_id, op->oracle_info.target == op->oracle_info.npc);
   op->oracle_info.mem_size = mem_size;
-
-  if (op->uop->mem_type && !(op->oracle_info.va)) {
-    // QUESTION why? //TODO: Really why?
-    op->oracle_info.va = last_ga_va[proc_id];
-  } else if (op->oracle_info.va)
-    last_ga_va[proc_id] = op->oracle_info.va;
 
   op->exit = op->eom && (trace_read_done[proc_id] || pi->exit);
 
@@ -445,6 +460,34 @@ Flag uop_generator_get_bom(uns proc_id) {
 
 Flag uop_generator_get_eom(uns proc_id) {
   return eom[proc_id];
+}
+
+Flag uop_generator_can_warm_inst(const ctype_pin_inst* inst) {
+  // generate_uops gives an instance a control-flow uop for its cf_type and for a REP prefix (the
+  // predictors need an op for each). A fake or trace-patch instance gets a static part of its own,
+  // which only free_op releases.
+  return inst->st.cf_type == NOT_CF && !(inst->st.is_string && inst->st.is_repeat) && !inst->st.fake_inst &&
+         !inst->st.is_trace_patch;
+}
+
+void uop_generator_warm_inst(uns proc_id, ctype_pin_inst* inst, Warm_Inst* wi) {
+  ASSERT(proc_id, bom[proc_id] && uop_generator_can_warm_inst(inst));
+  begin_inst(proc_id, inst);
+  wi->proc_id = proc_id;
+  wi->ia = cur_st[proc_id]->instruction_addr;
+  wi->inst_uid = inst->inst_uid;
+  wi->fetched_instruction = inst->fetched_instruction;
+  wi->exit = trace_read_done[proc_id] || inst->exit;
+  wi->num_uop = num_uops[proc_id];
+  for (uns ii = 0; ii < wi->num_uop; ii++) {
+    const Static_Op_Info* so = &cur_uops[proc_id]->uops[ii];
+    ASSERT(proc_id, !so->cf_type);
+    wi->uops[ii].mem_type = so->mem_type;
+    wi->uops[ii].va = uop_oracle_va(proc_id, inst, so);
+  }
+  // as after the macro's last uop
+  num_sending_uop[proc_id] = num_uops[proc_id];
+  eom[proc_id] = TRUE;
 }
 
 // Next uop of a macro being decoded, zeroed; the PC is in the message if a macro cracks too far.
@@ -708,6 +751,7 @@ static uns generate_uops(uns8 proc_id, ctype_pin_inst* pi, Static_Op_Info* uops)
     }
   }
 
+  // A control-flow uop comes only from has_control and here: uop_generator_can_warm_inst mirrors both.
   if (pi->st.is_string) {
     add_rep_uops(proc_id, pi, uops, &idx);
   }

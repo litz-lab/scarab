@@ -447,10 +447,9 @@ static Flag warm_ic_line_valid[MAX_NUM_PROCS];
 static Icache_Data* warm_ic_info[MAX_NUM_PROCS];  // that line's icache_line_info entry (WP_COLLECT_STATS)
 static int warm_globals_proc = -1;
 
-void cmp_warmup(Op* op) {
-  uns proc_id = op->proc_id;
-  Addr ia = op->inst->instruction_addr;
-  Addr va = op->oracle_info.va;
+// The caches one uop of the instruction at ia warms: the icache at ia, and the dcache at va if it
+// loads or stores.
+static void warmup_uop_caches(uns proc_id, Addr ia, Mem_Type mem_type, Addr va) {
   Addr dummy_line_addr;
   Addr dummy_line_addr2;
   Icache_Data* line_info = NULL;
@@ -499,8 +498,14 @@ void cmp_warmup(Op* op) {
   }
 
   // Warmup caches for data
-  if (op->uop->mem_type == MEM_LD || op->uop->mem_type == MEM_ST)
-    mem_warmup_dcache(proc_id, va, op->uop->mem_type == MEM_ST, ia);
+  if (mem_type == MEM_LD || mem_type == MEM_ST)
+    mem_warmup_dcache(proc_id, va, mem_type == MEM_ST, ia);
+}
+
+void cmp_warmup(Op* op) {
+  uns proc_id = op->proc_id;
+  Addr ia = op->inst->instruction_addr;
+  warmup_uop_caches(proc_id, ia, op->uop->mem_type, op->oracle_info.va);
 
   // Warmup BP for CF instructions
   if (op->uop->cf_type != NOT_CF) {
@@ -519,6 +524,13 @@ void cmp_warmup(Op* op) {
     }
     bp_retire_op(bp_data, op);
   }
+}
+
+// An instruction with no control-flow uop, taken without ops: each uop warms what its op would, in
+// order.
+void cmp_warmup_inst(const Warm_Inst* wi) {
+  for (uns ii = 0; ii < wi->num_uop; ii++)
+    warmup_uop_caches(wi->proc_id, wi->ia, wi->uops[ii].mem_type, wi->uops[ii].va);
 }
 
 /**************************************************************************************/

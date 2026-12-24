@@ -39,6 +39,8 @@ struct Op_struct;
 /**************************************************************************************/
 /* Prototypes */
 
+#include "frontend/warm_inst.h"
+
 #include "ctype_pin_inst.h"
 // #include "pin/pin_lib/uop_generator.h"
 // #include "pin/pin_lib/x86_decoder.h"
@@ -55,6 +57,7 @@ Flag ext_trace_next_is_vnop(uns proc_id, uns bp_id);
 Addr ext_trace_next_fetch_addr(uns proc_id);
 Flag ext_trace_can_fetch_op(uns proc_id, uns bp_id);
 void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op);
+Flag ext_trace_warm_inst(uns proc_id, Warm_Inst* wi);
 void ext_trace_consume(uns proc_id, uns64 inst_uid);
 void ext_trace_redirect(uns proc_id, uns bp_id, uns64 inst_uid, Addr fetch_addr);
 void ext_trace_recover(uns proc_id, uns bp_id, uns64 inst_uid);

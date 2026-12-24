@@ -30,6 +30,7 @@
 #define __CMP_MODEL_H__
 
 #include "bp/bp.h"
+#include "frontend/warm_inst.h"
 #include "memory/memory.h"
 
 #include "cmp_model_support.h"
@@ -88,6 +89,7 @@ void cmp_done(void);
 void cmp_wake(Op*, Op*, uns);
 void cmp_retire_hook(Op*);
 void cmp_warmup(Op*);
+void cmp_warmup_inst(const Warm_Inst*);
 void cmp_warmup_done(void);
 
 /**************************************************************************************/

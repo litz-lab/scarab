@@ -30,6 +30,7 @@
 #define __UOP_GENERATOR_H__
 
 #include "../../globals/global_types.h"
+#include "frontend/warm_inst.h"
 
 #include "ctype_pin_inst.h"
 
@@ -46,6 +47,12 @@ Flag uop_generator_extract_op(uns proc_id, Op* op, compressed_op* cop);
 void uop_generator_get_uop(uns proc_id, Op* op, compressed_op* inst);
 Flag uop_generator_get_bom(uns proc_id);  // Called before uop_generator_get_uop.
 Flag uop_generator_get_eom(uns proc_id);  // Called after uop_generator_get_uop.
+// Whether functional warmup can take inst's instance whole, without ops: it has no control-flow uop
+// and no static part of its own.
+Flag uop_generator_can_warm_inst(const compressed_op* inst);
+// At a macro's start, crack inst (which can be warmed) into wi instead of ops, as if each of its
+// uops had been fetched.
+void uop_generator_warm_inst(uns proc_id, compressed_op* inst, Warm_Inst* wi);
 void uop_generator_recover(uns8 proc_id);
 
 #ifdef __cplusplus

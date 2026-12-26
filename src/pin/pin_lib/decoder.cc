@@ -237,7 +237,10 @@ UINT32 pin_decoder_add_before_args(const INS& ins, ctype_pin_inst_static* info, 
   }
   if (info->cf_type) {
     flags |= DEC_CF;
-    IARGLIST_AddArguments(args, IARG_BRANCH_TAKEN, IARG_END);
+    if (INS_Opcode(ins) == XED_ICLASS_XBEGIN)  // PIN cannot give IARG_BRANCH_TAKEN for xbegin
+      IARGLIST_AddArguments(args, IARG_BOOL, false, IARG_END);
+    else
+      IARGLIST_AddArguments(args, IARG_BRANCH_TAKEN, IARG_END);
     (*nargs)++;
   }
   return flags | add_reg_val_args(ins, args, nargs, IPOINT_BEFORE, info->src_regs, info->num_src_regs,

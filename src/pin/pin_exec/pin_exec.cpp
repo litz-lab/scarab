@@ -158,6 +158,36 @@ void sync_brk_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
   if (brk_req)
     PIN_SetSyscallReturn(ctxt, std, brk_req);
 }
+
+// The address each mremap in the pinball's region returned when recorded, in order (<basename>.mremap, one hex
+// address per line). The replay already holds the moved pages at that address, so the call is skipped and that
+// address returned.
+ADDRINT mremap_ret = 0;
+
+void sync_mremap_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  mremap_ret = 0;
+  if (PIN_GetSyscallNumber(ctxt, std) != SYS_mremap)
+    return;
+  static vector<ADDRINT> rets;
+  static UINT32          idx    = 0;
+  static bool            loaded = false;
+  if (!loaded) {
+    loaded = true;
+    KNOB_BASE* basename = KNOB_BASE::FindKnob("replay:basename");
+    ifstream   f(basename ? basename->ValueString(0) + ".mremap" : "");
+    for (ADDRINT a; f >> hex >> a;)
+      rets.push_back(a);
+  }
+  if (idx < rets.size()) {
+    mremap_ret = rets[idx++];
+    PIN_SetSyscallNumber(ctxt, std, SYS_getpid);
+  }
+}
+
+void sync_mremap_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  if (mremap_ret)
+    PIN_SetSyscallReturn(ctxt, std, mremap_ret);
+}
 #endif
 
 static bool fallthrough_needs_check(const INS& ins) {
@@ -778,6 +808,8 @@ int main(int argc, char* argv[]) {
   PIN_AddThreadStartFunction(sync_fs_base, 0);
   PIN_AddSyscallEntryFunction(sync_brk_entry, 0);
   PIN_AddSyscallExitFunction(sync_brk_exit, 0);
+  PIN_AddSyscallEntryFunction(sync_mremap_entry, 0);
+  PIN_AddSyscallExitFunction(sync_mremap_exit, 0);
 #endif
 
   // Start the program, never returns

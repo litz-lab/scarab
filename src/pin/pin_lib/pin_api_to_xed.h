@@ -189,8 +189,8 @@ struct InstInfo {
 // TODO: Check if mask is sufficient or if we need to check for K-mask reg
 #define XED_REG_is_k_mask(reg) (xed_reg_class(reg) == XED_REG_CLASS_MASK)
 #define XED_REG_is_gr(reg) (xed_reg_class(reg) == XED_REG_CLASS_GPR)
-#define XED_REG_is_gr32(reg) (xed_reg_class(reg) == XED_REG_CLASS_GPR32)
-#define XED_REG_is_gr64(reg) (xed_reg_class(reg) == XED_REG_CLASS_GPR64)
+#define XED_REG_is_gr32(reg) (xed_gpr_reg_class(reg) == XED_REG_CLASS_GPR32)
+#define XED_REG_is_gr64(reg) (xed_gpr_reg_class(reg) == XED_REG_CLASS_GPR64)
 // TODO: What is the difference between PINs REG_Size and REG_Width?
 #define XED_REG_Width(reg) xed_get_register_width_bits(reg)
 #define XED_REG_valid(reg) (xed_reg_class(reg) != XED_REG_CLASS_INVALID)

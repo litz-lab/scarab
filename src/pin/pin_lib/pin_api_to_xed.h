@@ -125,9 +125,8 @@ struct InstInfo {
   xed_decoded_inst_get_base_reg(ins, op)
 #define XED_INS_OperandMemoryIndexReg(ins, op) \
   xed_decoded_inst_get_index_reg(ins, op)
-//#define XED_INS_OperandMemoryDisplacement(ins, op)
-// xed_operand_values_get_displacement_for_memop(ins, op)
-#define XED_INS_OperandMemoryScale(ins, op) (XED_INS_OperandWidth(ins, op) >> 3)
+#define XED_INS_OperandMemoryDisplacement(ins, op) xed_decoded_inst_get_memory_displacement(ins, op)
+#define XED_INS_OperandMemoryScale(ins, op) xed_decoded_inst_get_scale(ins, op)
 #define XED_INS_LockPrefix(ins) \
   xed_decoded_inst_get_attribute(ins, XED_ATTRIBUTE_LOCKED)
 #define XED_INS_OperandWidth(ins, op) \

@@ -130,11 +130,10 @@ void set_gather_scatter_reg_operand_info(const ADDRINT        iaddr,
   }
 }
 
-void set_gather_scatter_memory_operand_info(
-  const ADDRINT iaddr, const xed_reg_enum_t pin_base_reg,
-  const xed_reg_enum_t                            pin_index_reg,
-  /*const uint64_t displacement,*/ const uint32_t scale,
-  const bool operandReadOnly, const bool operandWritenOnly) {
+void set_gather_scatter_memory_operand_info(const ADDRINT iaddr, const xed_reg_enum_t pin_base_reg,
+                                            const xed_reg_enum_t pin_index_reg, const uint64_t displacement,
+                                            const uint32_t scale, const bool operandReadOnly,
+                                            const bool operandWritenOnly) {
   switch(scatter_info_storage[iaddr].get_type()) {
     case gather_scatter_info::GATHER:
       assert(operandReadOnly);
@@ -148,7 +147,7 @@ void set_gather_scatter_memory_operand_info(
   }
   scatter_info_storage[iaddr].set_base_reg(pin_base_reg);
   scatter_info_storage[iaddr].set_index_reg(pin_index_reg);
-  // scatter_info_storage[iaddr].set_displacement(displacement);
+  scatter_info_storage[iaddr].set_displacement(displacement);
   scatter_info_storage[iaddr].set_scale(scale);
 }
 

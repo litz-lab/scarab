@@ -172,7 +172,8 @@ struct InstInfo {
 #define XED_INS_DirectBranchOrCallTargetAddress(pc, ins) \
   pc + XED_INS_Size(ins) + xed_decoded_inst_get_branch_displacement(ins)
 
-#define XED_INS_IsVgather(ins) (XED_INS_Category(ins) == XED_CATEGORY_GATHER)
+#define XED_INS_IsVgather(ins) \
+  (XED_INS_Category(ins) == XED_CATEGORY_GATHER || XED_INS_Category(ins) == XED_CATEGORY_AVX2GATHER)
 #define XED_INS_IsVscatter(ins) (XED_INS_Category(ins) == XED_CATEGORY_SCATTER)
 #define XED_REG_Size(reg) (xed_get_register_width_bits(reg) >> 3)
 #define XED_REG_is_xmm_ymm_zmm(reg)           \

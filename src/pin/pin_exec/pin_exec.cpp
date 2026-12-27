@@ -169,12 +169,12 @@ void sync_mremap_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
   if (PIN_GetSyscallNumber(ctxt, std) != SYS_mremap)
     return;
   static vector<ADDRINT> rets;
-  static UINT32          idx    = 0;
-  static bool            loaded = false;
+  static UINT32 idx = 0;
+  static bool loaded = false;
   if (!loaded) {
     loaded = true;
     KNOB_BASE* basename = KNOB_BASE::FindKnob("replay:basename");
-    ifstream   f(basename ? basename->ValueString(0) + ".mremap" : "");
+    ifstream f(basename ? basename->ValueString(0) + ".mremap" : "");
     for (ADDRINT a; f >> hex >> a;)
       rets.push_back(a);
   }

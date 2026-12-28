@@ -188,6 +188,61 @@ void sync_mremap_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
   if (mremap_ret)
     PIN_SetSyscallReturn(ctxt, std, mremap_ret);
 }
+
+// Skip each clock_gettime in the pinball's region and write the bytes it wrote when recorded (<basename>.0.sel).
+struct sel_rec {
+  ADDRINT addr;
+  UINT64 value;
+  UINT32 size;
+};
+const vector<sel_rec>* clock_recs = nullptr;
+
+void sync_clock_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  clock_recs = nullptr;
+  if (PIN_GetSyscallNumber(ctxt, std) != SYS_clock_gettime)
+    return;
+  static vector<vector<sel_rec>> calls;
+  static UINT32 idx = 0;
+  static bool loaded = false;
+  if (!loaded) {
+    loaded = true;
+    KNOB_BASE* basename = KNOB_BASE::FindKnob("replay:basename");
+    ifstream f(basename ? basename->ValueString(0) + ".0.sel" : "");
+    sel_rec r = {};
+    bool in_clock = false;
+    auto field = [&f](UINT64 prev) {
+      string t;
+      f >> t;
+      return t[0] == ';' ? prev + stoll(t.substr(1), 0, 0) : stoull(t, 0, 0);
+    };
+    for (string t; f >> t;) {
+      if (t == "##") {
+        in_clock = field(0) == SYS_clock_gettime;
+        if (in_clock)
+          calls.emplace_back();
+      } else if (!t.compare(0, 2, "/x") || !t.compare(0, 2, "/y")) {
+        if (t[1] == 'x')
+          r.size = field(r.size);
+        r.value = field(r.value);
+        r.addr = field(r.addr);
+        if (in_clock)
+          calls.back().push_back(r);
+      }
+    }
+  }
+  if (idx < calls.size()) {
+    clock_recs = &calls[idx++];
+    PIN_SetSyscallNumber(ctxt, std, SYS_getpid);
+  }
+}
+
+void sync_clock_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  if (!clock_recs)
+    return;
+  for (const sel_rec& r : *clock_recs)
+    PIN_SafeCopy((VOID*)r.addr, &r.value, r.size);
+  PIN_SetSyscallReturn(ctxt, std, 0);
+}
 #endif
 
 static bool fallthrough_needs_check(const INS& ins) {
@@ -810,6 +865,8 @@ int main(int argc, char* argv[]) {
   PIN_AddSyscallExitFunction(sync_brk_exit, 0);
   PIN_AddSyscallEntryFunction(sync_mremap_entry, 0);
   PIN_AddSyscallExitFunction(sync_mremap_exit, 0);
+  PIN_AddSyscallEntryFunction(sync_clock_entry, 0);
+  PIN_AddSyscallExitFunction(sync_clock_exit, 0);
 #endif
 
   // Start the program, never returns

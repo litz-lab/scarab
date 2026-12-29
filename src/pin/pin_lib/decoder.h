@@ -41,7 +41,7 @@ using namespace std;
 void pin_decoder_init(bool translate_x87_regs, std::ostream* err_ostream);
 
 void            pin_decoder_insert_analysis_functions(const INS& ins);
-void            insert_analysis_functions(ctype_pin_inst* info, const INS& ins);
+void insert_analysis_functions(ctype_pin_inst_static* info, const INS& ins);
 ctype_pin_inst* pin_decoder_get_latest_inst();
 // Supplied by the tool: where the decoder builds the current instruction's op, and the op that takes iaddr's
 // AFTER values (null: not needed).
@@ -68,11 +68,11 @@ struct Dec_Vals {
   const ADDRINT* regs;
   const ADDRINT* end;  // first arg after the decoder's
 };
-ctype_pin_inst* pin_decoder_prepare(const INS& ins);
-UINT32 pin_decoder_add_before_args(const INS& ins, ctype_pin_inst* info, IARGLIST args, uns* nargs);
-UINT32 pin_decoder_add_after_args(const INS& ins, ctype_pin_inst* info, IARGLIST args, uns* nargs);
+ctype_pin_inst_static* pin_decoder_prepare(const INS& ins);
+UINT32 pin_decoder_add_before_args(const INS& ins, ctype_pin_inst_static* info, IARGLIST args, uns* nargs);
+UINT32 pin_decoder_add_after_args(const INS& ins, ctype_pin_inst_static* info, IARGLIST args, uns* nargs);
 Dec_Vals pin_decoder_parse(UINT32 flags, const ADDRINT* a);
-void pin_decoder_before(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const Dec_Vals& v);
+void pin_decoder_before(ctype_pin_inst_static* info, ADDRINT iaddr, UINT32 flags, const Dec_Vals& v);
 const ADDRINT* pin_decoder_after(ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
 // Folding an instruction's AFTER work into the next instruction's BEFORE call: whether prev's GPR destinations
 // fit the value slots, and the args (read at ins's BEFORE) carrying them; pin_decoder_after consumes both.
@@ -81,9 +81,9 @@ UINT32 pin_decoder_add_prev_dst_args(const INS& ins, ADDRINT prev_addr, IARGLIST
 
 // An analysis routine taking a variable number of ADDRINT args: one instantiation per count. Its return value
 // can rewrite a memory operand (IARG_RETURN_REGS).
-typedef ADDRINT (*Merged_Impl)(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
+typedef ADDRINT (*Merged_Impl)(ctype_pin_inst_static* info, ADDRINT iaddr, UINT32 flags, const ADDRINT* a);
 template <Merged_Impl F, typename... A>
-ADDRINT merged_entry_n(ctype_pin_inst* info, ADDRINT iaddr, UINT32 flags, A... a) {
+ADDRINT merged_entry_n(ctype_pin_inst_static* info, ADDRINT iaddr, UINT32 flags, A... a) {
   const ADDRINT v[] = {0, (ADDRINT)a...};
   return F(info, iaddr, flags, v + 1);
 }

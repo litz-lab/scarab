@@ -354,7 +354,7 @@ void bp_ibtb_ittage_init(Bp_Data* bp_data, Bp_Data* primary_bp) {
 
 Addr bp_ibtb_ittage_pred(Bp_Data* bp_data, Op* op) {
   if (PERFECT_IBP) {
-    if (op_target_unknown(op)) {
+    if (op_indirect_target_unknown(op)) {
       // A wrong-path indirect branch has no target in the trace, so there is no prediction
       ASSERT(op->proc_id, op->off_path);
       return 0;
@@ -428,7 +428,7 @@ Addr bp_ibtb_ittage_pred(Bp_Data* bp_data, Op* op) {
       STAT_EVENT(op->proc_id, ITTAGE_PROVIDER_BASE + pi->provider);
     if (pi->used_alt)
       STAT_EVENT(op->proc_id, ITTAGE_USED_ALT);
-    if (pi->pred_target && !op_target_unknown(op))
+    if (pi->pred_target && !op_indirect_target_unknown(op))
       STAT_EVENT(op->proc_id, pi->pred_target == op->oracle_info.target ? ITTAGE_CORRECT : ITTAGE_INCORRECT);
   }
 

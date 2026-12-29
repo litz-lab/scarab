@@ -184,8 +184,8 @@ uint32_t add_dependency_info(ctype_pin_inst*           info,
         if(operandRead) {
           add_reg(info, SRC_REGS, scarab_reg);
         }
-        if(operandWritten) {
-          add_reg(info, DST_REGS, scarab_reg);
+        if (operandWritten) {
+          add_reg(info, DST_REGS, scarab_reg, XED_REG_Size(xed_reg));
         }
         if(scarab_reg >= SCARAB_REG_FP0 && scarab_reg <= SCARAB_REG_FP7)
           info->st.is_fp = TRUE;
@@ -410,7 +410,7 @@ static compressed_reg_t reg_compress(xed_reg_enum_t pin_reg, ADDRINT ip) {
 }
 
 /*************************** Private Functions  *******************************/
-void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg) {
+void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg, uint8_t size) {
   if(reg == SCARAB_REG_INV)
     return;
   if(reg >= SCARAB_REG_CS && reg <= SCARAB_REG_RIP)
@@ -424,6 +424,8 @@ void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg) {
   assert(id < NUM_REG_ARRAYS);
   assert(st->*num_ptr < max_num);
   array[st->*num_ptr] = reg;
+  if (id == DST_REGS)
+    st->dst_reg_sizes[st->*num_ptr] = size;
   (st->*num_ptr)++;
 }
 

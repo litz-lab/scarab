@@ -86,7 +86,7 @@ void get_next_op_buffer_from_pin(uns proc_id) {
 #else
   cached_cop_buffers[proc_id] = server->receive<ScarabOpBuffer_type>(proc_id);  // blocking
   for (compressed_op& cop : cached_cop_buffers[proc_id])
-    cop.decoded = nullptr;  // a pointer from the PIN process
+    cop.st.decoded = nullptr;  // a pointer from the PIN process
 #endif
 }
 

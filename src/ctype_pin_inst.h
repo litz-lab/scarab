@@ -94,6 +94,7 @@ typedef enum Wrongpath_Nop_Mode_Reason_enum {
   WPNM_REASON_WRONG_PATH_UNSUPPORTED,  // far transfer, IRET, system/interrupt/IO, or no scarab op type
   WPNM_FAKE_NOP,
   WPNM_FAKE_JMP,
+  WPNM_WP_VNOP,  // memtrace wrong path: never-fetched bytes up to the next fetched inst or the line end, one op
   WPNM_NUM_REASONS
 } Wrongpath_Nop_Mode_Reason;
 
@@ -117,6 +118,7 @@ typedef struct ctype_pin_inst_static_struct {
 
   compressed_reg_t src_regs[MAX_SRC_REGS_NUM];
   compressed_reg_t dst_regs[MAX_DST_REGS_NUM];
+  uint8_t dst_reg_sizes[MAX_DST_REGS_NUM];  // bytes of each dst_regs[i] as named (eax 4, rax 8, xmm0 16); 0 unknown
   compressed_reg_t ld1_addr_regs[MAX_MEM_ADDR_REGS_NUM];
   compressed_reg_t ld2_addr_regs[MAX_MEM_ADDR_REGS_NUM];
   compressed_reg_t st_addr_regs[MAX_MEM_ADDR_REGS_NUM];
@@ -158,6 +160,8 @@ typedef struct ctype_pin_inst_static_struct {
   Wrongpath_Nop_Mode_Reason fake_inst_reason;
 
   char pin_iclass[16];
+
+  struct DecodedInst* decoded;  // its decode-cache entry (frontend/decode_cache.h), NULL if none
 } __attribute__((packed)) ctype_pin_inst_static;
 
 typedef struct ctype_pin_inst_struct {
@@ -166,7 +170,6 @@ typedef struct ctype_pin_inst_struct {
   /* dynamic information: different for each instance */
 
   uint64_t inst_uid;  // unique ID produced by the frontend
-  struct DecodedInst* decoded;  // the instance's decode-cache entry (frontend/decode_cache.h), NULL if none
 
   Pin_Reg_Val srcs[MAX_SRCS];
   Pin_Reg_Val dests[MAX_DESTS];

@@ -678,6 +678,10 @@ void Decoupled_FE::update() {
             stall(current_ft_to_push->get_last_op());
           }
         }
+        // the icache drops this op, so the next op takes its number and the IDQ sees no gap
+        const Op* last_op = current_ft_to_push->get_last_op();
+        if (last_op->inst->fake_inst_reason == WPNM_WP_VNOP)
+          set_off_path_op_num(last_op->op_num);
         break;
       }
     }
@@ -1020,6 +1024,10 @@ Off_Path_Reason Decoupled_FE::eval_off_path_reason(Op* op) {
 }
 
 void Decoupled_FE::check_consecutivity_and_push_to_ftq() {
+  ASSERT(proc_id, current_ft_to_push->has_unread_ops());
+  Op* first_op = current_ft_to_push->ops[current_ft_to_push->op_pos];
+  current_ft_to_push->ft_info.dynamic_info.first_op_conf_off_path = first_op->conf_off_path;
+  current_ft_to_push->ft_info.dynamic_info.first_op_pred_ghist = first_op->pred_global_hist[first_op->bp_pred_level];
   if (ftq.size())
     ASSERT(proc_id, current_ft_to_push->is_consecutive(*ftq.back()));
   if (CONFIDENCE_ENABLE && bp_id == MAIN_BP)

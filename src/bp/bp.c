@@ -699,7 +699,7 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
       }
       // Unknown target (trace frontends' wrong path): nothing is known to be mispredicted; fetch follows
       // the iBTB/BTB target only on a BTB hit
-      if (op_target_unknown(op)) {
+      if (op_indirect_target_unknown(op)) {
         ASSERT(op->proc_id, op->off_path);
         bp_pred_info->recovery_point = RECOVER_AT_NONE;
         if (btb_hit) {
@@ -768,7 +768,7 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
 
       // Unknown target (trace frontends' wrong path): nothing is known to be mispredicted; fetch follows
       // the iBTB/BTB target only on a BTB hit
-      if (op_target_unknown(op)) {
+      if (op_indirect_target_unknown(op)) {
         ASSERT(op->proc_id, op->off_path);
         bp_pred_info->recovery_point = RECOVER_AT_NONE;
         if (btb_hit) {
@@ -834,7 +834,7 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
       } else if (crs_reuse)
         pred_target = op->pred->bp_pred_l0.crs_target;
 
-      if (op_target_unknown(op)) {  // trace frontends' wrong path
+      if (op_indirect_target_unknown(op)) {  // trace frontends' wrong path
         ASSERT(op->proc_id, op->off_path);
         bp_pred_info->recovery_point = RECOVER_AT_NONE;
         if (pred_target) {
@@ -872,7 +872,7 @@ static Addr bp_predict_op_impl(Bp_Data* bp_data, Op* op, uns bp_id, uns br_num, 
 
       // Unknown target (trace frontends' wrong path): follow the return stack (or the BTB on underflow)
       // if the BTB holds the return, else fall through
-      if (op_target_unknown(op)) {
+      if (op_indirect_target_unknown(op)) {
         ASSERT(op->proc_id, op->off_path);
         bp_pred_info->recovery_point = RECOVER_AT_NONE;
         if (btb_hit) {
@@ -1076,10 +1076,9 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
   // top of the address space, so it is written only once it resolves taken (bp_resolve_op).
   Cf_Type cf = op->uop->cf_type;
   const Flag cbr = cf == CF_CBR;
-  const Flag cbr_target_known = op->oracle_info.target != convert_to_cmp_addr(op->proc_id, ADDR_INVALID);
   if (cf != CF_SYS)
     bp_data->bp_btb->update_func(bp_data, op,
-                                 cbr ? op->bp_pred_info->pred_orig && cbr_target_known : op->oracle_info.dir);
+                                 cbr ? op->bp_pred_info->pred_orig && !op_cbr_target_unknown(op) : op->oracle_info.dir);
 
   // special case updates
   switch (op->uop->cf_type) {
@@ -1087,7 +1086,7 @@ void bp_target_known_op(Bp_Data* bp_data, Op* op) {
     case CF_IBR:
       if (ENABLE_IBP) {
         // an unknown wrong-path target (trace frontends) trains nothing
-        if ((IBTB_OFF_PATH_WRITES || !op->off_path) && !op_target_unknown(op)) {
+        if ((IBTB_OFF_PATH_WRITES || !op->off_path) && !op_indirect_target_unknown(op)) {
           bp_data->bp_ibtb->update_func(bp_data, op);
         }
       }

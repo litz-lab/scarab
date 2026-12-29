@@ -107,6 +107,13 @@ class CBP_To_Scarab_Intf {
 };
 
 // Specialization for TAGE64K
+/* Functional warmup handles each branch on its own, on path: predict, spec_update (which already uses the outcome
+   below SPEC_LEVEL 4), resolve, recover and retire run back to back. A recovery there restores the snapshot and
+   checkpoint the same branch just took, after its own updates, so it changes nothing: warmup takes neither. */
+static inline Flag tage64k_warmup_no_checkpoints(void) {
+  return operating_mode == WARMUP_MODE && SPEC_LEVEL < BP_PRED_ONOFF_SPEC_UPDATE_S_ONOFF_UPDATE_N_ON;
+}
+
 template <>
 uns8 CBP_To_Scarab_Intf<TAGE64K>::pred(Op* op, Bp_Pred_Level pred_level) {
   (void)pred_level;
@@ -147,7 +154,10 @@ void CBP_To_Scarab_Intf<TAGE64K>::spec_update(Op* op, Bp_Pred_Level pred_level) 
     return;
   }
 
-  if (!bp_id) {
+  const Flag no_checkpoints = tage64k_warmup_no_checkpoints();
+  if (!bp_id && no_checkpoints)
+    cbp_predictors_all_cores.at(proc_id).at(bp_id)->SaveOnPathSeed();
+  else if (!bp_id) {
     cbp_predictors_all_cores.at(proc_id).at(bp_id)->SavePredictorStates(op->pred->recovery_info.branch_id);
     if (!(SPEC_LEVEL < BP_PRED_ONOFF_SPEC_UPDATE_S_ONOFF_UPDATE_N_ON)) {
       if (checkpoint_needed) {
@@ -175,7 +185,7 @@ void CBP_To_Scarab_Intf<TAGE64K>::spec_update(Op* op, Bp_Pred_Level pred_level) 
   }
   // Real update end
 
-  if (bp_id)  // only take/verify checkpoints for the main BP
+  if (bp_id || no_checkpoints)  // only take/verify checkpoints for the main BP, and none in warmup
     return;
 
   if ((SPEC_LEVEL > BP_PRED_ON) && (SPEC_LEVEL < BP_PRED_ONOFF_SPEC_UPDATE_S_ONOFF_UPDATE_N_ON)) {
@@ -213,7 +223,7 @@ void CBP_To_Scarab_Intf<TAGE64K>::update(Op* op,
 
 template <>
 void CBP_To_Scarab_Intf<TAGE64K>::retire(Op* op) {
-  if (SPEC_LEVEL == BP_PRED_ON || op->parent_FT->get_bp_id())
+  if (SPEC_LEVEL == BP_PRED_ON || op->parent_FT->get_bp_id() || tage64k_warmup_no_checkpoints())
     return;
   uns proc_id = op->proc_id;
   uns bp_id = op->parent_FT->get_bp_id();
@@ -222,7 +232,7 @@ void CBP_To_Scarab_Intf<TAGE64K>::retire(Op* op) {
 
 template <>
 void CBP_To_Scarab_Intf<TAGE64K>::recover(Recovery_Info* recovery_info) {
-  if (SPEC_LEVEL == BP_PRED_ON || recovery_info->bp_id)
+  if (SPEC_LEVEL == BP_PRED_ON || recovery_info->bp_id || tage64k_warmup_no_checkpoints())
     return;
   uns proc_id = recovery_info->proc_id;
   uns bp_id = recovery_info->bp_id;

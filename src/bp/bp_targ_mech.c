@@ -61,7 +61,7 @@
 
 #define STAT_EVENT_BTB_OUTCOME(op, prefix, hit, pred_targ, fallthrough, tag_alias)                                   \
   do {                                                                                                               \
-    if ((hit) && (op_target_unknown(op) || (pred_targ) == (op)->oracle_info.target)) {                               \
+    if ((hit) && (op_indirect_target_unknown(op) || (pred_targ) == (op)->oracle_info.target)) {                      \
       STAT_EVENT((op)->proc_id, (op)->off_path ? prefix##CORRECT_OFFPATH : prefix##CORRECT);                         \
     } else if (!(hit) && (fallthrough) == (op)->oracle_info.target) {                                                \
       STAT_EVENT((op)->proc_id, (op)->off_path ? prefix##INCORRECT_BUT_TARGET_CORRECT_OFFPATH                        \
@@ -141,8 +141,8 @@ Addr bp_crs_pop(Bp_Data* bp_data, Op* op) {
   Addr addr = bp_data->crs.entries[new_tail << 1 | flag].addr;
   Flag mispred;
   // A wrong-path return has no target in the trace, so it is predicted as without PERFECT_CRS
-  const Flag use_oracle_target = PERFECT_CRS && !op_target_unknown(op);
-  ASSERT(op->proc_id, !op_target_unknown(op) || op->off_path);
+  const Flag use_oracle_target = PERFECT_CRS && !op_indirect_target_unknown(op);
+  ASSERT(op->proc_id, !op_indirect_target_unknown(op) || op->off_path);
 
   ASSERT(bp_data->proc_id, bp_data->proc_id == op->proc_id);
   if (bp_data->crs.depth == 0) {
@@ -168,7 +168,7 @@ Addr bp_crs_pop(Bp_Data* bp_data, Op* op) {
             bp_data->crs.head, bp_data->crs.tail, bp_data->crs.depth,
             unsstr64(bp_data->crs.entries[bp_data->crs.tail << 1 | flag].op_num), hexstr64s(addr),
             cf_type_names[op->uop->cf_type], op->off_path, hexstr64s(op->oracle_info.npc), addr != op->oracle_info.npc);
-  mispred = PERFECT_CRS || op_target_unknown(op) ? 0 : addr != op->oracle_info.npc;
+  mispred = PERFECT_CRS || op_indirect_target_unknown(op) ? 0 : addr != op->oracle_info.npc;
   STAT_EVENT(op->proc_id, CRS_MISS + !mispred + 2 * op->off_path);
   ASSERT(op->proc_id, !use_oracle_target || op->oracle_info.target != ADDR_INVALID);
   return use_oracle_target ? op->oracle_info.target : addr;
@@ -234,8 +234,8 @@ Addr bp_crs_realistic_pop(Bp_Data* bp_data, Op* op) {
   uns new_tos = bp_data->crs.entries[bp_data->crs.tos].nos;
   Flag mispred;
   // A wrong-path return has no target in the trace, so it is predicted as without PERFECT_CRS
-  const Flag use_oracle_target = PERFECT_CRS && !op_target_unknown(op);
-  ASSERT(op->proc_id, !op_target_unknown(op) || op->off_path);
+  const Flag use_oracle_target = PERFECT_CRS && !op_indirect_target_unknown(op);
+  ASSERT(op->proc_id, !op_indirect_target_unknown(op) || op->off_path);
 
   UNUSED(old_tos);
   ASSERT(bp_data->proc_id, bp_data->proc_id == op->proc_id);
@@ -281,7 +281,7 @@ Addr bp_crs_realistic_pop(Bp_Data* bp_data, Op* op) {
             bp_data->crs.next, bp_data->crs.tos, bp_data->crs.depth, old_tos,
             unsstr64(bp_data->crs.entries[old_tos].op_num), hexstr64s(addr), cf_type_names[op->uop->cf_type],
             op->off_path, hexstr64s(op->oracle_info.npc), addr != op->oracle_info.npc);
-  mispred = PERFECT_CRS || op_target_unknown(op) ? 0 : addr != op->oracle_info.npc;
+  mispred = PERFECT_CRS || op_indirect_target_unknown(op) ? 0 : addr != op->oracle_info.npc;
   STAT_EVENT(op->proc_id, CRS_MISS + !mispred + 2 * op->off_path);
   ASSERT(op->proc_id, !use_oracle_target || op->oracle_info.target != ADDR_INVALID);
   return use_oracle_target ? op->oracle_info.target : addr;
@@ -387,10 +387,14 @@ void bp_predict_btb(Bp_Data* bp_data, Op* op) {
   }
 
   /* Main BTB lookup (pred_func populates BTB hit/target fields as a side effect) */
-  if (PERFECT_BTB) {
+  if (PERFECT_BTB && op_cbr_target_unknown(op)) {
+    // No target to supply yet, so miss. A fall-through target would make a wrong "taken" prediction look correct.
+    ASSERT(bp_data->proc_id,
+           (op->oracle_info.dir == NOT_TAKEN && !op->off_path) || (op->oracle_info.dir == DIR_INVALID && op->off_path));
+  } else if (PERFECT_BTB) {
     // A wrong-path indirect branch or return has no target in the trace, so it hits with the fall-through target
-    ASSERT(bp_data->proc_id, !op_target_unknown(op) || op->off_path);
-    const Addr perfect_target = op_target_unknown(op) ? pc_plus_offset : op->oracle_info.target;
+    ASSERT(bp_data->proc_id, !op_indirect_target_unknown(op) || op->off_path);
+    const Addr perfect_target = op_indirect_target_unknown(op) ? pc_plus_offset : op->oracle_info.target;
     ASSERT(bp_data->proc_id, perfect_target != ADDR_INVALID);
     if (BTB_L0_PRESENT) {
       btb_pred_info->btb_l0_hit = TRUE;
@@ -447,7 +451,7 @@ void bp_predict_btb(Bp_Data* bp_data, Op* op) {
   }
 
   /* PERFECT_CBR_BTB: use oracle target for conditional branches */
-  if (PERFECT_CBR_BTB && (op->uop->cf_type == CF_CBR || op->uop->cf_type == CF_REP)) {
+  if (PERFECT_CBR_BTB && (op->uop->cf_type == CF_CBR || op->uop->cf_type == CF_REP) && !op_cbr_target_unknown(op)) {
     btb_pred_info->no_target = FALSE;
     btb_pred_info->btb_pred_latency = BTB_L0_LATENCY;
     ASSERT(bp_data->proc_id, op->oracle_info.target != ADDR_INVALID);
@@ -465,7 +469,7 @@ void bp_predict_btb(Bp_Data* bp_data, Op* op) {
       btb_pred_info->ibp_target = convert_to_cmp_addr(bp_data->proc_id, ibp_target);
       btb_pred_info->no_target = FALSE;
       btb_pred_info->ibp_miss = FALSE;
-      STAT_EVENT_IBTB_OUTCOME(op, ALL_IBTB, op_target_unknown(op) || ibp_target == op->oracle_info.target);
+      STAT_EVENT_IBTB_OUTCOME(op, ALL_IBTB, op_indirect_target_unknown(op) || ibp_target == op->oracle_info.target);
     } else {
       btb_pred_info->ibp_miss = TRUE;
       STAT_EVENT_IBTB_OUTCOME(op, ALL_IBTB, FALSE);
@@ -507,7 +511,7 @@ void bp_btb_gen_init(Bp_Data* bp_data, Bp_Data* primary_bp) {
                                     .ei_stat_base = BTB_MAIN_EI_SWITCHES,
                                     .csv_map_path = BTB_CSV_MAP_FILE};
       init_cache_impl(&bp_data->btb[ii], name, BTB_ENTRIES / BTB_BANKS, BTB_ASSOC, 1, BTB_TAG_BITS, sizeof(Addr),
-                      REPL_TRUE_LRU, idx_cfg);
+                      (Repl_Policy)BTB_REPL, idx_cfg);
     }
 
     if (BTB_L0_PRESENT) {
@@ -523,7 +527,7 @@ void bp_btb_gen_init(Bp_Data* bp_data, Bp_Data* primary_bp) {
                                       .ei_stat_base = BTB_L0_EI_SWITCHES,
                                       .csv_map_path = BTB_L0_CSV_MAP_FILE};
         init_cache_impl(&bp_data->btb_l0[ii], name, BTB_L0_ENTRIES / BTB_L0_BANKS, BTB_L0_ASSOC, 1, BTB_L0_TAG_BITS,
-                        sizeof(Addr), REPL_TRUE_LRU, idx_cfg);
+                        sizeof(Addr), (Repl_Policy)BTB_L0_REPL, idx_cfg);
       }
     }
 
@@ -540,7 +544,7 @@ void bp_btb_gen_init(Bp_Data* bp_data, Bp_Data* primary_bp) {
                                       .ei_stat_base = BTB_L1_EI_SWITCHES,
                                       .csv_map_path = BTB_L1_CSV_MAP_FILE};
         init_cache_impl(&bp_data->btb_l1[ii], name, BTB_L1_ENTRIES / BTB_L1_BANKS, BTB_L1_ASSOC, 1, BTB_L1_TAG_BITS,
-                        sizeof(Addr), REPL_TRUE_LRU, idx_cfg);
+                        sizeof(Addr), (Repl_Policy)BTB_L1_REPL, idx_cfg);
       }
     }
   } else {
@@ -567,7 +571,6 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
 
   if (BTB_L0_PRESENT) {
     uns bank_id = get_btb_bank_id(BTB_L0_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(op->proc_id, L0, PRED, bank_id);
     Addr* e = (Addr*)cache_access_impl(&bp_data->btb_l0[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
     if (e) {
       bpi->btb_l0_hit = TRUE;
@@ -578,7 +581,6 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
 
   if (BTB_L1_PRESENT) {
     uns bank_id = get_btb_bank_id(BTB_L1_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(op->proc_id, L1, PRED, bank_id);
     Addr* e = (Addr*)cache_access_impl(&bp_data->btb_l1[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
     if (e) {
       bpi->btb_l1_hit = TRUE;
@@ -588,7 +590,6 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
   }
 
   uns bank_id = get_btb_bank_id(BTB_BANKS, op->inst->instruction_addr, &intra_bank_addr);
-  STAT_EVENT_BTB_BANK(op->proc_id, MAIN, PRED, bank_id);
   Addr* e = (Addr*)cache_access_impl(&bp_data->btb[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, lru);
   if (e) {
     bpi->btb_main_hit = TRUE;
@@ -604,7 +605,7 @@ void bp_btb_gen_update(Bp_Data* bp_data, Op* op, Flag taken) {
   ASSERT(bp_data->proc_id, bp_data->proc_id == op->proc_id);
   ASSERT(bp_data->proc_id, bp_data->bp_id == 0);
   ASSERT(bp_data->proc_id, op->uop->cf_type);
-  if (op_target_unknown(op))  // an unknown wrong-path indirect target (trace frontends) writes nothing
+  if (op_indirect_target_unknown(op))  // an unknown wrong-path indirect target (trace frontends) writes nothing
     return;
 
   Addr fetch_addr = op->inst->instruction_addr;
@@ -696,8 +697,8 @@ void bp_btb_block_init(Bp_Data* bp_data, Bp_Data* primary_bp) {
                                   .ei_switch_thresh_pct = BTB_SWITCH_THRESH_PCT,
                                   .ei_stat_base = BTB_MAIN_EI_SWITCHES,
                                   .csv_map_path = BTB_CSV_MAP_FILE};
-    init_cache_impl(bp_data->btb, "B-BTB", BTB_ENTRIES, BTB_ASSOC, 1, BTB_TAG_BITS, BLK_BTB_ENTRY_SIZE, REPL_TRUE_LRU,
-                    idx_cfg);
+    init_cache_impl(bp_data->btb, "B-BTB", BTB_ENTRIES, BTB_ASSOC, 1, BTB_TAG_BITS, BLK_BTB_ENTRY_SIZE,
+                    (Repl_Policy)BTB_REPL, idx_cfg);
   } else  // points to the primary BP's shared BTB
     bp_data->btb = primary_bp->btb;
 }
@@ -736,7 +737,6 @@ void bp_btb_block_pred(Bp_Data* bp_data, Op* op) {
   // Prepare for next BTB lookup
   bp_data->prev_cf_btb_index_addr = btb_index_addr;
 
-  STAT_EVENT_BTB_BANK(op->proc_id, MAIN, PRED, 0);
   Addr btb_line_addr;
   Flag tag_aliasing;
   Blk_Btb_BrSlot* br_slots =
@@ -762,7 +762,7 @@ void bp_btb_block_update(Bp_Data* bp_data, Op* op, Flag taken) {
   ASSERT(bp_data->proc_id, bp_data->proc_id == op->proc_id);
   ASSERT(bp_data->proc_id, bp_data->bp_id == 0);
   ASSERT(bp_data->proc_id, op->uop->cf_type);
-  if (op_target_unknown(op))  // an unknown wrong-path indirect target (trace frontends) writes nothing
+  if (op_indirect_target_unknown(op))  // an unknown wrong-path indirect target (trace frontends) writes nothing
     return;
 
   if (BTB_OFF_PATH_WRITES || !op->off_path) {
@@ -878,7 +878,7 @@ Addr bp_ibtb_tc_tagged_pred(Bp_Data* bp_data, Op* op) {
   Addr target;
 
   if (PERFECT_IBP) {
-    if (op_target_unknown(op)) {
+    if (op_indirect_target_unknown(op)) {
       // A wrong-path indirect branch has no target in the trace, so there is no prediction
       ASSERT(op->proc_id, op->off_path);
       return 0;
@@ -920,8 +920,8 @@ Addr bp_ibtb_tc_tagged_pred(Bp_Data* bp_data, Op* op) {
   if (!op->off_path)
     STAT_EVENT(op->proc_id, IBTB_TARG_CACHE_MISS + (target == op->oracle_info.npc));
   else
-    STAT_EVENT(op->proc_id,
-               IBTB_TARG_CACHE_MISS_OFFPATH + (op_target_unknown(op) ? target != 0 : target == op->oracle_info.npc));
+    STAT_EVENT(op->proc_id, IBTB_TARG_CACHE_MISS_OFFPATH +
+                                (op_indirect_target_unknown(op) ? target != 0 : target == op->oracle_info.npc));
 
   return target;
 }
@@ -992,7 +992,7 @@ Addr bp_ibtb_tc_tagless_pred(Bp_Data* bp_data, Op* op) {
   Addr tc_entry;
 
   if (PERFECT_IBP) {
-    if (op_target_unknown(op)) {
+    if (op_indirect_target_unknown(op)) {
       // A wrong-path indirect branch has no target in the trace, so there is no prediction
       ASSERT(op->proc_id, op->off_path);
       return 0;
@@ -1037,7 +1037,7 @@ Addr bp_ibtb_tc_tagless_pred(Bp_Data* bp_data, Op* op) {
     STAT_EVENT(op->proc_id, IBTB_TARG_CACHE_MISS + (tc_entry == op->oracle_info.npc));
   else
     STAT_EVENT(op->proc_id, IBTB_TARG_CACHE_MISS_OFFPATH +
-                                (op_target_unknown(op) ? tc_entry != 0 : tc_entry == op->oracle_info.npc));
+                                (op_indirect_target_unknown(op) ? tc_entry != 0 : tc_entry == op->oracle_info.npc));
 
   return tc_entry;
 }

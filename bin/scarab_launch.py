@@ -27,7 +27,10 @@ import sys
 import time
 import shlex
 
-from scarab_globals import *
+from scarab_globals import command, progress, scarab_paths, scarab_utils
+
+# the simulated app inherits it, and the environment's size shifts the app's stack: dropping it changes exec results
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
 #Known Issues:
 # 1) --frontend trace, does this work?
@@ -237,6 +240,21 @@ class Pin:
     self.__get_stderr()
 
     cmd = command.Command(self.cmd, stdout=self.stdout, stderr=self.stderr)
+    toks = (args.pintool_args or "").split()
+    if "-replay:basename" in toks:
+      # -replay:injection 0 runs the pinball's syscalls for real, so its fds must be open at their recorded numbers
+      # before PIN starts: fds 3-63 are /dev/null (PIN's own fds then land above them), and each file in
+      # <basename>.fds ("<fd> <mode> <path> <offset>") is open on its fd at its offset.
+      fds_file = toks[toks.index("-replay:basename") + 1] + ".fds"
+      fds = [l.split() for l in open(fds_file)] if os.path.exists(fds_file) else []
+      def open_recorded_fds():
+        null = os.open("/dev/null", os.O_RDWR)
+        for fd in range(3, 64):
+          os.dup2(null, fd)
+        for fd, mode, path, offset in fds:
+          os.dup2(os.open(path, os.O_RDONLY if mode == "r" else os.O_RDWR), int(fd))
+          os.lseek(int(fd), int(offset), os.SEEK_SET)
+      cmd.preexec_fn = open_recorded_fds
     cmd.run_in_background()
     return cmd
 

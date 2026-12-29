@@ -30,7 +30,10 @@
 #include "frontend/decode_cache.h"
 
 #include <cstddef>
+#include <map>
+#include <memory>
 #include <unordered_map>
+#include <vector>
 
 #include "globals/assert.h"
 #include "globals/utils.h"
@@ -53,12 +56,15 @@ struct EncodingKeyHash {
 };
 static_assert(offsetof(DecodedInst, inst) == 0, "InstInfo aliases DecodedInst* with its inst");
 static std::unordered_map<EncodingKey, DecodedInst, EncodingKeyHash> encodings[MAX_NUM_PROCS];
+static std::unordered_map<EncodingKey, DecodedInst, EncodingKeyHash> patches[MAX_NUM_PROCS];
 struct PcEntry {
   DecodedInst* current = nullptr;        // the encoding the readers see
   const DecodedInst* fetched = nullptr;  // current, once fetched on the path
   uint64_t fetched_uid = 0;              // inst_uid of that first on-path fetch
 };
 static std::unordered_map<uint64_t, PcEntry> pcs[MAX_NUM_PROCS];
+// The PCs fetched on the path, ordered, for the next one after a never-fetched PC
+static std::map<uint64_t, const PcEntry*> fetched_pcs[MAX_NUM_PROCS];
 
 // pc's entry, from prev's successor links if pc followed prev before; links pc after prev otherwise
 static PcEntry* pc_entry_after(uns proc_id, DecodedInst* prev, uint64_t pc) {
@@ -84,10 +90,12 @@ DecodedInst* decode_cache_find(uns proc_id, uint64_t pc) {
   return it == pcs[proc_id].end() ? nullptr : it->second.current;
 }
 
-static void note_fetch(PcEntry& e, uint64_t inst_uid) {
+static void note_fetch(uns proc_id, uint64_t pc, PcEntry& e, uint64_t inst_uid) {
   if (e.fetched != e.current) {
     e.fetched = e.current;
     e.fetched_uid = inst_uid;
+    if (fetched_pcs[proc_id].emplace(pc, &e).second)
+      STAT_EVENT(proc_id, WP_VNOP_INDEX_INSERT);
   }
 }
 
@@ -95,11 +103,11 @@ void decode_cache_note_fetch(uns proc_id, uint64_t pc, uint64_t inst_uid) {
   auto it = pcs[proc_id].find(pc);
   if (it == pcs[proc_id].end() || !it->second.current)  // a PT fake or trace patch decodes nothing
     return;
-  note_fetch(it->second, inst_uid);
+  note_fetch(proc_id, pc, it->second, inst_uid);
 }
 
-void decode_cache_note_fetch_entry(const DecodedInst* decoded, uint64_t inst_uid) {
-  note_fetch(*decoded->pc_entry, inst_uid);
+void decode_cache_note_fetch_entry(uns proc_id, const DecodedInst* decoded, uint64_t inst_uid) {
+  note_fetch(proc_id, decoded->trace_pc, *decoded->pc_entry, inst_uid);
 }
 
 DecodedInst* decode_cache_current(const DecodedInst* decoded) {
@@ -112,6 +120,15 @@ DecodedInst* decode_cache_find_fetched(uns proc_id, DecodedInst* prev, uint64_t 
     return nullptr;
   const PcEntry& e = *ep;
   return e.current && e.fetched == e.current && e.fetched_uid <= inst_uid ? e.current : nullptr;
+}
+
+uint64_t decode_cache_next_fetched(uns proc_id, uint64_t pc, uint64_t end, uint64_t inst_uid) {
+  for (auto it = fetched_pcs[proc_id].lower_bound(pc); it != fetched_pcs[proc_id].end() && it->first < end; ++it) {
+    const PcEntry& e = *it->second;
+    if (e.current && e.fetched == e.current && e.fetched_uid <= inst_uid)
+      return it->first;
+  }
+  return end;
 }
 
 DecodedInst* decode_cache_find_encoding(uns proc_id, uint64_t pc, uint64_t lsb, uint64_t msb, uint8_t size) {
@@ -159,11 +176,25 @@ Uop_Variant* decode_cache_uops(DecodedInst* decoded, uint16_t mem_shape, uns8 cf
     first->cf_type = cf_type;
     return first;
   }
-  if (!decoded->more_uops)
-    decoded->more_uops = new std::vector<Uop_Variant>();  // lives as long as the entry
-  for (Uop_Variant& v : *decoded->more_uops)
+  for (Uop_Variant& v : decoded->more_uops)
     if (v.mem_shape == mem_shape && v.cf_type == cf_type)
       return &v;
-  decoded->more_uops->push_back(Uop_Variant{mem_shape, cf_type, 0, {}});
-  return &decoded->more_uops->back();
+  decoded->more_uops.push_front(Uop_Variant{mem_shape, cf_type, 0, nullptr});
+  return &decoded->more_uops.front();
+}
+
+Static_Op_Info* decode_cache_alloc_uops(uns n) {
+  static const uns CHUNK = 1024;
+  static std::vector<std::unique_ptr<Static_Op_Info[]>> chunks;
+  static uns used = CHUNK;
+  if (used + n > CHUNK) {
+    chunks.emplace_back(new Static_Op_Info[CHUNK]);
+    used = 0;
+  }
+  used += n;
+  return &chunks.back()[used - n];
+}
+
+DecodedInst* decode_cache_patch(uns proc_id, const ctype_pin_inst_static* st) {
+  return &patches[proc_id][EncodingKey{st->instruction_addr, st->inst_binary_lsb, st->inst_binary_msb, st->size}];
 }

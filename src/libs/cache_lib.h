@@ -69,8 +69,10 @@ typedef enum Repl_Policy_enum {
   REPL_DRRIP,   /* dynamic re-reference interval prediction */
   REPL_SHIP,    /* signature-based hit predictor */
 
+  REPL_INFINITE, /* never evicts. size and assoc do not limit it */
   REPL_TREE_PLRU,
   REPL_ITP,
+
   NUM_REPL
 } Repl_Policy;
 
@@ -79,6 +81,8 @@ typedef enum Cache_Repl_Signiture_enum {
   CACHE_REPL_SIGH_MEM,
   CACHE_REPL_SIGH_NUM
 } Cache_Repl_Signiture;
+
+typedef struct Infinite_Cache_struct Infinite_Cache;
 
 typedef struct Cache_Entry_struct {
   uns8 proc_id;
@@ -172,6 +176,9 @@ struct Cache_struct {
 
   /* For repl with predictor */
   void* predictor;
+
+  /* For REPL_INFINITE */
+  Infinite_Cache* infinite_cache;
 };
 
 /**************************************************************************************/

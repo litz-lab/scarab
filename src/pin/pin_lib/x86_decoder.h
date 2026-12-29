@@ -34,8 +34,7 @@
 #include <unordered_map>
 
 // Global static instructions map
-typedef std::unordered_map<ADDRINT, ctype_pin_inst*> inst_info_map;
-typedef inst_info_map::iterator                      inst_info_map_p;
+typedef std::unordered_map<ADDRINT, ctype_pin_inst_static*> inst_info_map;
 
 /**************************** Public Functions ********************************/
 
@@ -65,7 +64,7 @@ enum Reg_Array_Id {
   ST_ADDR_REGS,
   NUM_REG_ARRAYS
 };
-void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg);
+void add_reg(ctype_pin_inst* info, Reg_Array_Id id, uint8_t reg, uint8_t size = 0);
 
 struct iclass_to_scarab {
   int opcode;

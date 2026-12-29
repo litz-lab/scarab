@@ -246,6 +246,9 @@ void cmp_cores(void) {
       cmp_set_all_stages(proc_id);
       cmp_set_all_data(proc_id, 0);
 
+      if (tlb_enabled)
+        tlb_begin_cycle(proc_id, cycle_count);
+
       /* Back-end pipeline */
       update_dcache_stage(&exec->sd);
       update_exec_stage(&node->sd);
@@ -265,6 +268,8 @@ void cmp_cores(void) {
       }
       update_decode_stage(&ic->sd);
       update_icache_stage();
+      if (tlb_enabled)
+        tlb_end_cycle(proc_id, cycle_count);
 
       /* Decoupled branch prediction and prefetching */
       for (uns8 bp_id = 0; bp_id < NUM_BPS; bp_id++) {
@@ -318,6 +323,12 @@ void cmp_done() {
     dvfs_done();
 
   finalize_memory();
+  for (uns core = 0; tlb_enabled && core < NUM_CORES; ++core) {
+    destroy_list(&cmp_model.dcache_stage[core].translation_wait);
+    if (TLB_SHADOW_L1D)
+      cache_release_translation_array(&cmp_model.dcache_stage[core].translation_shadow);
+  }
+  tlb_done();
   for (uns proc_id = 0; proc_id < NUM_CORES; proc_id++) {
     cmp_set_all_stages(proc_id);
   }
@@ -449,8 +460,11 @@ static int warm_globals_proc = -1;
 
 void cmp_warmup(Op* op) {
   uns proc_id = op->proc_id;
-  Addr ia = op->inst->instruction_addr;
+  const Addr pc = op->inst->instruction_addr;
+  Addr ia = pc;
   Addr va = op->oracle_info.va;
+  const Flag is_store = op->uop->mem_type == MEM_ST;
+  const Flag is_data = is_store || op->uop->mem_type == MEM_LD;
   Addr dummy_line_addr;
   Addr dummy_line_addr2;
   Icache_Data* line_info = NULL;
@@ -462,6 +476,16 @@ void cmp_warmup(Op* op) {
     cmp_set_all_stages(proc_id);
     cmp_set_all_data(proc_id, 0);
     warm_globals_proc = proc_id;
+  }
+
+  if (tlb_enabled) {
+    if (op->bom)
+      tlb_warm(proc_id, op->tlb_asid, TLB_FETCH, pc, op->inst->size, pc);
+    if (is_data) {
+      tlb_warm(proc_id, op->tlb_asid, is_store ? TLB_STORE : TLB_LOAD, va, op->oracle_info.mem_size, pc);
+      va = tlb_cache_addr(proc_id, op->tlb_asid, va);
+    }
+    ia = tlb_cache_addr(proc_id, op->tlb_asid, pc);
   }
 
   // Warmup caches for instructions
@@ -499,8 +523,14 @@ void cmp_warmup(Op* op) {
   }
 
   // Warmup caches for data
-  if (op->uop->mem_type == MEM_LD || op->uop->mem_type == MEM_ST)
-    mem_warmup_dcache(proc_id, va, op->uop->mem_type == MEM_ST, ia);
+  if (is_data) {
+    if (tlb_enabled && TLB_SHADOW_L1D) {
+      Cache* shadow = &cmp_model.dcache_stage[proc_id].translation_shadow;
+      if (!cache_access(shadow, va, &dummy_line_addr, TRUE))
+        cache_insert(shadow, proc_id, va, &dummy_line_addr, &dummy_line_addr2);
+    }
+    mem_warmup_dcache(proc_id, va, is_store, pc);
+  }
 
   // Warmup BP for CF instructions
   if (op->uop->cf_type != NOT_CF) {
@@ -508,9 +538,9 @@ void cmp_warmup(Op* op) {
     op->btb_pred_info = NULL;  // reset so bp_predict_btb() can set it (op may be reused)
     bp_predict_btb(bp_data, op);
     if (bp_l0_enabled())
-      bp_predict_op(bp_data, op, MAIN_BP, 1, ia, BP_PRED_L0);
+      bp_predict_op(bp_data, op, MAIN_BP, 1, pc, BP_PRED_L0);
     op_select_bp_pred_info(op, BP_PRED_MAIN);
-    bp_predict_op(bp_data, op, MAIN_BP, 1, ia, BP_PRED_MAIN);
+    bp_predict_op(bp_data, op, MAIN_BP, 1, pc, BP_PRED_MAIN);
     bp_btb_post_bp_predict(bp_data, op);  // for next BTB access
     bp_target_known_op(bp_data, op);
     bp_resolve_op(bp_data, op);
@@ -533,4 +563,8 @@ static void cmp_measure_chip_util() {
   Flag chip_busy =
       exec->fus_busy || mem->uncores[exec->proc_id].num_outstanding_l1_accesses > 0 || dc->idle_cycle > cycle_count;
   perf_pred_core_busy(exec->proc_id, chip_busy);
+}
+
+void cmp_warm_pte(uns core, Addr pa) {
+  mem_warmup_pte(core, pa);
 }

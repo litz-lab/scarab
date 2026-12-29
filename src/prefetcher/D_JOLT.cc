@@ -15,6 +15,8 @@
 #include "debug/debug_macros.h"
 #include "debug/debug_print.h"
 
+#include "memory/tlb.h"
+
 extern "C" {
 #include "debug/debug.param.h"
 
@@ -517,7 +519,7 @@ class WindowBasedStreamPrefetcher {
       for (size_t j = 0; j < Degree; ++j) {
         const uint64_t pf_addr = (stream.start_line_address + Distance) << LOG2(ICACHE_LINE_SIZE);
 
-        new_mem_req(MRT_IPRF, djolt_proc_id, pf_addr, ICACHE_LINE_SIZE, 0, NULL, instr_fill_line, unique_count, 0);
+        tlb_direct_iprefetch(djolt_proc_id, pf_addr);
         INC_STAT_EVENT(0, DJOLT_PREFETCH_ENTRY, 1);
         ++stream.start_line_address;
       }
@@ -531,7 +533,7 @@ class WindowBasedStreamPrefetcher {
     // i == 0 is not needed since it is the same line as the demand access.
     for (size_t i = 1; i < Distance; ++i) {
       const uint64_t pf_addr = (line_address + i) << LOG2(ICACHE_LINE_SIZE);
-      new_mem_req(MRT_IPRF, djolt_proc_id, pf_addr, ICACHE_LINE_SIZE, 0, NULL, instr_fill_line, unique_count, 0);
+      tlb_direct_iprefetch(djolt_proc_id, pf_addr);
       INC_STAT_EVENT(0, DJOLT_PREFETCH_INITIAL, 1);
     }
   }
@@ -623,7 +625,7 @@ void D_JOLT_PREFETCHER::prefetch_with_sig(const Table& table, uint32_t sig) {
     for (const auto& v : table[sig].getValidEntries()) {
       for (const auto& address : v.getAddresses()) {
         const uint64_t pf_addr = upper_bit_table.decompress(address);
-        new_mem_req(MRT_IPRF, proc_id, pf_addr, ICACHE_LINE_SIZE, 0, NULL, instr_fill_line, unique_count, 0);
+        tlb_direct_iprefetch(proc_id, pf_addr);
         INC_STAT_EVENT(0, DJOLT_PREFETCH_SIG, 1);
       }
     }

@@ -163,6 +163,14 @@ uint64_t decoupled_fe_ftq_num_ops(Decoupled_FE* dfe) {
   return dfe->ftq_num_ops();
 }
 
+uint64_t decoupled_fe_total_ftq_ops(void) {
+  uint64_t ops = 0;
+  for (const auto& core : per_core_dfe)
+    for (const auto& dfe : core)
+      ops += dfe->ftq_num_ops();
+  return ops;
+}
+
 uint64_t decoupled_fe_ftq_num_fts(Decoupled_FE* dfe) {
   return dfe->ftq_num_fts();
 }

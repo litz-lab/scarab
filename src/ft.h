@@ -63,6 +63,8 @@ struct FT_PredictResult {
 bool ft_can_fetch_op(FT* ft);
 Op* ft_fetch_op(FT* ft);
 FT_Info ft_get_ft_info(FT* ft);
+uns ft_tlb_asid(FT* ft);
+uns64 ft_demand_bytes(FT* ft);
 /* An FT is an on-path prefix and an optional off-path suffix: is any of its ops off-path? */
 bool ft_is_off_path(FT* ft);
 bool ft_recovery_addr_is_consecutive(FT* ft, Addr next_start);

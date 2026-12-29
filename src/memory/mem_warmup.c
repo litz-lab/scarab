@@ -194,9 +194,10 @@ static inline Flag warm_trains_pref(Flag is_inst) {
 }
 
 /* A demand miss at L0 looked up below it. Returns the dirty bit the line brings up. */
-static Flag warm_uncore_demand(uns proc_id, Addr addr, Flag is_inst) {
+static Flag warm_uncore_demand(uns proc_id, Addr addr, Mem_Req_Type type) {
   Addr line_addr;
-  Flag train = warm_trains_pref(is_inst);
+  Flag is_inst = type == MRT_IFETCH;
+  Flag train = type != MRT_PTW && warm_trains_pref(is_inst);
   /* the request's address: the L0 line */
   Addr req_addr = addr & ~(Addr)((is_inst ? ICACHE_LINE_SIZE : DCACHE_LINE_SIZE) - 1);
   if (MLC_PRESENT) {
@@ -214,7 +215,7 @@ static Flag warm_uncore_demand(uns proc_id, Addr addr, Flag is_inst) {
     cache_part_l1_warmup(proc_id, addr);
   L1_Data* llc_line = (L1_Data*)cache_access(warm_cache(proc_id, WARM_LLC), addr, &line_addr, TRUE);
   if (llc_line) {
-    if (llc_line->prefetch && !llc_line->seen_prefetch) {
+    if (type != MRT_PTW && llc_line->prefetch && !llc_line->seen_prefetch) {
       llc_line->seen_prefetch = TRUE;
       pref_ul1_pref_hit(proc_id, req_addr, llc_line->pref_loadPC, llc_line->global_hist, -1, llc_line->prefetcher_id);
     }
@@ -271,7 +272,7 @@ Flag mem_warmup_icache(uns proc_id, Addr ia, Addr* line_addr) {
 
   warm_load_pc = ia;
   warm_uncore_clock_on();
-  warm_uncore_demand(proc_id, ia, TRUE);
+  warm_uncore_demand(proc_id, ia, MRT_IFETCH);
   if (mem_exclusive_mlc_icache()) {
     Flag repl_line_valid;
     get_next_repl_line(icache, proc_id, ia, &repl_line_addr, &repl_line_valid);
@@ -284,32 +285,43 @@ Flag mem_warmup_icache(uns proc_id, Addr ia, Addr* line_addr) {
   return FALSE;
 }
 
-void mem_warmup_dcache(uns proc_id, Addr va, Flag is_store, Addr pc) {
+/* A PTE uses the data hierarchy, but does not count as an application load or train prefetchers. */
+static void warm_dcache(uns proc_id, Addr addr, Mem_Req_Type type, Addr pc) {
   mem_warmup_asserts();
+  const Flag is_store = type == MRT_DSTORE;
+  const Flag is_load = type == MRT_DFETCH;
   Cache* dcache = &cmp_model.dcache_stage[proc_id].dcache;
   Addr line_addr, repl_line_addr;
-  Dcache_Data* data = (Dcache_Data*)cache_access(dcache, va, &line_addr, TRUE);
+  Dcache_Data* data = (Dcache_Data*)cache_access(dcache, addr, &line_addr, TRUE);
   if (data) {
     data->dirty |= is_store;
-    data->read_count[0] += !is_store;
+    data->read_count[0] += is_load;
     data->write_count[0] += is_store;
     return;
   }
 
   warm_load_pc = pc;
   warm_uncore_clock_on();
-  Flag dirty_up = warm_uncore_demand(proc_id, va, FALSE);
+  Flag dirty_up = warm_uncore_demand(proc_id, addr, type);
   Flag repl_line_valid;
-  Dcache_Data* victim = (Dcache_Data*)get_next_repl_line(dcache, proc_id, va, &repl_line_addr, &repl_line_valid);
+  Dcache_Data* victim = (Dcache_Data*)get_next_repl_line(dcache, proc_id, addr, &repl_line_addr, &repl_line_valid);
   if (repl_line_valid && (victim->dirty || mem_exclusive_mlc_dcache()))
     warm_writeback(get_proc_id_from_cmp_addr(repl_line_addr), warm_below_l0(), repl_line_addr, victim->dirty);
-  data = (Dcache_Data*)cache_insert(dcache, proc_id, va, &line_addr, &repl_line_addr);
+  data = (Dcache_Data*)cache_insert(dcache, proc_id, addr, &line_addr, &repl_line_addr);
   memset(data, 0, sizeof(Dcache_Data));
   data->dirty = dirty_up || is_store;
-  data->read_count[0] = !is_store;
+  data->read_count[0] = is_load;
   data->write_count[0] = is_store;
   pref_warmup_drain(proc_id, warm_pref_fill);
   warm_uncore_clock_off();
+}
+
+void mem_warmup_dcache(uns proc_id, Addr va, Flag is_store, Addr pc) {
+  warm_dcache(proc_id, va, is_store ? MRT_DSTORE : MRT_DFETCH, pc);
+}
+
+void mem_warmup_pte(uns proc_id, Addr pa) {
+  warm_dcache(proc_id, pa, MRT_PTW, 0);
 }
 
 /**************************************************************************************/

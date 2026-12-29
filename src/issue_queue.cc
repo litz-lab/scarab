@@ -88,7 +88,7 @@ static inline Flag issue_queue_check_op_ready(Op* op) {
     op->state = OS_READY;
   }
 
-  if (op->state == OS_TENTATIVE || op->state == OS_WAIT_DCACHE) {
+  if (op->state == OS_TENTATIVE || op->state == OS_WAIT_DCACHE || op->state == OS_WAIT_TLB) {
     return FALSE;
   }
   ASSERT(node->proc_id, op->state == OS_IN_RS || op->state == OS_READY || op->state == OS_WAIT_FWD);

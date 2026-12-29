@@ -208,6 +208,7 @@ uint64_t decoupled_fe_ftq_iter_offset(Decoupled_FE* dfe, uns iter_idx);
    and reset by flushes */
 uint64_t decoupled_fe_ftq_iter_ft_offset(Decoupled_FE* dfe, uns iter_idx);
 uint64_t decoupled_fe_ftq_num_ops(Decoupled_FE* dfe);
+uint64_t decoupled_fe_total_ftq_ops(void);
 uint64_t decoupled_fe_ftq_num_fts(Decoupled_FE* dfe);
 Flag lookahead_buffer_can_fetch_op(uns proc_id);
 FT* lookahead_buffer_get_FT(uns proc_id, uint64_t ptr_pos);

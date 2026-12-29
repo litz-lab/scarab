@@ -174,6 +174,7 @@ class FDIP {
         cur_off_path(FALSE),
         cur_conf_off_path(FALSE),
         last_line_addr(0),
+        last_asid(0),
         warmed_up(FALSE),
         fdip_stat(nullptr),
         ftq_idx(0),
@@ -236,6 +237,7 @@ class FDIP {
   Flag cur_off_path;  // of the FT being looked at
   Flag cur_conf_off_path;
   Addr last_line_addr;
+  uns last_asid;
   Flag warmed_up;
   FDIP_Stat* fdip_stat;
   uns ftq_idx;
@@ -871,6 +873,7 @@ void FDIP::init(uns _proc_id, uns _bp_id, Icache_Stage* _ic) {
 
 void FDIP::recover() {
   last_line_addr = 0;
+  last_asid = 0;
   const bool is_early_recovery = bp_l0_enabled() &&
                                  bp_recovery_info->recovery_op->pred->bp_pred_l0.recovery_point == RECOVER_AT_FE &&
                                  bp_recovery_info->recovery_op->pred->bp_pred_main.recovery_point != RECOVER_AT_EXEC &&
@@ -917,14 +920,15 @@ void FDIP::update() {
       udp->set_last_bbl_start_addr(ft_info.static_info.start);
     }
 
-    uint64_t pc_addr = ft_info.static_info.start;
+    const uns asid = tlb_enabled ? ft_tlb_asid(ft) : 0;
+    Addr pc_addr = ft_info.static_info.start;
     Addr line_addr = pc_addr & ~(Addr)(ICACHE_LINE_SIZE - 1);
     ASSERT(proc_id, (ft_last_op_addr(ft) & ~(Addr)(ICACHE_LINE_SIZE - 1)) == line_addr);
     if (((pc_addr + ft_info.static_info.length - 1) & ~(Addr)(ICACHE_LINE_SIZE - 1)) != line_addr)
       STAT_EVENT(proc_id, FDIP_FT_CROSSES_LINE);
     DEBUG(proc_id, "[FDIP%u] ft_id: %llu, start: %llx, line_addr: %llx, last_line_addr: %llx, off-path: %d\n", bp_id,
           (unsigned long long)ft_info.dynamic_info.FT_id, (Addr)pc_addr, line_addr, last_line_addr, cur_off_path);
-    if (line_addr != last_line_addr) {
+    if (line_addr != last_line_addr || asid != last_asid) {
       STAT_EVENT(proc_id, FDIP_ATTEMPTED_PREF_ONPATH0 + FDIP_PREF_STAT_COUNT * bp_id + cur_off_path);
       DEBUG(proc_id, "[FDIP%u] fdip off path: %d, conf off path: %d\n", bp_id, cur_off_path, cur_conf_off_path);
       if (!bp_id)
@@ -937,8 +941,8 @@ void FDIP::update() {
          here; it resumes at this line next cycle. */
       Flag queued = FALSE;
       if (emit_new_prefetch && !FDIP_PREF_NO_LATENCY) {
-        queued = pref_addto_icache_queue(proc_id, line_addr, bp_id, mem_type, cur_off_path, cur_conf_off_path,
-                                         g_bp_data->global_hist);
+        queued = pref_addto_icache_queue_asid(proc_id, asid, line_addr, bp_id, mem_type, cur_off_path,
+                                              cur_conf_off_path, g_bp_data->global_hist);
         if (!queued && PREF_RETRY) {
           break_reason = BR_FULL_MEM_REQ_BUF;
           break;
@@ -956,6 +960,7 @@ void FDIP::update() {
         if (!bp_id)
           log_stats_path_conf_emitted();
       } else if (emit_new_prefetch && FDIP_PREF_NO_LATENCY &&
+                 (!tlb_enabled || tlb_prefetch_addr(proc_id, asid, TLB_FETCH, pc_addr, &pc_addr)) &&
                  mem_pref_probe(proc_id, DEST_ICACHE, pc_addr, TRUE, &hit) && !hit) {
         Mem_Req req;
         req.off_path = cur_off_path;
@@ -964,7 +969,7 @@ void FDIP::update() {
         req.type = mem_type;
         mem_req_set_types(&req, mem_type);
         req.proc_id = proc_id;
-        req.addr = line_addr;
+        req.addr = tlb_enabled ? (pc_addr & ~(Addr)(ICACHE_LINE_SIZE - 1)) : line_addr;
         req.oldest_op_unique_num = (Counter)0;
         req.oldest_op_op_num = (Counter)0;
         req.oldest_op_addr = (Addr)0;
@@ -986,6 +991,7 @@ void FDIP::update() {
         fdip_stat->not_prefetch(line_addr);
       }
       last_line_addr = line_addr;
+      last_asid = asid;
     }
     ops_per_cycle += ft_info.static_info.n_uops;
     ftq_entry_per_cycle++;

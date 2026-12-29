@@ -43,6 +43,7 @@ struct Op_struct;
 extern "C" {
 #endif
 
+uns memtrace_operand_bytes(uns proc, Flag store, uns index);
 void memtrace_init(void);
 int memtrace_trace_read(int proc_id, ctype_pin_inst* pt_next_pi);
 void memtrace_setup(uns proc_id);

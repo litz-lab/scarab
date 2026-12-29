@@ -35,6 +35,9 @@ Flag mem_warmup_icache(uns proc_id, Addr ia, Addr* line_addr);
 /* A load or store to va. */
 void mem_warmup_dcache(uns proc_id, Addr va, Flag is_store, Addr pc);
 
+/* A page-table walker read of a physical cache line. */
+void mem_warmup_pte(uns proc_id, Addr pa);
+
 /* Called once warmup ends: in an exclusive hierarchy, asserts no line was left at two levels. */
 void mem_warmup_check(void);
 

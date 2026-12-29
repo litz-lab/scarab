@@ -65,6 +65,7 @@ struct InstInfo {
   uint64_t static_target =
       0;  // encoded branch target (not dynamic). Only non-zero when the information differs from what XED tells you.
   uint64_t mem_addr[2] = {};            // memory addresses
+  uint32_t recorded_mem_size[2] = {};
   bool mem_used[2] = {};                // mem address usage flags
   bool mem_is_rd[2] = {};               // mem is load
   bool mem_is_wr[2] = {};               // mem is store

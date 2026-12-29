@@ -69,7 +69,8 @@ Flag mem_req_type_is_prefetch(Mem_Req_Type type) {
 /* mem_req_type_is_stalling */
 
 Flag mem_req_type_is_stalling(Mem_Req_Type type) {
-  return type == MRT_IFETCH || type == MRT_DFETCH || (!STORES_DO_NOT_BLOCK_WINDOW && type == MRT_DSTORE);
+  return type == MRT_PTW || type == MRT_IFETCH || type == MRT_DFETCH ||
+         (!STORES_DO_NOT_BLOCK_WINDOW && type == MRT_DSTORE);
 }
 
 Flag mem_req_is_type(Mem_Req* req, Mem_Req_Type type) {

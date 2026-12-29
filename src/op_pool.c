@@ -52,6 +52,7 @@ allocates them once and then hands out pointers every time 'alloc_op' is called.
 #include "frontend/frontend_intf.h"
 #include "frontend/pin_trace_fe.h"
 
+#include "decoupled_frontend.h"
 #include "dyn_inst.h"
 #include "map.h"
 #include "model.h"
@@ -232,6 +233,8 @@ void free_op(Op* op) {
   if (PIPEVIEW)
     pipeview_print_op(op);
 
+  if (tlb_enabled)
+    tlb_cancel(op->proc_id, &op->dtlb_access);
   op->op_pool_valid = FALSE;
   op_pool_active_ops--;
   ASSERTM(0, op_pool_active_ops >= 0, "op_pool_active_ops:%u\n", op_pool_active_ops);
@@ -283,6 +286,7 @@ void op_pool_setup_op(uns proc_id, Op* op) {
   memset((char*)op + clear_off, 0, sizeof(*op) - clear_off);
   op->op_num = op_count[proc_id];
   op->unique_num = unique_count++;
+  op->tlb_asid = proc_id;
   op->unique_num_per_proc = unique_count_per_core[proc_id]++;
   op->proc_id = proc_id;
   op->state = OS_FETCHED;
@@ -364,6 +368,9 @@ static inline void expand_op_pool() {
   op_pool_init_op(&new_pool[ii]);
 
   op_pool_free_head = &new_pool[0];
-  // leak check (held ops are not leaked)
-  ASSERT(0, op_pool_entries <= OP_POOL_ENTRIES_INC * 128 + op_pool_held_ops);
+  // The FTQ bounds fetch targets, not uops. REP-heavy targets can legitimately
+  // exhaust the ordinary pool allowance while still waiting in the queue.
+  const uns64 allowance = (uns64)op_pool_held_ops + OP_POOL_ENTRIES_INC * 128;
+  if (op_pool_entries > allowance)
+    ASSERT(0, op_pool_entries <= allowance + decoupled_fe_total_ftq_ops());
 }

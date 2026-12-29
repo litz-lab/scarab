@@ -1,0 +1,20 @@
+{
+  "scope": "all",
+  "inputs": 65,
+  "windows_4k": 504,
+  "windows_2m": 90,
+  "build": "496919e-b63c020bc2",
+  "sha256": "404f9c31370ce2d801d3e93009043614e720a6413c489831b6d10ae835d9d882",
+  "checks": {
+    "job": "9237347",
+    "version": "496919e-b63c020bc2"
+  },
+  "native_issues": [
+    [
+      "pr_urand",
+      "review",
+      "negative load bound before clamping"
+    ]
+  ],
+  "reread": true
+}

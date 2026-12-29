@@ -1,5 +1,5 @@
-/* Link against the simulator and replace only the stage adapter. Real cache and
- * table code run here. Full frontend smoke tests cover the actual adapter. */
+/* Link against the simulator and replace the timed and warmup PTE adapters.
+ * Full frontend smoke tests cover the actual adapters. */
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -116,6 +116,67 @@ void walk_tests() {
   resolve(stale, 0xc00000, TLB_LOAD);
   CHECK(page_table_present(0, 0xc00));
   tlb_done();
+}
+
+void large_page_tests() {
+  constexpr Addr page_size = 1ULL << 21;
+  constexpr Addr base = (1ULL << 39) + (5ULL << 30) + 2 * page_size;
+  constexpr Addr next = base + page_size;
+  char timed[] = "timed_walk";
+  CHECK(VA_PAGE_SIZE_BYTES == 4096);
+  VA_PAGE_SIZE_BYTES = page_size;
+  reset(timed);
+
+  Tlb_Access fetch{};
+  resolve(fetch, base + 0x1008, TLB_FETCH);
+  CHECK(fetch.first_pa == base + 0x1008 && page_table_vpn(base) == base >> 21);
+  CHECK(page_table_leaf(0, base >> 21) & TLB_PTE_LARGE);
+  Addr private_frame = page_table_map(128, base >> 21);
+  CHECK(!(private_frame & (page_size - 1)) && private_frame != base);
+  CHECK(page_table_map(128, next >> 21) == private_frame + page_size);
+  CHECK(GET_STAT_EVENT(0, TLB_PWC_MISS) == 1 && GET_STAT_EVENT(0, TLB_PTW_READ) == 3);
+  CHECK(GET_STAT_EVENT(0, TLB_PTE_L4_READ) == 1 && GET_STAT_EVENT(0, TLB_PTE_L3_READ) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_PTE_L2_READ) == 1 && GET_STAT_EVENT(0, TLB_PTE_L1_READ) == 0);
+  // Only the root and PDP caches are probed before three 20-cycle reads.
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_COMPLETE) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_LATENCY) == std::max(PWC1_CYCLES, PWC2_CYCLES) + 3 * 20);
+  request(next - 8, TLB_FETCH);
+  CHECK(GET_STAT_EVENT(0, TLB_FETCH_L1_HIT) == 1);
+
+  // The first half hits the unified STLB. The next PD entry shares the first entry's cache line.
+  Tlb_Access split{};
+  resolve(split, next - 4, TLB_LOAD);
+  CHECK(split.first_pa == next - 4 && GET_STAT_EVENT(0, TLB_LOAD_LOOKUP) == 2);
+  CHECK(GET_STAT_EVENT(0, TLB_LOAD_STLB_HIT) == 1 && GET_STAT_EVENT(0, TLB_PWC_PDP) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_PTW_READ) == 4 && GET_STAT_EVENT(0, TLB_PTW_L1D_HIT) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_PTE_L2_READ) == 2 && GET_STAT_EVENT(0, TLB_PWC_PD) == 0);
+  request(next + 0x12000, TLB_STORE);
+  CHECK(GET_STAT_EVENT(0, TLB_STORE_L1_HIT) == 1);
+  request(base + (1ULL << 30), TLB_LOAD);
+  CHECK(GET_STAT_EVENT(0, TLB_PWC_ROOT) == 1 && GET_STAT_EVENT(0, TLB_PTW_READ) == 6);
+
+  // Invalidate through a different offset, then remap to a nonidentity frame.
+  tlb_invalidate(0, base + 0x14000);
+  Addr pa;
+  CHECK(!tlb_prefetch_addr(0, 0, TLB_FETCH, base, &pa));
+  CHECK(!tlb_prefetch_addr(0, 0, TLB_LOAD, next - 8, &pa));
+  CHECK(tlb_prefetch_addr(0, 0, TLB_LOAD, next, &pa) && pa == next);
+  page_table_map_frame(0, base >> 21, 0, TRUE, TRUE);
+  Tlb_Access remapped{};
+  resolve(remapped, next - 8, TLB_LOAD);
+  CHECK(remapped.first_pa == page_size - 8 && tlb_cache_addr(0, 0, next - 8) == page_size - 8);
+  CHECK(tlb_prefetch_addr(0, 0, TLB_LOAD, next - 8, &pa) && pa == page_size - 8);
+
+  reset(timed);
+  tlb_warm(0, 0, TLB_FETCH, base, 8, base);
+  CHECK(resident.size() == 3);
+  request(next - 8, TLB_FETCH);
+  CHECK(GET_STAT_EVENT(0, TLB_FETCH_L1_HIT) == 1);
+  request(next, TLB_LOAD);
+  CHECK(GET_STAT_EVENT(0, TLB_PWC_PDP) == 1 && GET_STAT_EVENT(0, TLB_PTW_L1D_HIT) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_PTW_READ) == 1 && GET_STAT_EVENT(0, TLB_PTE_L2_READ) == 1);
+  tlb_done();
+  VA_PAGE_SIZE_BYTES = 4096;
 }
 
 void oracle_test() {
@@ -273,6 +334,10 @@ void policy_tests() {
 }
 }  // namespace
 
+extern "C" void __wrap_cmp_warm_pte(uns, Addr pa) {
+  resident.insert(pa);
+}
+
 extern "C" Ptw_Read_Result __wrap_dcache_read_pte(uns, Addr pa) {
   if (denials) {
     --denials;
@@ -290,7 +355,7 @@ int main() {
   page_tests();
   policy_tests();
   walk_tests();
+  large_page_tests();
   oracle_test();
-  std::puts(
-      "PASS: radix frames, replacement traces, 159-cycle fixed walk, 4/0/1 timed reads, coalescing, invalidation");
+  std::puts("PASS: 4 KiB and 2 MiB walks, replacement, coalescing, invalidation");
 }

@@ -228,6 +228,13 @@ static Addr data_cache_addr(Op* op) {
   return tlb_cache_addr(op->proc_id, op->tlb_asid, op->oracle_info.va);
 }
 
+/* Keep the same data fragments in both page-size runs. For example, the
+   second line of an eight-byte load at 0x400ffc is still needed when both
+   lines share a 2 MiB translation. Only the TLB uses the mapping size. */
+static inline uns bytes_to_4k_boundary(Addr va) {
+  return 4096 - (va & 4095);
+}
+
 /* A page-spanning operand can map to discontiguous frames. Complete the extra
    fragments before the ordinary first-line access wakes the instruction. */
 static Flag translation_ready(Op* op) {
@@ -238,7 +245,7 @@ static Flag translation_ready(Op* op) {
                   &op->dtlb_access))
     return FALSE;
   Addr last = va + (bytes ? bytes - 1 : 0);
-  if ((va >> 12) == (last >> 12) || last < va || op->off_path)
+  if (bytes <= bytes_to_4k_boundary(va) || last < va || op->off_path)
     return TRUE;
   if (!op->split_cursor)
     op->split_cursor = (va | (DCACHE_LINE_SIZE - 1)) + 1;
@@ -881,9 +888,9 @@ static inline void dcache_cacheline_miss(Op* op, Addr line_addr, Counter access_
   switch (op->uop->mem_type) {
     case MEM_LD:
       // scan the store forwarding buffer
-      if (scan_stores(data_cache_addr(op), tlb_enabled
-                                               ? MIN2(op->oracle_info.mem_size, 4096 - (op->oracle_info.va & 4095))
-                                               : op->oracle_info.mem_size)) {
+      if (scan_stores(data_cache_addr(op),
+                      tlb_enabled ? MIN2(op->oracle_info.mem_size, bytes_to_4k_boundary(op->oracle_info.va))
+                                  : op->oracle_info.mem_size)) {
         if (!op->off_path) {
           STAT_EVENT(op->proc_id, DCACHE_ST_BUFFER_HIT);
           STAT_EVENT(op->proc_id, DCACHE_ST_BUFFER_HIT_ONPATH);

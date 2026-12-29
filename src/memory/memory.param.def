@@ -128,6 +128,7 @@ DEF_PARAM(drrip_leader_sets, DRRIP_LEADER_SETS, uns, uns, 32, )
 DEF_PARAM(drrip_psel_bits, DRRIP_PSEL_BITS, uns, uns, 10, )
 
 DEF_PARAM(memory_random_addr, MEMORY_RANDOM_ADDR, Flag, Flag, FALSE, )
+/* Modeled translation uses one application page size for code and data, 4096 or 2097152. */
 DEF_PARAM(va_page_size_bytes, VA_PAGE_SIZE_BYTES, uns, uns, 4096, )
 // we assume the high bits of the virt address are all 1s or 0s, and can be
 // removed. This knob tells us how many bits to keep

@@ -23,7 +23,8 @@ with tempfile.TemporaryDirectory() as directory:
     pos = next(i for i, value in enumerate(link) if value.endswith("/main.c.o"))
     subprocess.run(["objcopy", "--redefine-sym", "main=scarab_normal_main",
                     link[pos], str(tmp / "main.o")], cwd=build, check=True)
-    link[pos:pos+1] = [str(tmp / "main.o"), str(tmp / "test.o"), "-Wl,--wrap=dcache_read_pte"]
+    link[pos:pos+1] = [str(tmp / "main.o"), str(tmp / "test.o"),
+                       "-Wl,--wrap=dcache_read_pte", "-Wl,--wrap=cmp_warm_pte"]
     link[link.index("-o") + 1] = str(tmp / "test")
     subprocess.run(link, cwd=build, check=True)
     subprocess.run([str(tmp / "test")], cwd=build, check=True)

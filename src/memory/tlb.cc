@@ -56,6 +56,7 @@ struct Core {
 std::vector<std::unique_ptr<Core>> cores;
 std::unordered_map<Counter, uns> spaces;
 bool fixed_mode, ideal[2];
+uns probe_cycles;
 Counter mapping_epoch;
 std::unordered_map<Addr, Counter> invalidated;
 constexpr Addr core_mask = (1ULL << 58) - 1;
@@ -66,8 +67,11 @@ unsigned side(Tlb_Kind k) {
 Addr key(uns asid, Addr vpn) {
   return (Addr(asid) << 36) | vpn;
 }
-Addr prefix(const Miss& m, unsigned l) {
-  return key(m.asid, m.vpn >> (9 * (3 - l)));
+Addr prefix_key(uns asid, Addr vpn, uns level) {
+  return key(asid, page_table_prefix(vpn, level));
+}
+Addr translated_address(uns core, Addr va, Addr leaf) {
+  return (Addr(core) << 58) | (leaf & TLB_FRAME_MASK) | (va & (VA_PAGE_SIZE_BYTES - 1));
 }
 Cache_Request_Context context(const Miss& m) {
   return {m.pc, m.asid, static_cast<Flag>(m.kind == TLB_FETCH), static_cast<Flag>(m.kind == TLB_STORE), FALSE, TRUE};
@@ -76,6 +80,18 @@ Cache_Request_Context context(const Miss& m) {
 void* lookup(Cache& c, Addr k, bool update, Cache_Request_Context* ctx = nullptr) {
   Addr line;
   return cache_lookup_ctx(&c, k, &line, update, ctx);
+}
+/* Only non-leaf levels supply child-table pointers. A 2 MiB page ends at the PD. */
+uns probe_prefixes(Core& c, uns asid, Addr vpn, Addr& base) {
+  for (uns level = page_table_leaf_level(); level > 0; --level) {
+    auto* child = static_cast<Addr*>(lookup(c.pwc[level - 1], prefix_key(asid, vpn, level - 1), true));
+    if (child) {
+      base = *child;
+      return level;
+    }
+  }
+  base = page_table_root(asid);
+  return 0;
 }
 void insert(Cache& c, uns core, Addr k, Addr value, Cache_Request_Context* ctx) {
   if (lookup(c, k, false))
@@ -163,13 +179,14 @@ void consume_pte(uns proc, Core& c, Miss& m) {
   Addr entry = page_table_read(m.pte);
   ASSERTM(proc, entry & 1, "missing mapped PTE for vpn %llx", m.vpn);
   Addr base = entry & TLB_FRAME_MASK;
-  if (m.level < 3) {
+  if (m.level < page_table_leaf_level()) {
     auto ctx = context(m);
-    insert(c.pwc[m.level], proc, prefix(m, m.level), base, &ctx);
+    insert(c.pwc[m.level], proc, prefix_key(m.asid, m.vpn, m.level), base, &ctx);
     m.base = base;
     m.level++;
     m.stage = Stage::Read;
   } else {
+    ASSERT(proc, (m.level == 2) == !!(entry & TLB_PTE_LARGE));
     m.leaf = entry;
     record_walk(proc, c, m);
     finish(proc, c, m, true);
@@ -193,15 +210,7 @@ void advance(uns proc, Core& c, Miss& m) {
       }
       break;
     case Stage::Probe:
-      m.base = page_table_root(m.asid);
-      for (int l = 2; l >= 0; --l) {
-        auto* base = static_cast<Addr*>(lookup(c.pwc[l], prefix(m, l), true));
-        if (!base)
-          continue;
-        m.level = l + 1;
-        m.base = *base;
-        break;
-      }
+      m.level = probe_prefixes(c, m.asid, m.vpn, m.base);
       if (m.level)
         STAT_EVENT(proc, TLB_PWC_ROOT + m.level - 1);
       else
@@ -259,7 +268,7 @@ void accept_leaf(uns proc, Addr va, Tlb_Kind kind, Addr vpn, Addr leaf, Tlb_Acce
           (leaf & 1) && (kind != TLB_STORE || (leaf & TLB_PTE_WRITABLE)) && (kind != TLB_FETCH || !(leaf & TLB_PTE_NX)),
           "access denied for VA %llx", va);
   if (vpn == page_table_vpn(va))
-    a->first_pa = (Addr(proc) << 58) | (leaf & TLB_FRAME_MASK) | (va & 4095);
+    a->first_pa = translated_address(proc, va, leaf);
 }
 
 Miss& new_miss(Core& c, uns asid, Tlb_Kind kind, Addr vpn, Addr pc, Counter ready) {
@@ -283,8 +292,9 @@ void tlb_init(uns count) {
     return;
   fixed_mode = !strcmp(TLB_MODE, "fixed_walk");
   ASSERTM(0, fixed_mode || !strcmp(TLB_MODE, "timed_walk"), "invalid --tlb_mode");
-  ASSERT(0, VA_PAGE_SIZE_BYTES == 4096 && NUM_ADDR_NON_SIGN_EXTEND_BITS == 48 && DCACHE_LINE_SIZE == 64 &&
-                ICACHE_LINE_SIZE == 64);
+  if (VA_PAGE_SIZE_BYTES != 4096 && VA_PAGE_SIZE_BYTES != 2097152)
+    FATAL_ERROR(0, "modeled TLBs require --va_page_size_bytes 4096 or 2097152");
+  ASSERT(0, NUM_ADDR_NON_SIGN_EXTEND_BITS == 48 && DCACHE_LINE_SIZE == 64 && ICACHE_LINE_SIZE == 64);
   ASSERT(0, TLB_WALKERS && TLB_WALK_ISSUE && TLB_STLB_PORTS && TLB_ITLB_PORTS && STLB_MISS_SLOTS && ITLB_MISS_SLOTS &&
                 DTLB_MISS_SLOTS && ITLB_CYCLES && DTLB_CYCLES && STLB_CYCLES);
   ASSERT(0, !strcmp(TLB_IDEAL_SIDE, "none") || !strcmp(TLB_IDEAL_SIDE, "i") || !strcmp(TLB_IDEAL_SIDE, "d") ||
@@ -292,6 +302,8 @@ void tlb_init(uns count) {
   ideal[0] = !strcmp(TLB_IDEAL_SIDE, "i") || !strcmp(TLB_IDEAL_SIDE, "both");
   ideal[1] = !strcmp(TLB_IDEAL_SIDE, "d") || !strcmp(TLB_IDEAL_SIDE, "both");
   page_table_reset();
+  const uns latencies[] = {PWC1_CYCLES, PWC2_CYCLES, PWC3_CYCLES};
+  probe_cycles = *std::max_element(latencies, latencies + page_table_leaf_level());
   for (uns n = 0; n < count; ++n) {
     cores.emplace_back(new Core);
     Core& c = *cores.back();
@@ -299,7 +311,7 @@ void tlb_init(uns count) {
     array(c.l1[1], "DTLB", DTLB_ENTRIES, DTLB_ASSOC, policy(DTLB_REPL));
     array(c.stlb, "STLB", STLB_ENTRIES, STLB_ASSOC, policy(STLB_REPL));
     const uns sizes[] = {PWC1_ENTRIES, PWC2_ENTRIES, PWC3_ENTRIES};
-    for (uns i = 0; i < 3; i++)
+    for (uns i = 0; i < page_table_leaf_level(); i++)
       array(c.pwc[i], "PWC", sizes[i], sizes[i], REPL_LRU_REF);
   }
 }
@@ -360,7 +372,7 @@ void tlb_begin_cycle(uns proc, Counter cycle) {
     auto& m = *it;
     m.stage = fixed_mode ? Stage::Fixed : Stage::Probe;
     m.start = cycle;
-    m.ready = cycle + (fixed_mode ? TLB_FIXED_WALK_CYCLES : std::max({PWC1_CYCLES, PWC2_CYCLES, PWC3_CYCLES}));
+    m.ready = cycle + (fixed_mode ? TLB_FIXED_WALK_CYCLES : probe_cycles);
     active++;
     queued--;
     STAT_EVENT(proc, TLB_WALK_START);
@@ -527,7 +539,7 @@ Addr tlb_cache_addr(uns core, uns asid, Addr va) {
     return va;
   Addr leaf = page_table_leaf(asid, page_table_vpn(va));
   ASSERTM(core, leaf & 1, "untranslated cache access at %llx", va);
-  return (Addr(core) << 58) | (leaf & TLB_FRAME_MASK) | (va & 4095);
+  return translated_address(core, va, leaf);
 }
 Flag tlb_prefetch_addr(uns core, uns asid, Tlb_Kind kind, Addr va, Addr* pa) {
   if (!tlb_enabled) {
@@ -544,7 +556,7 @@ Flag tlb_prefetch_addr(uns core, uns asid, Tlb_Kind kind, Addr va, Addr* pa) {
     STAT_EVENT(core, TLB_PREF_CACHE_DROP);
     return FALSE;
   }
-  *pa = (Addr(core) << 58) | (leaf & TLB_FRAME_MASK) | (va & 4095);
+  *pa = translated_address(core, va, leaf);
   return TRUE;
 }
 void tlb_pte_fill(uns core, Addr line, Counter cycle) {
@@ -567,8 +579,8 @@ void tlb_invalidate(uns asid, Addr va) {
     for (auto& l : c.l1)
       cache_invalidate(&l, k, &line);
     cache_invalidate(&c.stlb, k, &line);
-    for (uns l = 0; l < 3; l++)
-      cache_invalidate(&c.pwc[l], key(asid, v >> (9 * (3 - l))), &line);
+    for (uns l = 0; l < page_table_leaf_level(); l++)
+      cache_invalidate(&c.pwc[l], prefix_key(asid, v, l), &line);
     for (auto& m : c.misses)
       if (m.asid == asid && m.vpn == v)
         m.stage = Stage::Invalid;
@@ -578,22 +590,14 @@ void tlb_invalidate(uns asid, Addr va) {
 static void warm_walk(uns proc, Core& c, uns asid, Addr v, Cache_Request_Context& ctx) {
   if (fixed_mode)
     return;
-  Addr base = page_table_root(asid);
-  unsigned level = 0;
-  for (int l = 2; l >= 0; l--) {
-    auto* b = static_cast<Addr*>(lookup(c.pwc[l], key(asid, v >> (9 * (3 - l))), true));
-    if (b) {
-      base = *b;
-      level = l + 1;
-      break;
-    }
-  }
-  for (; level < 4; level++) {
+  Addr base;
+  for (uns level = probe_prefixes(c, asid, v, base); level <= page_table_leaf_level(); ++level) {
     Addr pa = page_table_entry_address(base, v, level);
     cmp_warm_pte(proc, (Addr(proc) << 58) | (pa & ~63ULL));
-    base = page_table_read(pa) & ~4095ULL;
-    if (level < 3)
-      insert(c.pwc[level], proc, key(asid, v >> (9 * (3 - level))), base, &ctx);
+    if (level < page_table_leaf_level()) {
+      base = page_table_read(pa) & TLB_FRAME_MASK;
+      insert(c.pwc[level], proc, prefix_key(asid, v, level), base, &ctx);
+    }
   }
 }
 void tlb_warm(uns proc, uns asid, Tlb_Kind kind, Addr va, uns64 bytes, Addr pc) {

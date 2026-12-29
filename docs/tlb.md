@@ -9,6 +9,8 @@ cd /path/to/run
   --ibtb_mech ittage --roi_marker_dump 0 --tlb_mode timed_walk
 ```
 
+Both modeled modes use one application page size for all code and data in a run. Use `--va_page_size_bytes 4096` (default) or `--va_page_size_bytes 2097152` (2 MiB). This selects a simulated mapping policy independently of the host's page sizes. Set TLB capacity and associativity separately. In `--tlb_mode fixed_walk`, the walker uses `--tlb_fixed_walk_cycles` after admission at either page size and bypasses the prefix caches and PTE reads.
+
 ## Reference configuration
 
 | Structure | Default |
@@ -26,32 +28,41 @@ Use `--tlb_ideal_side i|d|both` with a modeled mode for ideal-side comparisons u
 
 ## Addresses and timing
 
-A demand maps a page on its first observed use. For a single process on core 0, the physical frame number equals the low 36 bits of the virtual page number. The 4 KiB page offset is preserved. Page-table nodes have a separate, fixed physical layout. The simulator allocates table nodes sparsely, and the walker reads the PTE at the physical address of its slot. App and table frames occupy disjoint regions. Cache/MSHR transport retains Scarab's core tag. Ramulator sees the simulated physical line and applies its configured DRAM capacity mapping. Physically indexed cache conflicts, DRAM locality and IPC depend on this assumed layout. The trace does not supply the original frame placement.
+A demand maps a page on its first observed use. For a single process on core 0, the application physical address equals the low 48 bits of the virtual address. Each page-table node occupies 4 KiB at either application page size. The simulator allocates table nodes sparsely, and the walker reads the PTE at the physical address of its slot. App and table frames occupy disjoint regions. Cache/MSHR transport retains Scarab's core tag. Ramulator sees the simulated physical line and applies its configured DRAM capacity mapping. Physically indexed cache conflicts, DRAM locality and IPC depend on this assumed layout. The trace does not supply the original frame placement.
 
 Process identities in an interleaved core-sharded memtrace are distinct. A separate sorted address scan reserves private frame numbers for such inputs while leaving mapping visibility demand-driven. Independent input shards use separate address spaces. Explicit shared frames can be supplied through the functional page-table interface. Resident user pages have assumed read, write and execute access unless explicit mapping attributes are supplied. The model uses synthetic page tables and the benchmark's application reference stream. A capture of OS page faults, permission changes, shootdowns, accessed/dirty-bit writes or huge-page promotion would require additional inputs. `tlb_invalidate` is available to a caller with a known invalidation.
 
-The ITLB gates distribution from the fetch queue on both I-cache and uop-cache paths. A fetch target may contain an observed prefix and a fabricated speculative suffix. The MMU handles each touched page according to the evidence for that page. The DTLB takes dynamic operand addresses after address generation and uses recorded operand sizes when present. A miss parks the op until it can re-enter the data stage. Page-spanning accesses can reach discontiguous frames. Extra cache-line fragments complete before the first-line access wakes the architectural operation. This serial fragment service is a timing assumption.
+The frontend waits for instruction translation before delivering a fetch target through either the I-cache or the uop cache. A fetch target may contain an observed prefix and a fabricated speculative suffix. The MMU handles each touched page according to the evidence for that page. The DTLB takes dynamic operand addresses after address generation and uses recorded operand sizes when present. A miss parks the op until it can re-enter the data stage.
+
+An on-path operand crossing a 4 KiB boundary gets the same cache-line fragment handling in both configurations. For example, an eight-byte load at `0x400ffc` touches two cache lines. It needs two translations with 4 KiB pages and one with 2 MiB pages. The data stage services extra fragments serially before the first line wakes the operation. [Data-stage timing](../src/dcache_stage.c)
 
 Each timed walk probes the prefix arrays and issues dependent eight-byte PTE reads as 64-byte physical cache-line requests. The reads compete for L1D ports, MSHRs, cache capacity, writebacks and DRAM service. A returning PTE line can satisfy several walkers. Functional warmup trains the TLBs and PWCs and places PTEs in the data hierarchy. It groups instruction translations once per macroinstruction and page. A fabricated access to an unknown mapping and a virtual ordinary cache prefetch lacking resident translation are counted separately.
 
 ## Implementation
 
-The TLB and page-walk-cache geometry follows Mazumdar et al., Table I. The walker issue width, miss slots and two-cycle parallel prefix lookup are simulator timing choices. The core and memory hierarchy come from the selected Scarab parameters. [Mazumdar et al., §III and Table I](https://prachatos.github.io/files/doa.pdf#page=3)
+The reference TLB and page-walk-cache (PWC) geometry follows Mazumdar et al., Table I. The walker issue width, miss slots and prefix lookup latencies are simulator timing choices. The core and memory hierarchy come from the selected Scarab parameters. [Mazumdar et al., §III and Table I](https://prachatos.github.io/files/doa.pdf#page=3)
 
 | Structure | Key and payload | Implementation |
 |---|---|---|
-| Functional page table | A simulated physical table-page base selects an array of 512 eight-byte PTEs. An intermediate entry holds the next table's frame. A leaf holds the application frame and access flags. | A sparse four-level tree backed by `std::unordered_map<Addr, Page>`, with `Page` defined as `std::array<Addr, 512>`. The simulator creates the required branches on first observed demand. [Page-table code](../src/memory/page_table.cc) |
-| L1 ITLB, L1 DTLB and unified STLB | The address-space ID (ASID) and 36-bit virtual page number (VPN) select a complete leaf translation. The payload includes the frame and permission bits. | Each core owns three set-associative Scarab `Cache` objects. A hit updates replacement state. Evicting a translation leaves the functional mapping intact. [Cache library](../src/libs/cache_lib.h) · [Translation arrays](../src/memory/tlb.cc) |
-| Page-walk caches | The ASID and the top 9, 18 or 27 bits of the VPN select an intermediate table's physical base. | Each core owns three fully associative LRU `Cache` objects. The deepest matching prefix supplies the starting point for the rest of the walk. [Prefix lookup](../src/memory/tlb.cc) · [Partial-translation caching](https://www.cs.rice.edu/CS/Architecture/docs/barr-isca10.pdf) |
+| Functional page table | A simulated physical table-page base selects an array of 512 eight-byte PTEs. An intermediate entry holds the next table's frame. A leaf holds the application frame and access flags. | A sparse radix tree backed by `std::unordered_map<Addr, Page>`, with `Page` defined as `std::array<Addr, 512>`. The page directory's large-page bit marks a 2 MiB leaf. [Page-table code](../src/memory/page_table.cc) |
+| L1 ITLB, L1 DTLB and unified STLB | The address-space ID (ASID) and virtual page number (VPN) select a complete leaf translation. The payload includes the frame and permission bits. | Each core owns three set-associative Scarab `Cache` objects. A hit updates replacement state. Evicting a translation leaves the functional mapping intact. [Cache library](../src/libs/cache_lib.h) · [Translation arrays](../src/memory/tlb.cc) |
+| Page-walk caches | The ASID and the top 9, 18 or 27 bits of the VPN select an intermediate table's physical base. | Each non-leaf level has a fully associative LRU `Cache` per core. The deepest matching prefix supplies the starting point for the rest of the walk. [Prefix lookup](../src/memory/tlb.cc) · [Partial-translation caching](https://www.cs.rice.edu/CS/Architecture/docs/barr-isca10.pdf) |
 | Outstanding translations | A miss record holds the ASID, VPN, walk level, current table base, PTE address, ready cycle, state and waiting sides. | A per-core `std::list<Miss>` tracks requests under the configured slot limits. A fetch or memory operation carries a `Tlb_Access` ticket across retries. [Miss and walker state](../src/memory/tlb.cc) · [Access ticket](../src/memory/tlb.h) |
 
 ### Following a demand miss
 
-1. The frontend looks up the instruction page in the ITLB, or the data stage looks up the operand page in the DTLB. On a hit, the physical address combines the frame with the low 12 bits of the virtual address. A hot single-page DTLB hit can overlap the data-cache lookup. A cross-page operand needs a translation for each page it touches.
+1. The frontend looks up the instruction page in the ITLB, or the data stage looks up the operand page in the DTLB. Each hit combines the frame with the page offset. A hot single-page DTLB hit can overlap the data-cache lookup. A cross-page operand needs a translation for each page it touches.
 2. On an L1 miss, a request can join an outstanding translation for the same ASID and VPN, including a request from the other side. A new miss competes for the shared STLB lookup port. An STLB hit fills the waiting L1 side or sides. An STLB miss enters the walk queue.
-3. A timed walker checks the three prefix caches. A complete miss starts at the root and requires four dependent PTE reads. A shallow, middle or deep hit leaves three, two or one read, respectively. The PWC outcome counters identify the deepest match selected.
+3. A timed walker probes the non-leaf PWCs in parallel and pays the longest enabled probe latency. Each matched level skips a read for that level and all its ancestors. The PWC outcome counters identify the deepest match selected.
 4. For each remaining level, the walker extracts the corresponding nine-bit index and computes `pte_address = table_base + 8 * index`. It issues a physical read of the containing 64-byte line through L1D, including for instruction walks. A busy port or full memory queue causes a retry. Walkers waiting on the same physical line can share the request. When the timed response arrives, the functional tree supplies the PTE value. [Read path and fill callback](../src/dcache_stage.c)
 5. An intermediate result populates its PWC and identifies the child table for the next read. A completed demand leaf fills the STLB and each waiting L1 TLB. A returning PTE cache line also occupies ordinary cache capacity and can displace application data. A known invalidation clears the affected cached translations and prefixes and invalidates outstanding work for that mapping. [Walker completion and invalidation](../src/memory/tlb.cc)
+
+The root (PML4) points to a page-directory-pointer table (PDP), which points to a page directory (PD). A PD entry points to a page table (PT) for 4 KiB mappings or directly to the application frame for 2 MiB mappings. The last four columns give the number of PTE reads required for each prefix lookup outcome.
+
+| Page size | VPN / offset bits | Leaf | Default probe latency | PWC miss | Root hit | PDP hit | PD hit |
+|---|---|---|---:|---:|---:|---:|---:|
+| 4 KiB | 36 / 12 | PT | 2 cycles | 4 | 3 | 2 | 1 |
+| 2 MiB | 27 / 21 | PD | 1 cycle | 3 | 2 | 1 | — |
 
 ### Ordinary cache configuration in the reference campaign
 
@@ -59,7 +70,7 @@ The Golden Cove parameter file configures a 32 KiB eight-way L1I, a 48 KiB twelv
 
 ### Adjacent-page validation
 
-The deterministic test starts with cold translation structures and uses timed walks. Each row continues from the state left by the preceding row. [Test sequence and assertions](../src/test/tlb_model_test.cc)
+The deterministic 4 KiB test starts with cold translation structures and uses timed walks. Each row continues from the state left by the preceding row. [Test sequence and assertions](../src/test/tlb_model_test.cc)
 
 | Demand access | Expected behavior | Additional logical PTE reads |
 |---|---|---:|
@@ -69,6 +80,8 @@ The deterministic test starts with cold translation structures and uses timed wa
 | Fetch `0x400000` | The ITLB is cold for this page. The unified STLB already has the translation installed by the first load. | 0 |
 
 The test checks five cumulative PTE reads and one PTE L1D hit after the third access, then an instruction-side STLB hit and two cumulative walk starts after the fourth. The PWC explains the three skipped levels. The resident physical line explains the service time of the remaining read.
+
+The 2 MiB test checks three reads for a cold fetch and an ITLB hit near the end of that page. An eight-byte load straddling the next 2 MiB boundary hits the STLB for its first page. A PDP hit leaves one PD entry to read for its second page. The test also checks warmup, frame alignment, invalidation through a different offset and remapping.
 
 An independent 700-reference LRU oracle checked per-source hits and walk counts. A controlled Pin and memtrace program produced 131 walks and 137 PTE reads in each frontend. A small-cache integration run recorded 70 L1D displacements of application data by PTE fills and 75 in the opposite direction. Native Broadwell page-capacity sweeps provided a qualitative comparison for the capacity transitions. Cycle-level accuracy on Golden Cove would require calibration on that processor.
 

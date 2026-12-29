@@ -40,6 +40,7 @@ struct Miss {
   uns asid, waiting = 0, sides = 0, level = 0, denials = 0;
   Counter last_attempt = MAX_CTR;
   Tlb_Kind kind;
+  Tlb_Kind walk_origin;  // Preserve the first requester even if a fetch joins in the same cycle.
   Stage stage;
   Addr pc;
 };
@@ -51,6 +52,7 @@ struct Core {
   std::list<Miss> misses;
   Counter serial = 0, clock = 0;
   uns i_ports = 0;
+  std::array<bool, TLB_STORE + 1> stall{};
   bool favor_i = true;
 };
 std::vector<std::unique_ptr<Core>> cores;
@@ -168,6 +170,8 @@ void finish(uns proc, Core& c, Miss& m, bool fill_stlb) {
 void record_walk(uns proc, const Core& c, const Miss& m) {
   Counter elapsed = c.clock - m.start;
   STAT_EVENT(proc, TLB_WALK_COMPLETE);
+  STAT_EVENT(proc, TLB_WALK_COMPLETE_FETCH + m.walk_origin);
+  INC_STAT_EVENT(proc, TLB_WALK_SERVICE_FETCH + m.walk_origin, elapsed);
   INC_STAT_EVENT(proc, TLB_WALK_LATENCY, elapsed);
   STAT_EVENT(proc, elapsed < 32    ? TLB_WALK_LT32
                    : elapsed < 128 ? TLB_WALK_LT128
@@ -277,6 +281,7 @@ Miss& new_miss(Core& c, uns asid, Tlb_Kind kind, Addr vpn, Addr pc, Counter read
   m.accepted = c.clock;
   m.asid = asid;
   m.kind = kind;
+  m.walk_origin = kind;
   m.pc = pc;
   m.vpn = vpn;
   m.ready = ready;
@@ -356,11 +361,16 @@ void tlb_begin_cycle(uns proc, Counter cycle) {
   Core& c = *cores[proc];
   c.clock = cycle;
   c.i_ports = 0;
+  c.stall.fill(false);
   for (auto& m : c.misses)
     advance(proc, c, m);
   uns active = 0, queued = 0;
+  uns occupied[TLB_STORE + 1]{};
   for (auto& m : c.misses) {
-    active += walking(m.stage);
+    if (walking(m.stage)) {
+      ++active;
+      ++occupied[m.walk_origin];
+    }
     queued += m.stage == Stage::WalkQueue;
   }
   INC_STAT_EVENT(proc, TLB_WALK_QUEUE_CYCLES, queued);
@@ -374,9 +384,17 @@ void tlb_begin_cycle(uns proc, Counter cycle) {
     m.start = cycle;
     m.ready = cycle + (fixed_mode ? TLB_FIXED_WALK_CYCLES : probe_cycles);
     active++;
+    ++occupied[m.walk_origin];
     queued--;
     STAT_EVENT(proc, TLB_WALK_START);
     STAT_EVENT(proc, TLB_DEMAND_WALKS);
+  }
+  // Unlike the pre-admission aggregates above, these include the cycle a walk acquires its slot.
+  for (unsigned origin = TLB_FETCH; origin <= TLB_STORE; ++origin) {
+    if (occupied[origin]) {
+      STAT_EVENT(proc, TLB_WALK_ACTIVE_FETCH + origin);
+      INC_STAT_EVENT(proc, TLB_WALK_PENDING_FETCH + origin, occupied[origin]);
+    }
   }
   for (unsigned n = 0; n < TLB_STLB_PORTS; n++) {
     Miss* best = nullptr;
@@ -399,8 +417,26 @@ void tlb_begin_cycle(uns proc, Counter cycle) {
         issue_read(proc, c, m);
 }
 
+void tlb_note_stall(uns proc, Tlb_Kind kind) {
+  cores[proc]->stall[kind] = true;
+}
+
 void tlb_end_cycle(uns proc, Counter cycle) {
   Core& c = *cores[proc];
+  const bool fetch = c.stall[TLB_FETCH];
+  const bool load = c.stall[TLB_LOAD];
+  const bool store = c.stall[TLB_STORE];
+  ASSERT(proc, !(load && store));  // A single operation is at the head of the ROB.
+  if (fetch)
+    STAT_EVENT(proc, TLB_ITLB_STALL_CYCLES);
+  if (load)
+    STAT_EVENT(proc, TLB_LOAD_RETIRE_STALL_CYCLES);
+  if (store)
+    STAT_EVENT(proc, TLB_STORE_RETIRE_STALL_CYCLES);
+  if (fetch && (load || store))
+    STAT_EVENT(proc, TLB_STALL_OVERLAP_CYCLES);
+  if (fetch || load || store)
+    STAT_EVENT(proc, TLB_STALL_ANY_CYCLES);
   for (auto& m : c.misses)
     if (m.stage == Stage::Read)
       issue_read(proc, c, m);

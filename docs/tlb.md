@@ -89,6 +89,27 @@ An independent 700-reference LRU oracle checked per-source hits and walk counts.
 
 `memory.stat.0.csv` contains translation events split by fetch, load and store. Use the measured instruction denominator for MPKI. `TLB_WALK_START` and `TLB_WALK_COMPLETE` can differ at an instruction cutoff. `TLB_PTW_READ` counts logical PTE reads including line merges. `TLB_PTW_BYTES` counts bytes returned from below L1D. `TLB_PTW_DRAM` counts completed lower-level PTE fills served from memory. `TLB_PTW_EVICTS_DATA` and `TLB_DATA_EVICTS_PTW` count physical L1D displacements. The optional `--tlb_shadow_l1d 1` tracks an LRU L1D without PTE allocations to diagnose later demand misses. The shadow receives the observed allocation stream and does not rerun the pipeline. `TLB_FETCH_L1_HIT` includes hits on mapped speculative fetches. Native PMU events and simulated lookup counts use different attribution rules.
 
+### Translation stalls
+
+Scarab samples each condition once per core cycle. Divide by `NODE_CYCLE` for the fraction of measured cycles. These stalls can overlap progress elsewhere in the pipeline. Estimating the runtime saved by eliminating translation requires a separate comparison with ideal translation. [Fetch](../src/icache_stage.c) · [Retirement](../src/node_stage.c) · [Cycle accounting](../src/memory/tlb.cc)
+
+| Counter | Condition |
+|---|---|
+| `TLB_ITLB_STALL_CYCLES` | The on-path fetch target at the head of the queue has reached its normal lookup time, both fetch outputs are empty, and translation of a demand page is still pending. Waiting only on a speculative suffix is excluded. |
+| `TLB_LOAD_RETIRE_STALL_CYCLES`, `TLB_STORE_RETIRE_STALL_CYCLES` | Nothing retires, and an on-path load or store at the head of the reorder buffer still awaits translation after a poll that cycle. This excludes operations with a pending recovery or redirect, cycles without a poll and cache-line service after translation. |
+| `TLB_STALL_OVERLAP_CYCLES` | Fetch and retirement both meet their stall conditions in the same cycle. |
+| `TLB_STALL_ANY_CYCLES` | The union of the three stall conditions, equal to fetch + load + store − overlap. Only one operation can head the reorder buffer. |
+
+The broader `TLB_IFETCH_BLOCKED` counts unsuccessful fetch translation polls even during the normal lookup latency. `TLB_DATA_BLOCKED` counts cycles with a nonempty translation wait queue, including operations that can wait while older instructions retire.
+
+### Page-walk activity
+
+Each walk is attributed to its first requester (`FETCH`, `LOAD` or `STORE`), including speculative requests to mapped pages. Later merges retain that attribution. `TLB_WALK_COMPLETE_*` counts completed walks. `TLB_WALK_SERVICE_*` sums their elapsed cycles from walker admission to completion, excluding time queued for a slot. Divide service by completions for mean walk latency when the count is nonzero.
+
+`TLB_WALK_ACTIVE_*` counts cycles with at least one occupied walker for that requester type. `TLB_WALK_PENDING_*` sums occupied slots each cycle. Two concurrent load walks contribute one active cycle and two pending cycles. Different types can be active together. These samples include the admission cycle and exclude the completion cycle. The aggregate `TLB_WALK_ACTIVE_CYCLES` and `TLB_WALK_PENDING_CYCLES` sample **before** new admissions. [Counter definitions](../src/memory/memory.stat.def)
+
+### Running the tests
+
 From the checkout, after building an optimized or Debug CMake Makefiles configuration, use
 
 ```sh

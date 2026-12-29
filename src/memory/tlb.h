@@ -32,6 +32,8 @@ uns tlb_current_asid(uns core);
 void tlb_set_fetch_asid(uns core, uns asid);
 uns tlb_asid(uns core, uns64 pid);
 void tlb_begin_cycle(uns core, Counter cycle);
+/* Record a blocked fetch or zero-retirement cycle. Combine simultaneous stalls in tlb_end_cycle. */
+void tlb_note_stall(uns core, Tlb_Kind kind);
 void tlb_end_cycle(uns core, Counter cycle);
 Flag tlb_access(uns core, uns asid, Tlb_Kind kind, Addr va, uns64 bytes, Addr pc, Flag speculative, Counter cycle,
                 Tlb_Access* access);

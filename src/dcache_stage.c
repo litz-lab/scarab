@@ -238,6 +238,7 @@ static inline uns bytes_to_4k_boundary(Addr va) {
 /* A page-spanning operand can map to discontiguous frames. Complete the extra
    fragments before the ordinary first-line access wakes the instruction. */
 static Flag translation_ready(Op* op) {
+  op->translation_poll_cycle = cycle_count;
   Addr va = op->oracle_info.va;
   uns bytes = op->oracle_info.mem_size;
   Tlb_Kind kind = op->uop->mem_type == MEM_ST ? TLB_STORE : TLB_LOAD;
@@ -287,7 +288,6 @@ static Op* next_translated_op(void) {
     if (live) {
       if (op->translation_poll_cycle == cycle_count)
         continue;
-      op->translation_poll_cycle = cycle_count;
       if (!translation_ready(op))
         continue;
     }

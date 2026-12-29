@@ -50,6 +50,7 @@
 #include "bp/tagescl.h"
 #include "frontend/frontend.h"
 #include "memory/memory.h"
+#include "memory/tlb.h"
 
 #include "decoupled_frontend.h"
 #include "exec_ports.h"
@@ -455,7 +456,15 @@ void node_retire() {
             "done_cycle:%s cycle:%s op_done_now:%u\n",
             unsstr64(op->op_num), Op_State_str(op->state), op->off_path, op->recovery_scheduled, op->redirect_scheduled,
             unsstr64(op_get_done_cycle(op)), unsstr64(cycle_count), (unsigned)(OP_DONE(op) ? 1 : 0));
-      // op is not ready to retire
+      // A waiter may have had no data-stage slot this cycle, or be servicing
+      // a split cache line after translation. Require a failed translation poll.
+      if (!ret_count && op->state == OS_WAIT_TLB && !op->off_path && !op->recovery_scheduled &&
+          !op->redirect_scheduled && op->translation_poll_cycle == cycle_count && !op->dtlb_access.complete) {
+        if (op->uop->mem_type == MEM_LD)
+          tlb_note_stall(node->proc_id, TLB_LOAD);
+        else if (op->uop->mem_type == MEM_ST)
+          tlb_note_stall(node->proc_id, TLB_STORE);
+      }
       collect_not_ready_to_retire_stats(op);
       break;
     }

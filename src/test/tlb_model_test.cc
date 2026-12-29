@@ -138,8 +138,8 @@ void large_page_tests() {
   CHECK(GET_STAT_EVENT(0, TLB_PTE_L4_READ) == 1 && GET_STAT_EVENT(0, TLB_PTE_L3_READ) == 1);
   CHECK(GET_STAT_EVENT(0, TLB_PTE_L2_READ) == 1 && GET_STAT_EVENT(0, TLB_PTE_L1_READ) == 0);
   // Only the root and PDP caches are probed before three 20-cycle reads.
-  CHECK(GET_STAT_EVENT(0, TLB_WALK_COMPLETE) == 1);
-  CHECK(GET_STAT_EVENT(0, TLB_WALK_LATENCY) == std::max(PWC1_CYCLES, PWC2_CYCLES) + 3 * 20);
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_COMPLETE_FETCH) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_SERVICE_FETCH) == std::max(PWC1_CYCLES, PWC2_CYCLES) + 3 * 20);
   request(next - 8, TLB_FETCH);
   CHECK(GET_STAT_EVENT(0, TLB_FETCH_L1_HIT) == 1);
 
@@ -177,6 +177,41 @@ void large_page_tests() {
   CHECK(GET_STAT_EVENT(0, TLB_PTW_READ) == 1 && GET_STAT_EVENT(0, TLB_PTE_L2_READ) == 1);
   tlb_done();
   VA_PAGE_SIZE_BYTES = 4096;
+}
+
+void accounting_tests() {
+  char fixed[] = "fixed_walk";
+  reset(fixed);
+  // The fetch joins the first load. Two overlapping load walks start one cycle apart.
+  Tlb_Access a{}, b{}, fetch{}, store{};
+  CHECK(!access(a, 0x400000, TLB_LOAD));
+  CHECK(!access(fetch, 0x400000, TLB_FETCH));
+  CHECK(!access(b, 0x401000, TLB_LOAD));
+  CHECK(!access(store, 0x402000, TLB_STORE));
+  resolve(a, 0x400000, TLB_LOAD);
+  resolve(fetch, 0x400000, TLB_FETCH);
+  resolve(b, 0x401000, TLB_LOAD);
+  resolve(store, 0x402000, TLB_STORE);
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_COMPLETE_FETCH) == 0 && GET_STAT_EVENT(0, TLB_WALK_COMPLETE_LOAD) == 2);
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_ACTIVE_LOAD) == 151 && GET_STAT_EVENT(0, TLB_WALK_PENDING_LOAD) == 300);
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_SERVICE_LOAD) == 300 && GET_STAT_EVENT(0, TLB_WALK_SERVICE_STORE) == 150);
+  CHECK(GET_STAT_EVENT(0, TLB_WALK_ACTIVE_STORE) == 150 && GET_STAT_EVENT(0, TLB_WALK_PENDING_STORE) == 150);
+  CHECK(GET_STAT_EVENT(0, TLB_STALL_ANY_CYCLES) == 0);
+
+  // Duplicate notifications, simultaneous fetch and retirement stalls, then an idle cycle.
+  tlb_note_stall(0, TLB_FETCH);
+  tlb_note_stall(0, TLB_STORE);
+  tlb_note_stall(0, TLB_FETCH);
+  tlb_end_cycle(0, clock_now);
+  tick();
+  tlb_end_cycle(0, clock_now);
+  tick();
+  tlb_note_stall(0, TLB_LOAD);
+  tlb_end_cycle(0, clock_now);
+  CHECK(GET_STAT_EVENT(0, TLB_ITLB_STALL_CYCLES) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_LOAD_RETIRE_STALL_CYCLES) == 1 && GET_STAT_EVENT(0, TLB_STORE_RETIRE_STALL_CYCLES) == 1);
+  CHECK(GET_STAT_EVENT(0, TLB_STALL_OVERLAP_CYCLES) == 1 && GET_STAT_EVENT(0, TLB_STALL_ANY_CYCLES) == 2);
+  tlb_done();
 }
 
 void oracle_test() {
@@ -356,6 +391,7 @@ int main() {
   policy_tests();
   walk_tests();
   large_page_tests();
+  accounting_tests();
   oracle_test();
-  std::puts("PASS: 4 KiB and 2 MiB walks, replacement, coalescing, invalidation");
+  std::puts("PASS: 4 KiB and 2 MiB walks, replacement, coalescing, invalidation, stall and walk counters");
 }

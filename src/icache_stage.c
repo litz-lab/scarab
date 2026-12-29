@@ -52,6 +52,7 @@
 #include "libs/list_lib.h"
 #include "libs/port_lib.h"
 #include "memory/memory.h"
+#include "memory/page_table.h"
 #include "prefetcher/D_JOLT.h"
 #include "prefetcher/FNL+MMA.h"
 #include "prefetcher/eip.h"
@@ -536,6 +537,11 @@ FT_Arbitration_Result ft_arbitration() {
       !tlb_fetch(ic->proc_id, lookup->asid, lookup->start, lookup->length, lookup->demand_bytes, cycle_count,
                  &lookup->translation)) {
     STAT_EVENT(ic->proc_id, TLB_IFETCH_BLOCKED);
+    // Count only an empty fetch cycle after the normal lookup latency. An FT
+    // may have an on-path prefix followed by a speculative page.
+    if (cycle_count >= lookup->done && !ic->off_path && !ic->sd.op_count && (!uc || !uc->sd.op_count) &&
+        lookup->demand_bytes && lookup->translation.cursor <= page_table_vpn(lookup->start + lookup->demand_bytes - 1))
+      tlb_note_stall(ic->proc_id, TLB_FETCH);
     if (lookup->uop_hit)
       STAT_EVENT(ic->proc_id, TLB_UOP_HIT_BLOCKED);
     return FT_IC_PIPE_FILLING;

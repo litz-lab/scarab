@@ -730,6 +730,10 @@ void init_reg_xed_to_pin_map() {
   reg_xed_to_pin_map[XED_REG_R13] = LEVEL_BASE::REG_R13;
   reg_xed_to_pin_map[XED_REG_R14] = LEVEL_BASE::REG_R14;
   reg_xed_to_pin_map[XED_REG_R15] = LEVEL_BASE::REG_R15;
+  for (int i = 0; i < 16; i++) {  // index and mask registers of AVX2 gathers
+    reg_xed_to_pin_map[(xed_reg_enum_t)(XED_REG_XMM0 + i)] = (REG)(REG_XMM0 + i);
+    reg_xed_to_pin_map[(xed_reg_enum_t)(XED_REG_YMM0 + i)] = (REG)(REG_YMM0 + i);
+  }
 
   /*
   //  reg_xed_to_pin_map[XED_REG_GR_LAST]   = REG_RAX;

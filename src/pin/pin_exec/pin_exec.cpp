@@ -146,17 +146,38 @@ void sync_fs_base(THREADID tid, CONTEXT* ctxt, INT32, VOID*) {
   }
 }
 
-ADDRINT brk_req = 0;
+// Calls whose result depends on where and when the replay runs (the break, time, file status) are skipped: they
+// return the value they returned when recorded, in order (<basename>.log.txt), and sync_sel_exit writes the bytes
+// they wrote. Without a recorded value, a brk that moves the break returns its request.
+ADDRINT ret_value = 0;
+bool ret_skip = false;
 
-void sync_brk_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
-  brk_req = (PIN_GetSyscallNumber(ctxt, std) == SYS_brk) ? PIN_GetSyscallArgument(ctxt, std, 0) : 0;
-  if (brk_req)
+void sync_ret_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  ADDRINT no = PIN_GetSyscallNumber(ctxt, std);
+  static unordered_map<ADDRINT, vector<ADDRINT>> rets;
+  static unordered_map<ADDRINT, UINT32> idx;
+  if (rets.empty()) {
+    KNOB_BASE* basename = KNOB_BASE::FindKnob("replay:basename");
+    ifstream f(basename ? basename->ValueString(0) + ".log.txt" : "");
+    for (string t, ret; f >> t;)
+      if (t.size() > 6 && !t.compare(0, 6, "sysno:") && f >> ret >> ret)
+        rets[stoull(t.substr(6))].push_back(stoull(ret, 0, 16));
+    rets[SYS_brk];
+  }
+  ret_value = (no == SYS_brk) ? PIN_GetSyscallArgument(ctxt, std, 0) : 0;
+  ret_skip = ret_value;
+  static const ADDRINT skipped[] = {SYS_brk, SYS_time, SYS_clock_gettime, SYS_stat, SYS_fstat};
+  if (find(begin(skipped), end(skipped), no) != end(skipped) && idx[no] < rets[no].size()) {
+    ret_value = rets[no][idx[no]++];
+    ret_skip = true;
+  }
+  if (ret_skip)
     PIN_SetSyscallNumber(ctxt, std, SYS_getpid);
 }
 
-void sync_brk_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
-  if (brk_req)
-    PIN_SetSyscallReturn(ctxt, std, brk_req);
+void sync_ret_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  if (ret_skip)
+    PIN_SetSyscallReturn(ctxt, std, ret_value);
 }
 
 // The address each mremap in the pinball's region returned when recorded, in order (<basename>.mremap, one hex
@@ -189,18 +210,16 @@ void sync_mremap_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
     PIN_SetSyscallReturn(ctxt, std, mremap_ret);
 }
 
-// Skip each clock_gettime in the pinball's region and write the bytes it wrote when recorded (<basename>.0.sel).
+// After each syscall in the pinball's region, write the bytes the .sel lists after it (<basename>.0.sel).
 struct sel_rec {
   ADDRINT addr;
   UINT64 value;
   UINT32 size;
 };
-const vector<sel_rec>* clock_recs = nullptr;
+const vector<sel_rec>* sel_recs = nullptr;
 
-void sync_clock_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
-  clock_recs = nullptr;
-  if (PIN_GetSyscallNumber(ctxt, std) != SYS_clock_gettime)
-    return;
+void sync_sel_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  sel_recs = nullptr;
   static vector<vector<sel_rec>> calls;
   static UINT32 idx = 0;
   static bool loaded = false;
@@ -209,7 +228,6 @@ void sync_clock_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
     KNOB_BASE* basename = KNOB_BASE::FindKnob("replay:basename");
     ifstream f(basename ? basename->ValueString(0) + ".0.sel" : "");
     sel_rec r = {};
-    bool in_clock = false;
     auto field = [&f](UINT64 prev) {
       string t;
       f >> t;
@@ -217,31 +235,26 @@ void sync_clock_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
     };
     for (string t; f >> t;) {
       if (t == "##") {
-        in_clock = field(0) == SYS_clock_gettime;
-        if (in_clock)
-          calls.emplace_back();
+        calls.emplace_back();
       } else if (!t.compare(0, 2, "/x") || !t.compare(0, 2, "/y")) {
         if (t[1] == 'x')
           r.size = field(r.size);
         r.value = field(r.value);
         r.addr = field(r.addr);
-        if (in_clock)
+        if (!calls.empty())
           calls.back().push_back(r);
       }
     }
   }
-  if (idx < calls.size()) {
-    clock_recs = &calls[idx++];
-    PIN_SetSyscallNumber(ctxt, std, SYS_getpid);
-  }
+  if (idx < calls.size())
+    sel_recs = &calls[idx++];
 }
 
-void sync_clock_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
-  if (!clock_recs)
+void sync_sel_exit(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
+  if (!sel_recs)
     return;
-  for (const sel_rec& r : *clock_recs)
+  for (const sel_rec& r : *sel_recs)
     PIN_SafeCopy((VOID*)r.addr, &r.value, r.size);
-  PIN_SetSyscallReturn(ctxt, std, 0);
 }
 #endif
 
@@ -861,12 +874,12 @@ int main(int argc, char* argv[]) {
 
 #ifdef ENABLE_PINPLAY
   PIN_AddThreadStartFunction(sync_fs_base, 0);
-  PIN_AddSyscallEntryFunction(sync_brk_entry, 0);
-  PIN_AddSyscallExitFunction(sync_brk_exit, 0);
+  PIN_AddSyscallEntryFunction(sync_ret_entry, 0);
+  PIN_AddSyscallExitFunction(sync_ret_exit, 0);
   PIN_AddSyscallEntryFunction(sync_mremap_entry, 0);
   PIN_AddSyscallExitFunction(sync_mremap_exit, 0);
-  PIN_AddSyscallEntryFunction(sync_clock_entry, 0);
-  PIN_AddSyscallExitFunction(sync_clock_exit, 0);
+  PIN_AddSyscallEntryFunction(sync_sel_entry, 0);
+  PIN_AddSyscallExitFunction(sync_sel_exit, 0);
 #endif
 
   // Start the program, never returns

@@ -146,31 +146,40 @@ void sync_fs_base(THREADID tid, CONTEXT* ctxt, INT32, VOID*) {
   }
 }
 
-// Calls whose result depends on where and when the replay runs (the break, time, file status) are skipped: they
-// return the value they returned when recorded, in order (<basename>.log.txt), and sync_sel_exit writes the bytes
-// they wrote. Without a recorded value, a brk that moves the break returns its request.
 ADDRINT ret_value = 0;
 bool ret_skip = false;
 
+// Replays syscall return values recorded in "<basename>.log.txt", e.g.
+//   [0] SysAfter: icount: 4733212 sysno:12 sysret 0x555565102000
 void sync_ret_entry(THREADID, CONTEXT* ctxt, SYSCALL_STANDARD std, VOID*) {
-  ADDRINT no = PIN_GetSyscallNumber(ctxt, std);
-  static unordered_map<ADDRINT, vector<ADDRINT>> rets;
-  static unordered_map<ADDRINT, UINT32> idx;
-  if (rets.empty()) {
+  static const ADDRINT replayed[] = {SYS_brk, SYS_time, SYS_clock_gettime, SYS_stat, SYS_fstat};
+  static unordered_map<ADDRINT, vector<ADDRINT>> rets;  // sysno -> recorded return values, in order
+  static unordered_map<ADDRINT, UINT32> idx;            // sysno -> next value to replay
+  static bool loaded = false;
+
+  if (!loaded) {
+    loaded = true;
     KNOB_BASE* basename = KNOB_BASE::FindKnob("replay:basename");
     ifstream f(basename ? basename->ValueString(0) + ".log.txt" : "");
-    for (string t, ret; f >> t;)
-      if (t.size() > 6 && !t.compare(0, 6, "sysno:") && f >> ret >> ret)
+    for (string t, label, ret; f >> t;)
+      if (t.size() > 6 && !t.compare(0, 6, "sysno:") && f >> label >> ret)  // "sysno:12" "sysret" "0x..."
         rets[stoull(t.substr(6))].push_back(stoull(ret, 0, 16));
-    rets[SYS_brk];
   }
+
+  ADDRINT no = PIN_GetSyscallNumber(ctxt, std);
+
+  // Default: pretend brk(addr) succeeded; run everything else for real.
   ret_value = (no == SYS_brk) ? PIN_GetSyscallArgument(ctxt, std, 0) : 0;
-  ret_skip = ret_value;
-  static const ADDRINT skipped[] = {SYS_brk, SYS_time, SYS_clock_gettime, SYS_stat, SYS_fstat};
-  if (find(begin(skipped), end(skipped), no) != end(skipped) && idx[no] < rets[no].size()) {
+  ret_skip = (ret_value != 0);
+
+  // Prefer the recorded return value while the log still has one.
+  bool is_replayed = find(begin(replayed), end(replayed), no) != end(replayed);
+  if (is_replayed && idx[no] < rets[no].size()) {
     ret_value = rets[no][idx[no]++];
     ret_skip = true;
   }
+
+  // Run a harmless getpid instead; sync_ret_exit returns ret_value.
   if (ret_skip)
     PIN_SetSyscallNumber(ctxt, std, SYS_getpid);
 }

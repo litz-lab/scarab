@@ -103,11 +103,9 @@ void set_gather_scatter_reg_operand_info(const ADDRINT        iaddr,
                                          const xed_reg_enum_t pin_reg,
                                          const bool           operandRead,
                                          const bool           operandWritten);
-void set_gather_scatter_memory_operand_info(const ADDRINT        iaddr,
-                                            const xed_reg_enum_t pin_base_reg,
-                                            const xed_reg_enum_t pin_index_reg,
-                                            const uint32_t       scale,
-                                            const bool operandReadOnly,
+void set_gather_scatter_memory_operand_info(const ADDRINT iaddr, const xed_reg_enum_t pin_base_reg,
+                                            const xed_reg_enum_t pin_index_reg, const uint64_t displacement,
+                                            const uint32_t scale, const bool operandReadOnly,
                                             const bool operandWritenOnly);
 void finalize_scatter_info(const ADDRINT iaddr, ctype_pin_inst* info);
 void init_reg_xed_to_pin_map();

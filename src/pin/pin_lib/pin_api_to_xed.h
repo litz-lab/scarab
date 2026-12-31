@@ -134,6 +134,10 @@ struct InstInfo {
   xed_decoded_inst_operand_length_bits(ins, op)
 #define XED_INS_MemoryOperandIsRead(ins, op) XED_MEM_READ(ins, op)
 #define XED_INS_MemoryOperandIsWritten(ins, op) XED_MEM_WRITTEN(ins, op)
+#define XED_INS_MemoryOperandReadOnly(ins, op) \
+  (XED_INS_MemoryOperandIsRead(ins, op) && !XED_INS_MemoryOperandIsWritten(ins, op))
+#define XED_INS_MemoryOperandWrittenOnly(ins, op) \
+  (!XED_INS_MemoryOperandIsRead(ins, op) && XED_INS_MemoryOperandIsWritten(ins, op))
 #define XED_INS_MemoryOperandCount(ins) \
   xed_decoded_inst_number_of_memory_operands(ins)
 #define XED_INS_IsDirectBranch(ins) xed3_operand_get_brdisp_width(ins)

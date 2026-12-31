@@ -220,12 +220,11 @@ uint32_t add_dependency_info(ctype_pin_inst*           info,
         xed_reg_enum_t pin_index_reg = XED_INS_OperandMemoryIndexReg(ins, ii);
         uint8_t scarab_index_reg = (uint8_t)reg_compress(pin_index_reg, iaddr);
         if(is_gather_or_scatter) {
-          set_gather_scatter_memory_operand_info(
-            iaddr, pin_base_reg, pin_index_reg,
-            // XED_INS_OperandMemoryDisplacement(ins, ii),
-            XED_INS_OperandMemoryScale(ins, ii),
-            XED_INS_OperandReadOnly(ins, ii),
-            XED_INS_OperandWrittenOnly(ins, ii));
+          set_gather_scatter_memory_operand_info(iaddr, pin_base_reg, pin_index_reg,
+                                                 // XED_INS_OperandMemoryDisplacement(ins, ii),
+                                                 XED_INS_OperandMemoryScale(ins, ii),
+                                                 XED_INS_MemoryOperandReadOnly(ins, ii),
+                                                 XED_INS_MemoryOperandWrittenOnly(ins, ii));
         }
         if(XED_INS_MemoryOperandIsRead(ins, ii)) {
           assert(info->st.num_ld < MAX_LD_NUM);

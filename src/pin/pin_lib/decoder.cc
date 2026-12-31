@@ -237,7 +237,10 @@ UINT32 pin_decoder_add_before_args(const INS& ins, ctype_pin_inst_static* info, 
   }
   if (info->cf_type) {
     flags |= DEC_CF;
-    IARGLIST_AddArguments(args, IARG_BRANCH_TAKEN, IARG_END);
+    if (INS_Opcode(ins) == XED_ICLASS_XBEGIN)  // PIN cannot give IARG_BRANCH_TAKEN for xbegin
+      IARGLIST_AddArguments(args, IARG_BOOL, false, IARG_END);
+    else
+      IARGLIST_AddArguments(args, IARG_BRANCH_TAKEN, IARG_END);
     (*nargs)++;
   }
   return flags | add_reg_val_args(ins, args, nargs, IPOINT_BEFORE, info->src_regs, info->num_src_regs,
@@ -727,6 +730,10 @@ void init_reg_xed_to_pin_map() {
   reg_xed_to_pin_map[XED_REG_R13] = LEVEL_BASE::REG_R13;
   reg_xed_to_pin_map[XED_REG_R14] = LEVEL_BASE::REG_R14;
   reg_xed_to_pin_map[XED_REG_R15] = LEVEL_BASE::REG_R15;
+  for (int i = 0; i < 16; i++) {  // index and mask registers of AVX2 gathers
+    reg_xed_to_pin_map[(xed_reg_enum_t)(XED_REG_XMM0 + i)] = (REG)(REG_XMM0 + i);
+    reg_xed_to_pin_map[(xed_reg_enum_t)(XED_REG_YMM0 + i)] = (REG)(REG_YMM0 + i);
+  }
 
   /*
   //  reg_xed_to_pin_map[XED_REG_GR_LAST]   = REG_RAX;

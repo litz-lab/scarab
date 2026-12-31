@@ -125,15 +125,18 @@ struct InstInfo {
   xed_decoded_inst_get_base_reg(ins, op)
 #define XED_INS_OperandMemoryIndexReg(ins, op) \
   xed_decoded_inst_get_index_reg(ins, op)
-//#define XED_INS_OperandMemoryDisplacement(ins, op)
-// xed_operand_values_get_displacement_for_memop(ins, op)
-#define XED_INS_OperandMemoryScale(ins, op) (XED_INS_OperandWidth(ins, op) >> 3)
+#define XED_INS_OperandMemoryDisplacement(ins, op) xed_decoded_inst_get_memory_displacement(ins, op)
+#define XED_INS_OperandMemoryScale(ins, op) xed_decoded_inst_get_scale(ins, op)
 #define XED_INS_LockPrefix(ins) \
   xed_decoded_inst_get_attribute(ins, XED_ATTRIBUTE_LOCKED)
 #define XED_INS_OperandWidth(ins, op) \
   xed_decoded_inst_operand_length_bits(ins, op)
 #define XED_INS_MemoryOperandIsRead(ins, op) XED_MEM_READ(ins, op)
 #define XED_INS_MemoryOperandIsWritten(ins, op) XED_MEM_WRITTEN(ins, op)
+#define XED_INS_MemoryOperandReadOnly(ins, op) \
+  (XED_INS_MemoryOperandIsRead(ins, op) && !XED_INS_MemoryOperandIsWritten(ins, op))
+#define XED_INS_MemoryOperandWrittenOnly(ins, op) \
+  (!XED_INS_MemoryOperandIsRead(ins, op) && XED_INS_MemoryOperandIsWritten(ins, op))
 #define XED_INS_MemoryOperandCount(ins) \
   xed_decoded_inst_number_of_memory_operands(ins)
 #define XED_INS_IsDirectBranch(ins) xed3_operand_get_brdisp_width(ins)
@@ -172,7 +175,8 @@ struct InstInfo {
 #define XED_INS_DirectBranchOrCallTargetAddress(pc, ins) \
   pc + XED_INS_Size(ins) + xed_decoded_inst_get_branch_displacement(ins)
 
-#define XED_INS_IsVgather(ins) (XED_INS_Category(ins) == XED_CATEGORY_GATHER)
+#define XED_INS_IsVgather(ins) \
+  (XED_INS_Category(ins) == XED_CATEGORY_GATHER || XED_INS_Category(ins) == XED_CATEGORY_AVX2GATHER)
 #define XED_INS_IsVscatter(ins) (XED_INS_Category(ins) == XED_CATEGORY_SCATTER)
 #define XED_REG_Size(reg) (xed_get_register_width_bits(reg) >> 3)
 #define XED_REG_is_xmm_ymm_zmm(reg)           \
@@ -184,8 +188,8 @@ struct InstInfo {
 // TODO: Check if mask is sufficient or if we need to check for K-mask reg
 #define XED_REG_is_k_mask(reg) (xed_reg_class(reg) == XED_REG_CLASS_MASK)
 #define XED_REG_is_gr(reg) (xed_reg_class(reg) == XED_REG_CLASS_GPR)
-#define XED_REG_is_gr32(reg) (xed_reg_class(reg) == XED_REG_CLASS_GPR32)
-#define XED_REG_is_gr64(reg) (xed_reg_class(reg) == XED_REG_CLASS_GPR64)
+#define XED_REG_is_gr32(reg) (xed_gpr_reg_class(reg) == XED_REG_CLASS_GPR32)
+#define XED_REG_is_gr64(reg) (xed_gpr_reg_class(reg) == XED_REG_CLASS_GPR64)
 // TODO: What is the difference between PINs REG_Size and REG_Width?
 #define XED_REG_Width(reg) xed_get_register_width_bits(reg)
 #define XED_REG_valid(reg) (xed_reg_class(reg) != XED_REG_CLASS_INVALID)

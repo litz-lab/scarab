@@ -186,6 +186,8 @@ Op* decoupled_fe_get_cur_op();
 Off_Path_Reason decoupled_fe_get_off_path_reason();
 Conf_Off_Path_Reason decoupled_fe_get_conf_off_path_reason();
 void decoupled_fe_conf_resovle_cf(Op* op);
+/* 2-taken: records the outcome of a resolved conditional */
+void decoupled_fe_train_taken_pair(Op* op);
 void decoupled_fe_print_conf_data();
 // FTQ API
 Decoupled_FE* decoupled_fe_new_ftq_iter(uns proc_id, uns bp_id, uns* ftq_idx);
@@ -223,6 +225,7 @@ uint64_t lookahead_buffer_count(uns proc_id);
 // C++-only includes
 #include <deque>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "confidence/conf.hpp"
@@ -269,6 +272,8 @@ struct Decoupled_FE {
   bool is_active() { return is_off_path_state(); }
   void recover(Cf_Type cf_type, Recovery_Info* info);
   void update();
+  bool can_pair_second_ft(const FT& ft);
+  void train_taken_pair(const Op* op);
   FT* pop_ft();
   uns new_ftq_iter();
   Op* ftq_iter_get(uns iter_idx, bool* end_of_ft);
@@ -393,6 +398,14 @@ struct Decoupled_FE {
   bool trace_mode;
   Op* cur_op;
   Conf* conf;
+
+  struct Taken_Pair {
+    bool has_second = false;  // the line of the target holds a second branch
+    bool seen_not_taken = false;
+    uns taken_streak = 0;
+  };
+  std::unordered_map<Addr, Taken_Pair> taken_pairs;  // keyed by the first branch
+  Addr pair_first_pc = 0;                            // first branch waiting for the next FT to show its second
 
   DFE_STATE state;       // FSM state (applied each update)
   DFE_STATE next_state;  // requested next state, applied inside update()

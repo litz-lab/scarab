@@ -344,6 +344,11 @@ DEF_PARAM(cbp_trace_r63, CBP_TRACE_R63, char*, string, NULL, )
 DEF_PARAM(fe_ftq_block_num, FE_FTQ_BLOCK_NUM, uns, uns, 32, )
 DEF_PARAM(fe_ftq_taken_cfs_per_cycle, FE_FTQ_TAKEN_CFS_PER_CYCLE, uns, uns, 2, )
 DEF_PARAM(fe_ftq_FT_per_cycle, FE_FTQ_FT_PER_CYCLE, uns, uns, 1, )
+// 2-taken (AMD Zen 4/5 SOG 2.8.1.2): a BTB entry that pairs a direct branch (no call) with a branch in the line of its
+// target predicts both FTs in one cycle. First branch: 0 off, 1 unconditional, 2 also conditionals never seen not
+// taken, 3 also conditionals taken fe_2taken_bias_min times in a row, 4 also all other conditionals
+DEF_PARAM(fe_2taken, FE_2TAKEN, uns, uns, 0, )
+DEF_PARAM(fe_2taken_bias_min, FE_2TAKEN_BIAS_MIN, uns, uns, 15, )
 // an FT holds up to this many iterations of a REP; a longer REP continues in the next FT (FT_REP_LIMIT)
 DEF_PARAM(fe_ftq_rep_max_iters, FE_FTQ_REP_MAX_ITERS, uns, uns, 64, )
 

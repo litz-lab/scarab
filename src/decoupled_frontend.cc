@@ -87,6 +87,10 @@ void init_decoupled_fe(uns proc_id, uns bp_id, Bp_Data* bp_data) {
   }
 }
 
+void decoupled_fe_train_taken_pair(Op* op) {
+  per_core_dfe[op->proc_id][MAIN_BP]->train_taken_pair(op);
+}
+
 bool decoupled_fe_is_off_path() {
   ASSERT(0, g_dfe->get_bp_id() == MAIN_BP);
   return g_dfe->is_off_path();
@@ -282,6 +286,8 @@ void Decoupled_FE::init(uns _proc_id, uns _bp_id, Bp_Data* _bp_data, uns _dfe_tr
 
   state = (bp_id != MAIN_BP) ? INACTIVE : SERVING_ON_PATH;
   next_state = state;
+  ASSERTM(_proc_id, !FE_2TAKEN || (FE_FTQ_FT_PER_CYCLE == 1 && FE_FTQ_TAKEN_CFS_PER_CYCLE == 2),
+          "fe_2taken needs fe_ftq_FT_per_cycle 1 and fe_ftq_taken_cfs_per_cycle 2\n");
 }
 
 Op* Decoupled_FE::get_last_fetch_op() {
@@ -443,6 +449,7 @@ void Decoupled_FE::recover(Cf_Type cf_type, Recovery_Info* info) {
   // resuming from this address (rather than restarting at the misprediction).
   Op* alt_op = per_core_dfe[proc_id][MAIN_BP]->get_last_fetch_op();
   bp_recover_op(bp_data, cf_type, info);
+  pair_first_pc = 0;
   if (bp_id == MAIN_BP)
     tage2l_clear_stall(proc_id);  // the overriding branch was flushed with the younger path
   dfe_recover_op();
@@ -504,6 +511,7 @@ void Decoupled_FE::recover(Cf_Type cf_type, Recovery_Info* info) {
 void Decoupled_FE::update() {
   uint64_t cfs_taken_this_cycle = 0;
   uint64_t ft_pushed_this_cycle = 0;
+  bool second_ft = false;
   if (bp_id == MAIN_BP) {
     fwd_progress++;
     if (fwd_progress >= 1000000) {
@@ -544,7 +552,7 @@ void Decoupled_FE::update() {
       break;
     }
     // use `>=` because inst size does not necessarily align with FE_FTQ_BYTES_PER_CYCLE
-    if (ft_pushed_this_cycle >= FE_FTQ_FT_PER_CYCLE) {
+    if (ft_pushed_this_cycle >= FE_FTQ_FT_PER_CYCLE && !second_ft) {
       DEBUG(proc_id, "[DFE%u] Break due to max bytes per cycle\n", bp_id);
       STAT_EVENT(proc_id, FTQ_BREAK_MAX_FT_ONPATH + is_off_path_state());
       break;
@@ -684,7 +692,60 @@ void Decoupled_FE::update() {
     cfs_taken_this_cycle += (current_ft_to_push->get_end_reason() == FT_TAKEN_BRANCH) ||
                             (current_ft_to_push->get_end_reason() == FT_BAR_FETCH);
     ft_pushed_this_cycle++;
+    const bool can_pair = FE_2TAKEN && bp_id == MAIN_BP && can_pair_second_ft(*current_ft_to_push);
+    second_ft = can_pair && ft_pushed_this_cycle == 1;
   }
+}
+
+// Branches the BTB holds: those taken at least once.
+static uns num_btb_branches(const std::vector<Op*>& ops, size_t start) {
+  uns num = 0;
+  for (size_t i = start; i < ops.size(); i++)
+    num += ops[i]->uop->cf_type && !btb_pred_miss(ops[i]->btb_pred_info);
+  return num;
+}
+
+bool Decoupled_FE::can_pair_second_ft(const FT& ft) {
+  const bool on_path = !ft.ops[ft.op_pos]->off_path;
+  const uns num_branches = num_btb_branches(ft.ops, ft.op_pos);
+  if (pair_first_pc && on_path)
+    taken_pairs[pair_first_pc].has_second = num_branches > 0;
+  pair_first_pc = 0;
+  if (ft.get_end_reason() != FT_TAKEN_BRANCH)
+    return false;
+
+  const Op* op = ft.get_last_op();
+  const Addr pc = op->inst->instruction_addr;
+  const Cf_Type cf = op->uop->cf_type;
+  const Taken_Pair& pair = taken_pairs[pc];
+  const bool biased = cf == CF_BR || FE_2TAKEN == 4 || (FE_2TAKEN >= 2 && !pair.seen_not_taken) ||
+                      (FE_2TAKEN == 3 && pair.taken_streak >= FE_2TAKEN_BIAS_MIN);
+  uns outcome = cf == CF_BR ? FTQ_2TAKEN_PAIR_UNCOND : FTQ_2TAKEN_PAIR_CBR;
+  if (cf != CF_BR && cf != CF_CBR)
+    outcome = FTQ_2TAKEN_NO_TYPE;
+  else if (!biased)
+    outcome = FTQ_2TAKEN_NO_BIAS;
+  else if (!btb_pred_hit_by(op->btb_pred_info, BP_L0_LATENCY))
+    outcome = FTQ_2TAKEN_NO_BTB_L0;
+  else if (num_branches > 1)  // the entry already pairs this branch with the earlier one
+    outcome = FTQ_2TAKEN_NO_EARLIER_BRANCH;
+  else if ((pc ^ op->bp_pred_info->pred_npc) >> 24)  // targets in another 16 MB region cannot share an entry
+    outcome = FTQ_2TAKEN_NO_FAR_TARGET;
+  else {
+    pair_first_pc = pc;
+    if (!pair.has_second)
+      outcome = FTQ_2TAKEN_NO_SECOND_BRANCH;
+  }
+  if (!op->off_path)
+    STAT_EVENT(proc_id, outcome);
+  return outcome == FTQ_2TAKEN_PAIR_UNCOND || outcome == FTQ_2TAKEN_PAIR_CBR;
+}
+
+void Decoupled_FE::train_taken_pair(const Op* op) {
+  Taken_Pair& pair = taken_pairs[op->inst->instruction_addr];
+  const bool taken = op->oracle_info.dir == TAKEN;
+  pair.seen_not_taken |= !taken;
+  pair.taken_streak = taken ? pair.taken_streak + 1 : 0;
 }
 
 FT* Decoupled_FE::pop_ft() {

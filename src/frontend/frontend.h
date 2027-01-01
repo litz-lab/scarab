@@ -30,6 +30,8 @@
 
 #include "globals/global_types.h"
 
+#include "frontend/warm_inst.h"
+
 /*************************************************************/
 /* External frontend interface */
 
@@ -49,6 +51,10 @@ Flag frontend_can_fetch_op(uns proc_id, uns bp_id);
 
 /* Get an op from the frontend */
 void frontend_fetch_op(uns proc_id, uns bp_id, struct Op_struct* op);
+
+/* Functional warmup: at an instruction's start, take it whole into wi instead of as ops, if it has
+   no control-flow uop and the frontend supports this; otherwise return FALSE and take nothing */
+Flag frontend_warm_inst(uns proc_id, Warm_Inst* wi);
 
 /* Let the frontend know that the core consumed the on-path instructions up to this one */
 void frontend_consume(uns proc_id, uns64 inst_uid);

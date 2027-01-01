@@ -111,6 +111,16 @@ void frontend_fetch_op(uns proc_id, uns bp_id, Op* op) {
   frontend->fetch_op(proc_id, bp_id, op);
 }
 
+Flag frontend_warm_inst(uns proc_id, Warm_Inst* wi) {
+  switch (FRONTEND) {
+    case FE_PT:
+    case FE_MEMTRACE:
+      return ext_trace_warm_inst(proc_id, wi);
+    default:
+      return FALSE;
+  }
+}
+
 void frontend_consume(uns proc_id, uns64 inst_uid) {
   DEBUG(proc_id, "Consumed up to inst_uid %lld\n", inst_uid);
   frontend->consume(proc_id, inst_uid);

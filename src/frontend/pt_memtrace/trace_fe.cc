@@ -200,6 +200,25 @@ static void invalidate_wrong_path_oracle(Op* op) {
   }
 }
 
+// Record that the core fetched the on-path instance inst_uid, by the PC and decoded entry it had
+// before decoding (which converts its PC).
+static void note_onpath_fetch(uns proc_id, uint64_t pc, DecodedInst* decoded, uint64_t inst_uid) {
+  if (decoded)
+    decode_cache_note_fetch_entry(proc_id, decoded, inst_uid);
+  else
+    decode_cache_note_fetch(proc_id, pc, inst_uid);
+}
+
+// Move the on-path stream past the instruction just cracked; FALSE at the end of the trace, which
+// makes that instruction the exit.
+static bool advance_onpath(uns proc_id) {
+  if (trace_read(proc_id, &next_onpath_pi[proc_id]))
+    return true;
+  trace_read_done[proc_id] = TRUE;
+  reached_exit[proc_id] = TRUE;
+  return false;
+}
+
 void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
   // ext_trace_redirect should be called before fetching from the secondary fetch
   bool off_path_mode_ = off_path_mode[proc_id][bp_id];
@@ -210,10 +229,7 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
       const uint64_t pc = next_onpath_pi[proc_id].st.instruction_addr;  // the trace PC, before decode converts it
       DecodedInst* decoded = next_onpath_pi[proc_id].st.decoded;
       uop_generator_get_uop(proc_id, op, &next_onpath_pi[proc_id]);
-      if (decoded)
-        decode_cache_note_fetch_entry(proc_id, decoded, op->inst_uid);
-      else
-        decode_cache_note_fetch(proc_id, pc, op->inst_uid);
+      note_onpath_fetch(proc_id, pc, decoded, op->inst_uid);
     } else {
       uop_generator_get_uop(proc_id, op, next_offpath_pi_);
     }
@@ -228,19 +244,28 @@ void ext_trace_fetch_op(uns proc_id, uns bp_id, Op *op) {
 
   if (uop_generator_get_eom(proc_id)) {
     if (!off_path_mode_) {
-      int success = false;
-      success = trace_read(proc_id, &next_onpath_pi[proc_id]);
-      if (!success) {
-        trace_read_done[proc_id] = TRUE;
-        reached_exit[proc_id] = TRUE;
+      if (!advance_onpath(proc_id))
         op->exit = TRUE;
-      }
     } else {
       off_path_generate_inst(proc_id, off_path_uid[proc_id][bp_id], off_path_addr_, next_offpath_pi_);
     }
   }
   DEBUG(proc_id, "Fetch op is_on_path:%i on_path:%lx off_path:%lx\n", off_path_mode_,
         next_onpath_pi[proc_id].st.instruction_addr, next_offpath_pi_->st.instruction_addr);
+}
+
+Flag ext_trace_warm_inst(uns proc_id, Warm_Inst* wi) {
+  ASSERT(proc_id, !off_path_mode[proc_id][0]);  // warmup stays on path
+  ctype_pin_inst* pi = &next_onpath_pi[proc_id];
+  if (!uop_generator_get_bom(proc_id) || !uop_generator_can_warm_inst(pi))
+    return FALSE;
+  const uint64_t pc = pi->st.instruction_addr;
+  DecodedInst* decoded = pi->st.decoded;
+  uop_generator_warm_inst(proc_id, pi, wi);
+  note_onpath_fetch(proc_id, pc, decoded, wi->inst_uid);
+  if (!advance_onpath(proc_id))
+    wi->exit = TRUE;
+  return TRUE;
 }
 
 void ext_trace_consume(uns proc_id, uns64 inst_uid) {

@@ -665,51 +665,80 @@ void uop_sim() {
    With one core, once the first FT holding a branch has been warmed, the FTs are no
    longer built: each op is fetched, warmed, retired and freed on its own, with one
    empty FT as its parent (see ft_warmup_attach_op). The FT boundaries then matter only
-   to the order in which cores take turns, so with several cores every op stays in an FT. */
+   to the order in which cores take turns, so with several cores every op stays in an FT.
+   Only a control-flow uop needs an op then (the predictors and BTB read it): the
+   frontend gives an instruction with none whole, without ops (frontend_warm_inst), and
+   the model warms what its ops would have. */
+
+static void warmup_check_va(uns proc_id, Mem_Type mem_type, Addr va) {
+  if (mem_type != NOT_MEM && va == 0)
+    FATAL_ERROR(proc_id, "Access to 0x0\n");
+}
 
 static Op* warmup_fetch_op(uns proc_id) {
   Op* op = alloc_op(proc_id);
   frontend_fetch_op(proc_id, 0, op);
-  if (op->uop->mem_type != NOT_MEM && op->oracle_info.va == 0)
-    FATAL_ERROR(proc_id, "Access to 0x0\n");
+  warmup_check_va(proc_id, op->uop->mem_type, op->oracle_info.va);
   if (DUMP_TRACE && DEBUG_RANGE_COND(proc_id))
     print_func_op(op);
   return op;
 }
 
-/* Counts the fetched op; returns whether it is the last warmup instruction. WARMUP counts what
-   the simulation's limits count: with USE_FETCHED_COUNT, fetched instructions only (a repeated
-   REP iteration is not one), as --full_warmup, --inst_limit and fast-forwarding do. */
-static Flag warmup_count_op(uns proc_id, Op* op) {
+/* Counts num_uop fetched ops, ending an instruction if eom; returns whether it is the last warmup
+   instruction. WARMUP counts what the simulation's limits count: with USE_FETCHED_COUNT, fetched
+   instructions only (a repeated REP iteration is not one), as --full_warmup, --inst_limit and
+   fast-forwarding do. */
+static Flag warmup_count(uns proc_id, uns num_uop, Flag eom, Flag fetched_instruction, Flag is_exit) {
   static Counter warm_fetched_count[MAX_NUM_PROCS];
   Flag counted = FALSE;
-  op_count[proc_id]++;
-  if (op->eom) {
+  op_count[proc_id] += num_uop;
+  if (eom) {
     inst_count[proc_id]++;
     counted = !USE_FETCHED_COUNT;
-    if (op->fetched_instruction) {
+    if (fetched_instruction) {
       warm_fetched_count[proc_id]++;
       counted = TRUE;
     }
   }
-  if (op->exit)
+  if (is_exit)
     retired_exit[proc_id] = TRUE;
-  ASSERTM(proc_id, !op->exit, "Program ended before start of simulation\n");
+  ASSERTM(proc_id, !is_exit, "Program ended before start of simulation\n");
   return proc_id == 0 && counted && (USE_FETCHED_COUNT ? warm_fetched_count[0] : inst_count[0]) == WARMUP;
+}
+
+static Flag warmup_count_op(uns proc_id, Op* op) {
+  return warmup_count(proc_id, 1, op->eom, op->fetched_instruction, op->exit);
+}
+
+static void warmup_retire_inst(uns proc_id, uns64 inst_uid) {
+  frontend_retire(proc_id, inst_uid);
+  // HACK that ensures that cache replacement works in warmup: one time step per instruction.
+  // The caches stamp each access with sim_time, so it must move with the clock; frozen,
+  // every line has the same time and true LRU evicts way 0 every time.
+  do {
+    freq_advance_time();
+  } while (!freq_is_ready(FREQ_DOMAIN_L1));
+  sim_time = freq_time();
 }
 
 static void warmup_op(uns proc_id, Op* op) {
   model->warmup_func(op);
-  if (op->eom) {
-    frontend_retire(proc_id, op->inst_uid);
-    // HACK that ensures that cache replacement works in warmup: one time step per instruction.
-    // The caches stamp each access with sim_time, so it must move with the clock; frozen,
-    // every line has the same time and true LRU evicts way 0 every time.
-    do {
-      freq_advance_time();
-    } while (!freq_is_ready(FREQ_DOMAIN_L1));
-    sim_time = freq_time();
-  }
+  if (op->eom)
+    warmup_retire_inst(proc_id, op->inst_uid);
+}
+
+/* Takes the next instruction whole, without ops, if the frontend can; returns whether it did, and
+   in cut whether it is the last warmup instruction. */
+static Flag warmup_inst(uns proc_id, Flag* cut) {
+  Warm_Inst wi;
+  if (!frontend_warm_inst(proc_id, &wi))
+    return FALSE;
+  for (uns ii = 0; ii < wi.num_uop; ii++)
+    warmup_check_va(proc_id, wi.uops[ii].mem_type, wi.uops[ii].va);
+  *cut = warmup_count(proc_id, wi.num_uop, TRUE, wi.fetched_instruction, wi.exit);
+  model->warmup_inst_func(&wi);
+  warmup_retire_inst(proc_id, wi.inst_uid);
+  return TRUE;
 }
 
 static void warmup_sim(void) {
@@ -741,9 +770,12 @@ static void warmup_sim(void) {
       ft_warmup_free(ft);
 
       if (!cut && NUM_CORES == 1 && has_cf) {
-        // The rest of the warmup, op by op (see above).
+        // The rest of the warmup, op by op (see above); DUMP_TRACE prints every op.
+        const Flag warm_insts = model->warmup_inst_func && !DUMP_TRACE;
         FT* empty_ft = ft_warmup_alloc(proc_id);
         do {
+          if (warm_insts && warmup_inst(proc_id, &cut))
+            continue;
           Op* op = warmup_fetch_op(proc_id);
           ft_warmup_attach_op(empty_ft, op);
           cut = warmup_count_op(proc_id, op);

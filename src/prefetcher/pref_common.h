@@ -152,6 +152,9 @@ struct HWP_struct {
   // Same as ul1_cache_fill but for UMLC (L2) fills. Lets an L2 prefetcher count
   // its own fills (e.g. accuracy accounting). Kept LAST after ul1_cache_fill.
   void (*umlc_cache_fill)(uns8 proc_id, Addr fill_addr, Flag prefetch, Addr evicted_addr, uns32 metadata);
+  // Called on every demand load at the DL0 (hit or miss). Unlike dl0_miss/hit_func it gets
+  // the word address, the size and the loaded value. Kept LAST: only rows that use it set it.
+  void (*dl0_access_func)(uns8 proc_id, Addr va, uns size, Addr loadPC, Flag hit, uns64 ld_val);
 };
 
 /* Per core prefetching data */
@@ -201,6 +204,7 @@ void pref_per_core_done(uns proc_id);
 
 void pref_dl0_miss(Addr line_addr, Addr load_PC);
 void pref_dl0_hit(Addr line_addr, Addr load_PC);
+void pref_dl0_access(uns8 proc_id, Addr va, uns size, Addr load_PC, Flag hit, uns64 ld_val);
 void pref_dl0_pref_hit(uns8 proc_id, Addr line_addr, Addr load_PC, uns8 prefetcher_id);
 
 void pref_umlc_miss(uns8 proc_id, Addr line_addr, Addr load_PC, uns32 global_hist);

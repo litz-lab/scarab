@@ -244,6 +244,15 @@ DEF_STAT( PREF_TIMELY_9                       , COUNT    ,     NO_RATIO)
 DEF_STAT( PREF_TIMELY_10                      , DIST    ,     NO_RATIO)
 
 DEF_STAT( PREF_UNUSED_EVICT                , COUNT    ,     NO_RATIO)
+// per prefetcher, in pref_table order: PREF_UNUSED_EVICT + prefetcher id
+DEF_STAT( PREF_UNUSED_EVICT_GHB            , COUNT    ,     NO_RATIO)
+DEF_STAT( PREF_UNUSED_EVICT_STREAM         , COUNT    ,     NO_RATIO)
+DEF_STAT( PREF_UNUSED_EVICT_STRIDE         , COUNT    ,     NO_RATIO)
+DEF_STAT( PREF_UNUSED_EVICT_STRIDEPC       , COUNT    ,     NO_RATIO)
+DEF_STAT( PREF_UNUSED_EVICT_PHASE          , COUNT    ,     NO_RATIO)
+DEF_STAT( PREF_UNUSED_EVICT_2DC            , COUNT    ,     NO_RATIO)
+DEF_STAT( PREF_UNUSED_EVICT_MARKOV         , COUNT    ,     NO_RATIO)
+
 DEF_STAT( PREF_REGION_SENT                 , COUNT    ,     NO_RATIO)
 DEF_STAT( PREF_REGION_USEFUL               , COUNT    ,     NO_RATIO)
 DEF_STAT( PREF_REGION_EVICT                , COUNT    ,     NO_RATIO)

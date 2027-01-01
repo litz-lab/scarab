@@ -161,6 +161,14 @@ void pref_init(void) {
 
     pref_table[ii].hwp_info = (HWP_Info*)malloc(sizeof(HWP_Info));
     pref_table[ii].hwp_info->id = ii;
+    // Prefetcher ii counts into the stat ii places after PREF_UNUSED_EVICT.
+    // Check that stat's name, so a prefetcher added without its stat stops here.
+    if (ii > 0) {
+      char expected[64];
+      snprintf(expected, sizeof(expected), "PREF_UNUSED_EVICT_%s", pref_table[ii].name);
+      const char* actual = global_stat_array[0][PREF_UNUSED_EVICT + ii].name;
+      ASSERTM(0, strcasecmp(actual, expected) == 0, "pref.stat.def: expected %s, found %s\n", expected, actual);
+    }
 
     pref_table[ii].hwp_info->useful_core = (Counter*)calloc(NUM_CORES, sizeof(Counter));
     memset(pref_table[ii].hwp_info->useful_core, 0, sizeof(Counter) * NUM_CORES);
@@ -988,8 +996,10 @@ inline void pref_evictline_notused(uns8 proc_id, Addr addr, Addr loadPC, uns32 g
   if (!PREF_FRAMEWORK_ON)
     return;
   STAT_EVENT(proc_id, PREF_UNUSED_EVICT);
-  if (prefetcher_id)
+  if (prefetcher_id) {
     pref_table[prefetcher_id].hwp_info->curr_unused_core[proc_id]++;
+    STAT_EVENT(proc_id, PREF_UNUSED_EVICT + prefetcher_id);
+  }
 
   if (PREF_HFILTER_ON) {
     uns32 cooked_hist = COOK_HIST_BITS(global_hist, PREF_HFILTER_INDEX_BITS, 0);

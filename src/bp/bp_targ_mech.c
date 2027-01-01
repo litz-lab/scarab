@@ -314,44 +314,6 @@ void bp_crs_sync(Bp_Data* bp_data_src, Bp_Data* bp_data_dst) {
 }
 
 /**************************************************************************************/
-/* btb_update_level: write (or update) one BTB-level cache entry for op. */
-
-static void btb_update_level(Cache* cache, uns level, uns proc_id, Addr fetch_addr, Addr target) {
-  ASSERT(proc_id, target != ADDR_INVALID);
-  Addr intra_bank_addr, line_addr, repl_line_addr;
-  uns bank_id;
-  Flag tag_aliasing;
-
-  if (level == BTB_L0) {
-    bank_id = get_btb_bank_id(BTB_L0_BANKS, fetch_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(proc_id, L0, UPDATE, bank_id);
-  } else if (level == BTB_L1) {
-    bank_id = get_btb_bank_id(BTB_L1_BANKS, fetch_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(proc_id, L1, UPDATE, bank_id);
-  } else if (level == BTB_MAIN) {
-    bank_id = get_btb_bank_id(BTB_BANKS, fetch_addr, &intra_bank_addr);
-    STAT_EVENT_BTB_BANK(proc_id, MAIN, UPDATE, bank_id);
-  } else {
-    ASSERT(proc_id, FALSE);
-  }
-  Addr* btb_line = (Addr*)cache_access_impl(&cache[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, TRUE);
-
-  if (!btb_line) {
-    if (level == BTB_L0) {
-      STAT_EVENT_BTB_BANK(proc_id, L0, INSERT, bank_id);
-    } else if (level == BTB_L1) {
-      STAT_EVENT_BTB_BANK(proc_id, L1, INSERT, bank_id);
-    } else if (level == BTB_MAIN) {
-      STAT_EVENT_BTB_BANK(proc_id, MAIN, INSERT, bank_id);
-    } else {
-      ASSERT(proc_id, FALSE);
-    }
-    btb_line = (Addr*)cache_insert(&cache[bank_id], proc_id, intra_bank_addr, &line_addr, &repl_line_addr);
-  }
-  *btb_line = target;
-}
-
-/**************************************************************************************/
 /* bp_predict_btb: query the BTB and IBP once per branch and populate all
  * Btb_Pred_Info fields.  Must be called before any bp_predict_op() call for
  * the same op.  On entry op->btb_pred_info must be NULL; this function sets it
@@ -599,6 +561,49 @@ void bp_btb_gen_pred(Bp_Data* bp_data, Op* op) {
 }
 
 /**************************************************************************************/
+/* btb_gen_update_level: write (or update) one BTB-level cache entry for op. */
+
+static void btb_gen_update_level(Cache* cache, uns level, const Op* op) {
+  const uns proc_id = op->proc_id;
+  const Addr fetch_addr = op->inst->instruction_addr;
+  const Addr target = op->oracle_info.target;
+  ASSERT(proc_id, target != ADDR_INVALID);
+  Addr intra_bank_addr, line_addr, repl_line_addr;
+  uns bank_id;
+  Flag tag_aliasing;
+
+  if (level == BTB_L0) {
+    bank_id = get_btb_bank_id(BTB_L0_BANKS, fetch_addr, &intra_bank_addr);
+    STAT_EVENT_BTB_BANK(proc_id, L0, UPDATE, bank_id);
+  } else if (level == BTB_L1) {
+    bank_id = get_btb_bank_id(BTB_L1_BANKS, fetch_addr, &intra_bank_addr);
+    STAT_EVENT_BTB_BANK(proc_id, L1, UPDATE, bank_id);
+  } else if (level == BTB_MAIN) {
+    bank_id = get_btb_bank_id(BTB_BANKS, fetch_addr, &intra_bank_addr);
+    STAT_EVENT_BTB_BANK(proc_id, MAIN, UPDATE, bank_id);
+  } else {
+    ASSERT(proc_id, FALSE);
+  }
+  Addr* btb_line = (Addr*)cache_access_impl(&cache[bank_id], intra_bank_addr, &line_addr, &tag_aliasing, TRUE);
+
+  if (!btb_line) {
+    if (level == BTB_L0) {
+      STAT_EVENT_BTB_BANK(proc_id, L0, INSERT, bank_id);
+    } else if (level == BTB_L1) {
+      STAT_EVENT_BTB_BANK(proc_id, L1, INSERT, bank_id);
+    } else if (level == BTB_MAIN) {
+      STAT_EVENT_BTB_BANK(proc_id, MAIN, INSERT, bank_id);
+    } else {
+      ASSERT(proc_id, FALSE);
+    }
+    btb_line = (Addr*)cache_insert(&cache[bank_id], proc_id, intra_bank_addr, &line_addr, &repl_line_addr);
+  } else if (*btb_line != target && level == BTB_MAIN) {
+    STAT_EVENT(proc_id, BTB_UPDATE_BTB_HIT_JITTED_NOT_CF + op->uop->cf_type);
+  }
+  *btb_line = target;
+}
+
+/**************************************************************************************/
 /* bp_btb_gen_update: */
 
 void bp_btb_gen_update(Bp_Data* bp_data, Op* op, Flag taken) {
@@ -608,66 +613,17 @@ void bp_btb_gen_update(Bp_Data* bp_data, Op* op, Flag taken) {
   if (op_indirect_target_unknown(op))  // an unknown wrong-path indirect target (trace frontends) writes nothing
     return;
 
-  Addr fetch_addr = op->inst->instruction_addr;
-  Addr intra_bank_addr;
-  Addr *btb_line, btb_line_addr, repl_line_addr;
-  Flag tag_aliasing;
-  uns bank_id = get_btb_bank_id(BTB_BANKS, fetch_addr, &intra_bank_addr);
+  if ((BTB_OFF_PATH_WRITES || !op->off_path) && taken) {
+    DEBUG_BTB(op->proc_id, "Writing BTB  addr:0x%s  target:0x%s\n", hexstr64s(op->inst->instruction_addr),
+              hexstr64s(op->oracle_info.target));
+    STAT_EVENT(op->proc_id, BTB_WRITE + op->off_path);
+    stat_event_btb_addr(op->proc_id, op->inst->instruction_addr);
 
-  // if it was a btb miss, it is time to write it into the btb
-  if (btb_pred_miss(op->btb_pred_info) && taken) {
-    ASSERT(bp_data->proc_id, op->oracle_info.target != ADDR_INVALID);
-    if (BTB_OFF_PATH_WRITES || !op->off_path) {
-      DEBUG_BTB(bp_data->proc_id, "Writing BTB  addr:0x%s  target:0x%s\n", hexstr64s(fetch_addr),
-                hexstr64s(op->oracle_info.target));
-      STAT_EVENT(op->proc_id, BTB_WRITE + op->off_path);
-      STAT_EVENT_BTB_BANK(op->proc_id, MAIN, UPDATE, bank_id);
-      stat_event_btb_addr(op->proc_id, fetch_addr);
-
-      btb_line = (Addr*)cache_access_impl(&bp_data->btb[bank_id], intra_bank_addr, &btb_line_addr, &tag_aliasing, TRUE);
-      if (!btb_line) {
-        STAT_EVENT_BTB_BANK(op->proc_id, MAIN, INSERT, bank_id);
-        btb_line = (Addr*)cache_insert(&bp_data->btb[bank_id], bp_data->proc_id, intra_bank_addr, &btb_line_addr,
-                                       &repl_line_addr);
-      }
-      *btb_line = op->oracle_info.target;
-      // FIXME: the exceptions to this assert are really about x86 vs Alpha
-      ASSERT(bp_data->proc_id, (fetch_addr == btb_line_addr) || TRUE);
-    }
-  } else if (!btb_pred_miss(op->btb_pred_info) && taken) {
-    ASSERT(bp_data->proc_id, op->oracle_info.target != ADDR_INVALID);
-    // For jitted CF we want to update the BTB if the target changes, even on btb hit
-    // or For indirects we want to update the BTB if the target changes, even on btb hit
-    // The detection relies on the target stored in the btb
-
-    btb_line = (Addr*)cache_access_impl(&bp_data->btb[bank_id], intra_bank_addr, &btb_line_addr, &tag_aliasing, FALSE);
-
-    // The following assertion can fail (due to eviction?)
-    // ASSERT(bp_data->proc_id, btb_entry);
-    if (btb_line && *btb_line != op->oracle_info.target) {
-      cache_access_impl(&bp_data->btb[bank_id], intra_bank_addr, &btb_line_addr, &tag_aliasing, TRUE);
-      if (BTB_OFF_PATH_WRITES || !op->off_path) {
-        DEBUG_BTB(bp_data->proc_id, "Writing BTB  addr:0x%s  target:0x%s\n", hexstr64s(fetch_addr),
-                  hexstr64s(op->oracle_info.target));
-        STAT_EVENT(op->proc_id, BTB_WRITE + op->off_path);
-        STAT_EVENT_BTB_BANK(op->proc_id, MAIN, UPDATE, bank_id);
-        stat_event_btb_addr(op->proc_id, fetch_addr);
-        *btb_line = op->oracle_info.target;
-        // FIXME: the exceptions to this assert are really about x86 vs Alpha
-        ASSERT(bp_data->proc_id, (fetch_addr == btb_line_addr) || TRUE);
-      }
-      STAT_EVENT(bp_data->proc_id, BTB_UPDATE_BTB_HIT_JITTED_NOT_CF + op->uop->cf_type);
-    }
-  }
-
-  // Update L0 BTB
-  if (BTB_L0_PRESENT && (BTB_OFF_PATH_WRITES || !op->off_path) && taken) {
-    btb_update_level(bp_data->btb_l0, BTB_L0, bp_data->proc_id, fetch_addr, op->oracle_info.target);
-  }
-
-  // Update L1 BTB
-  if (BTB_L1_PRESENT && (BTB_OFF_PATH_WRITES || !op->off_path) && taken) {
-    btb_update_level(bp_data->btb_l1, BTB_L1, bp_data->proc_id, fetch_addr, op->oracle_info.target);
+    btb_gen_update_level(bp_data->btb, BTB_MAIN, op);
+    if (BTB_L1_PRESENT)
+      btb_gen_update_level(bp_data->btb_l1, BTB_L1, op);
+    if (BTB_L0_PRESENT)
+      btb_gen_update_level(bp_data->btb_l0, BTB_L0, op);
   }
 }
 
